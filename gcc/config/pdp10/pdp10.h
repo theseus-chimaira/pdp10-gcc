@@ -1268,7 +1268,7 @@ store them separately.  */
 #define TRAMPOLINE_TEMPLATE(FILE)					  \
 do {									  \
   rtx op;								  \
-  op = gen_rtx_REG (SImode, STATIC_CHAIN_REGNUM);			  \
+  op = gen_rtx_REG (SImode, TARGET_EXTENDED ? STATIC_CHAIN_REGNUM : 0);			  \
   if (TARGET_SMALL)							  \
     output_asm_insn ("movei %0,0", &op);				  \
   else									  \
@@ -1283,6 +1283,11 @@ do {									  \
   if (! TARGET_SMALL)							  \
     assemble_integer (const0_rtx, UNITS_PER_WORD, BITS_PER_WORD, true);	  \
 } while (0)
+
+/* Local trampolines use AC0 for the context and enter at function+1.
+   The direct entry transfers AC14 to AC0; the common prologue preserves
+   the caller's AC14 before copying the context into it.  Thus an indirect
+   callback obeys the normal callee-save ABI without growing its trampoline. */
 
 /* A C expression for the size in bytes of the trampoline, as an
    integer.  */
@@ -1312,6 +1317,7 @@ do {									  \
 do {								 \
   rtx fnaddr__ = (FNADDR);						 \
   rtx cxt__ = (CXT);							 \
+  if (!TARGET_EXTENDED) fnaddr__ = plus_constant (fnaddr__, 1);          \
   if (TARGET_SMALL || TARGET_SMALLISH)				 \
     {								 \
       fnaddr__ = force_reg (SImode, fnaddr__);			 \

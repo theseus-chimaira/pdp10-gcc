@@ -1421,9 +1421,13 @@ pdp10_initial_elimination_offset (from, to)
 /* Called by the FUNCTION_PROLOGUE macro.  */
 void
 pdp10_output_func_prologue (stream, frame_size)
-     FILE *stream ATTRIBUTE_UNUSED;
+     FILE *stream;
      HOST_WIDE_INT frame_size ATTRIBUTE_UNUSED;
 {
+  /* The local trampoline enters one word past the direct entry.
+     Keep this single instruction ahead of the common RTL prologue. */
+  if (!TARGET_EXTENDED && current_function_needs_context)
+    fputs ("\tmove 0,014\n", stream);
 }
 
 /* Called by the FUNCTION_EPILOGUE macro.  */
@@ -14619,6 +14623,13 @@ expand_save_or_restore_regs (save, clobbered, clobbered_size, push_pop)
       regs = 1;
       if (!clobbered[i])
 	continue;
+      if (save && !TARGET_EXTENDED && current_function_needs_context
+          && i == STATIC_CHAIN_REGNUM)
+        {
+          /* Already saved before AC0 was available as scratch. */
+          ++offset;
+          continue;
+        }
 
       /* Find a consecutive block of clobbered registers.
 
@@ -14640,6 +14651,9 @@ expand_save_or_restore_regs (save, clobbered, clobbered_size, push_pop)
 
       for (j = i + 1; j < k; j++)
 	{
+          if (save && !TARGET_EXTENDED && current_function_needs_context
+              && j == STATIC_CHAIN_REGNUM)
+            break;
 	  if (clobbered[j])
 	    regs++;
 	  else
@@ -14759,6 +14773,7 @@ pdp10_expand_prologue ()
     clobbered_size > 0
     && clobbered_size <= 3 * UNITS_PER_WORD
     && !TARGET_EXTENDED
+    && !current_function_needs_context
     && current_function_outgoing_args_size == 0
     && current_function_pretend_args_size == 0
     && get_frame_size () == 0
@@ -14772,6 +14787,37 @@ pdp10_expand_prologue ()
     + current_function_pretend_args_size;
   if (!push_pop && stack_adjust > 0)
     emit_frame_insn (pdp10_gen_stack_adjust (GEN_INT (stack_adjust / 4)));
+
+  if (!TARGET_EXTENDED && current_function_needs_context
+      && clobbered[STATIC_CHAIN_REGNUM])
+    {
+      int i;
+      int offset = -((current_function_outgoing_args_size
+                      + get_frame_size () + clobbered_size)
+                     / UNITS_PER_WORD) + 1;
+      rtx insn;
+
+      /* The fixed-slot saver visits the frame pointer first, then the
+         remaining registers in ascending order.  Preserve AC14 in its
+         normal slot, before a BLT or varargs relocation may use AC0.
+         No extra save area is needed. */
+      if (clobbered[HARD_FRAME_POINTER_REGNUM])
+        ++offset;
+      for (i = 0; i < STATIC_CHAIN_REGNUM; ++i)
+        if (clobbered[i])
+          ++offset;
+      insn = emit_move_insn (GEN_MEM_SP_PLUS (SImode, offset),
+                            gen_rtx_REG (SImode, STATIC_CHAIN_REGNUM));
+      RTX_FRAME_RELATED_P (insn) = 1;
+      insn = emit_move_insn (gen_rtx_REG (Pmode, STATIC_CHAIN_REGNUM),
+                            gen_rtx_REG (Pmode, 0));
+      RTX_FRAME_RELATED_P (insn) = 1;
+      /* AC14 can be allocated to an unrelated local even if all reads
+         of the incoming context disappeared.  In that case the copy
+         (but not the ordinary callee save/restore) is dead. */
+      REG_NOTES (insn) = gen_rtx_EXPR_LIST (REG_MAYBE_DEAD, NULL_RTX,
+                                           REG_NOTES (insn));
+    }
 
   expand_save_or_restore_return_address (SAVE, clobbered_size);
   expand_save_or_restore_regs (SAVE, clobbered, clobbered_size, push_pop);
@@ -14795,6 +14841,7 @@ pdp10_expand_epilogue (popj)
     clobbered_size > 0
     && clobbered_size <= 3 * UNITS_PER_WORD
     && !TARGET_EXTENDED
+    && !current_function_needs_context
     && current_function_outgoing_args_size == 0
     && current_function_pretend_args_size == 0
     && get_frame_size () == 0
