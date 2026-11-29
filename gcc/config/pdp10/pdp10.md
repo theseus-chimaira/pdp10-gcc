@@ -1702,25 +1702,33 @@
   "*return pdp10_output_extzv_sequence (operands);"
   [(set_attr "length" "3")])
 
-;; Stack scalar QI/HI locals may arrive as SImode MEMs with scalar
-;; MEM attributes, followed by a zero_extract of the right byte/half.
-;; For DAIMON scalar storage those slots contain the promoted full-word
-;; value, so unsigned scalar loads are plain MOVE, not LDB/HRRZ.
+;; A scalar slot occupies a word, but a narrow store may preserve its
+;; unused bits (DPB or HRRM).  An explicit zero_extract must therefore
+;; clear those bits even when the source has scalar memory attributes.
 (define_insn "*scalar_qi_extzv_memsi"
   [(set (match_operand:SI 0 "register_operand" "=r")
-	(zero_extract:SI (match_operand:SI 1 "pdp10_maybe_volatile_memory_operand" "m")
-			 (const_int 9)
-			 (const_int 27)))]
-  "pdp10_scalar_mem_p (operands[1])"
-  "move %0,%W1")
+        (zero_extract:SI (match_operand:SI 1 "pdp10_maybe_volatile_memory_operand" "m")
+                         (const_int 9)
+                         (const_int 27)))]
+  "!TARGET_EXTENDED && pdp10_scalar_mem_p (operands[1])"
+  "ldb %0,[POINT 9,%W1,35]")
+
+(define_insn "*scalar_qi_extzv_memsi_extended"
+  [(set (match_operand:SI 0 "register_operand" "=r")
+        (zero_extract:SI (match_operand:SI 1 "pdp10_maybe_volatile_memory_operand" "m")
+                         (const_int 9)
+                         (const_int 27)))]
+  "TARGET_EXTENDED && pdp10_scalar_mem_p (operands[1])"
+  "move %0,%W1\;andi %0,0777"
+  [(set_attr "length" "2")])
 
 (define_insn "*scalar_hi_extzv_memsi"
   [(set (match_operand:SI 0 "register_operand" "=r")
-	(zero_extract:SI (match_operand:SI 1 "pdp10_maybe_volatile_memory_operand" "m")
-			 (const_int 18)
-			 (const_int 18)))]
+        (zero_extract:SI (match_operand:SI 1 "pdp10_maybe_volatile_memory_operand" "m")
+                         (const_int 18)
+                         (const_int 18)))]
   "pdp10_scalar_mem_p (operands[1])"
-  "move %0,%W1")
+  "hrrz %0,%W1")
 
 (define_insn "*extzv_memsi_sequence"
   [(set (match_operand:SI 0 "register_operand" "=r")
