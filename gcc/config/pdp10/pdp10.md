@@ -5604,7 +5604,7 @@
   [(set (match_operand:SI 0 "register_operand" "")
 	(fix:SI (match_operand:SF 1 "reg_or_mem_operand" "")))]
   ""
-  "if (!TARGET_KI10up)
+  "if (!TARGET_EXTENDED || !TARGET_KI10up)
      {
        emit_library_call_value (gen_rtx_SYMBOL_REF (Pmode, \"__fixsfsi\"),
                                 operands[0], LCT_NORMAL, SImode, 1,
@@ -5615,8 +5615,19 @@
 (define_insn "*fix_truncsfsi2"
   [(set (match_operand:SI 0 "register_operand" "=r")
 	(fix:SI (match_operand:SF 1 "reg_or_mem_operand" "rm")))]
-  "TARGET_KI10up"
+  "TARGET_EXTENDED && TARGET_KI10up"
   "fix %0,%1")
+
+;; Use the existing exact unsigned conversion for local word targets.
+;; Signed FIX is not a valid conversion for the upper unsigned half.
+(define_expand "fixuns_truncsfsi2"
+  [(set (match_operand:SI 0 "register_operand" "")
+        (unsigned_fix:SI (match_operand:SF 1 "reg_or_mem_operand" "")))]
+  "!TARGET_EXTENDED"
+  "emit_library_call_value (gen_rtx_SYMBOL_REF (Pmode, \"__fixunssfsi\"),
+                            operands[0], LCT_NORMAL, SImode, 1,
+                            operands[1], SFmode);
+   DONE;")
 
 ; (define_insn "fix_truncsfdi2" ...)
 
@@ -5668,17 +5679,31 @@
   ""
   "fsc %0,0233")
 
-(define_insn "floatsisf2"
+;; Local targets use the existing exact nearest/ties-to-even helper.
+;; Hardware FLTR rounds half-ULP ties differently from constant folding.
+(define_expand "floatsisf2"
+  [(set (match_operand:SF 0 "register_operand" "")
+        (float:SF (match_operand:SI 1 "reg_or_mem_operand" "")))]
+  ""
+  "if (!TARGET_EXTENDED || !TARGET_KI10up)
+     {
+       emit_library_call_value (gen_rtx_SYMBOL_REF (Pmode, \"__floatsisf\"),
+                                operands[0], LCT_NORMAL, SFmode, 1,
+                                operands[1], SImode);
+       DONE;
+     }")
+
+(define_insn "*floatsisf2"
   [(set (match_operand:SF 0 "register_operand" "=r")
 	(float:SF (match_operand:SI 1 "reg_or_mem_operand" "rm")))]
-  "TARGET_KI10up"
+  "TARGET_EXTENDED && TARGET_KI10up"
   "fltr %0,%1")
 
 (define_expand "floatunssisf2"
   [(set (match_operand:SF 0 "register_operand" "")
 	(unsigned_float:SF (match_operand:SI 1 "reg_or_mem_operand" "")))]
   ""
-  "if (!TARGET_KI10up)
+  "if (!TARGET_EXTENDED || !TARGET_KI10up)
      {
        emit_library_call_value (gen_rtx_SYMBOL_REF (Pmode, \"__floatunssisf\"),
                                 operands[0], LCT_NORMAL, SFmode, 1,
@@ -5689,7 +5714,7 @@
 (define_insn "*floatunssisf2_ki10"
   [(set (match_operand:SF 0 "register_operand" "=r")
         (unsigned_float:SF (match_operand:SI 1 "reg_or_mem_operand" "rm")))]
-  "TARGET_KI10up"
+  "TARGET_EXTENDED && TARGET_KI10up"
   {
     if (TARGET_XKL2)
       return "ufltr %0,%1";
