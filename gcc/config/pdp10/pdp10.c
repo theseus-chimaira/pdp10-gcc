@@ -17467,6 +17467,7 @@ pdp10_convert_pointer (exp, op0, target, mod, stack, not_null)
   HOST_WIDE_INT subword_word = 0;
   int have_subword_word = 0;
   rtx label = gen_label_rtx ();
+  rtx join = NULL_RTX;
 
   if (stack)
     not_null = 1;
@@ -17762,7 +17763,13 @@ pdp10_convert_pointer (exp, op0, target, mod, stack, not_null)
 		|| to == 36
 		|| (to == 9 && from == 18 && TARGET_EXTENDED));
   if (emit_jump)
-    emit_jump_insn (gen_cbranchsi (label, op0, GEN_INT (0), GEN_EQ));
+    {
+      /* The skipped conversion must return the original null value.
+         Local conversions can define a different pseudo register.  Join
+         both paths in the already initialized input pseudo. */
+      join = op0;
+      emit_jump_insn (gen_cbranchsi (label, op0, GEN_INT (0), GEN_EQ));
+    }
 
   maybe_warn_about_pointer_conversion (exp, from, to);
 
@@ -17778,7 +17785,12 @@ pdp10_convert_pointer (exp, op0, target, mod, stack, not_null)
     }
 
   if (emit_jump)
-    emit_label (label);
+    {
+      if (op0 != join)
+        emit_move_insn (join, op0);
+      emit_label (label);
+      op0 = join;
+    }
 
   return op0;
 }
@@ -17800,6 +17812,7 @@ pdp10_convert_ptr (exp, op0, target, from, to, not_null)
   HOST_WIDE_INT subword_word = 0;
   int have_subword_word = 0;
   rtx label = gen_label_rtx ();
+  rtx join = NULL_RTX;
 
   if (exp)
     {
@@ -17923,7 +17936,13 @@ pdp10_convert_ptr (exp, op0, target, from, to, not_null)
 		|| to == 36
 		|| (to == 9 && from == 18 && TARGET_EXTENDED));
   if (emit_jump)
-    emit_jump_insn (gen_cbranchsi (label, op0, GEN_INT (0), GEN_EQ));
+    {
+      /* The skipped conversion must return the original null value.
+         Local conversions can define a different pseudo register.  Join
+         both paths in the already initialized input pseudo. */
+      join = op0;
+      emit_jump_insn (gen_cbranchsi (label, op0, GEN_INT (0), GEN_EQ));
+    }
 
   maybe_warn_about_pointer_conversion (exp, from, to);
 
@@ -17935,7 +17954,12 @@ pdp10_convert_ptr (exp, op0, target, from, to, not_null)
     op0 = convert_local_pointer (op0, from, to, byte);
 
   if (emit_jump)
-    emit_label (label);
+    {
+      if (op0 != join)
+        emit_move_insn (join, op0);
+      emit_label (label);
+      op0 = join;
+    }
 
   return op0;
 }
