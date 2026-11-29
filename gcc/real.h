@@ -101,6 +101,9 @@ extern unsigned int significand_size	PARAMS ((enum machine_mode));
 /* Declare functions in real.c.  */
 extern void earith		PARAMS ((REAL_VALUE_TYPE *, int,
 				       REAL_VALUE_TYPE *, REAL_VALUE_TYPE *));
+extern void earith_mode PARAMS ((REAL_VALUE_TYPE *, int,
+                                 REAL_VALUE_TYPE *, REAL_VALUE_TYPE *,
+                                 enum machine_mode));
 extern REAL_VALUE_TYPE etrunci	PARAMS ((REAL_VALUE_TYPE));
 extern REAL_VALUE_TYPE etruncui	PARAMS ((REAL_VALUE_TYPE));
 extern REAL_VALUE_TYPE ereal_negate PARAMS ((REAL_VALUE_TYPE));

@@ -1252,7 +1252,7 @@ const_binop (code, arg1, arg2, notrunc)
       else if (REAL_VALUE_ISNAN (d2))
 	return arg2;
 
-      REAL_ARITHMETIC (value, code, d1, d2);
+      earith_mode (&value, code, &d1, &d2, TYPE_MODE (TREE_TYPE (arg1)));
 
       t = build_real (TREE_TYPE (arg1),
 		      real_value_truncate (TYPE_MODE (TREE_TYPE (arg1)),

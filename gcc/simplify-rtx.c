@@ -737,7 +737,7 @@ simplify_binary_operation (code, mode, op0, op1)
 	  && REAL_VALUES_EQUAL (f1, dconst0))
 	return 0;
 
-      REAL_ARITHMETIC (value, rtx_to_tree_code (code), f0, f1);
+      earith_mode (&value, rtx_to_tree_code (code), &f0, &f1, mode);
 
       value = real_value_truncate (mode, value);
       return CONST_DOUBLE_FROM_REAL_VALUE (value, mode);

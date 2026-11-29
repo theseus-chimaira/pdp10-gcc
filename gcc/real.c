@@ -418,6 +418,8 @@ static void eadd1	PARAMS ((const UEMUSHORT *, const UEMUSHORT *,
 				 UEMUSHORT *));
 static void ediv	PARAMS ((const UEMUSHORT *, const UEMUSHORT *,
 				 UEMUSHORT *));
+static void ediv_1 PARAMS ((const UEMUSHORT *, const UEMUSHORT *,
+                           UEMUSHORT *, int));
 static void emul	PARAMS ((const UEMUSHORT *, const UEMUSHORT *,
 				 UEMUSHORT *));
 static void e53toe	PARAMS ((const UEMUSHORT *, UEMUSHORT *));
@@ -640,6 +642,19 @@ earith (value, icode, r1, r2)
      REAL_VALUE_TYPE *r1;
      REAL_VALUE_TYPE *r2;
 {
+  earith_mode (value, icode, r1, r2, VOIDmode);
+}
+
+/* Arithmetic in a known target mode.  The KI10 DFDV instruction
+   truncates its 62-bit quotient rather than rounding it.  */
+void
+earith_mode (value, icode, r1, r2, mode)
+     REAL_VALUE_TYPE *value;
+     int icode;
+     REAL_VALUE_TYPE *r1;
+     REAL_VALUE_TYPE *r2;
+     enum machine_mode mode ATTRIBUTE_UNUSED;
+{
   UEMUSHORT d1[NE], d2[NE], v[NE];
   enum tree_code code;
 
@@ -678,7 +693,12 @@ earith (value, icode, r1, r2)
       if (ecmp (d2, ezero) == 0)
 	abort ();
 #endif
-      ediv (d2, d1, v);	/* d1/d2 */
+#ifdef PDP10
+      if (TARGET_KI10 && mode == DFmode)
+        ediv_1 (d2, d1, v, 62);
+      else
+#endif
+        ediv (d2, d1, v);       /* d1/d2 */
       break;
 
     case MIN_EXPR:		/* min (d1,d2) */
@@ -2982,6 +3002,18 @@ ediv (a, b, c)
      const UEMUSHORT *a, *b;
      UEMUSHORT *c;
 {
+  ediv_1 (a, b, c, 0);
+}
+
+/* TRUNC_BITS is the number of significant quotient bits to retain,
+   or zero for the usual rounding.  Truncate before PUT_REAL converts
+   to the target representation, avoiding intermediate rounding.  */
+static void
+ediv_1 (a, b, c, trunc_bits)
+     const UEMUSHORT *a, *b;
+     UEMUSHORT *c;
+     int trunc_bits;
+{
   UEMUSHORT ai[NI], bi[NI];
   int i, sign;
   EMULONG lt, lta, ltb;
@@ -3065,7 +3097,22 @@ ediv (a, b, c)
   i = edivm (ai, bi);
   /* calculate exponent */
   lt = ltb - lta + EXONE;
-  emdnorm (bi, i, 0, lt, !ROUND_TOWARDS_ZERO);
+  if (trunc_bits)
+    {
+      int w = M + 1 + trunc_bits / 16;
+      int rem = trunc_bits % 16;
+
+      emdnorm (bi, i, 0, lt, 0);
+      if (rem)
+        {
+          bi[w] &= (0xffffU << (16 - rem));
+          ++w;
+        }
+      for (; w < NI; ++w)
+        bi[w] = 0;
+    }
+  else
+    emdnorm (bi, i, 0, lt, !ROUND_TOWARDS_ZERO);
   emovo (bi, c);
 
  divsign:
