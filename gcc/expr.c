@@ -10599,6 +10599,21 @@ expand_expr (exp, target, tmode, modifier)
 		 & PDP10_EXPR_WORD36_MASK);
 	    }
 
+          /* A symbolic 9-bit pointer plus a constant C-byte count is
+             still a constant address, even on CPUs with hardware ADJBP.
+             Preserve that address for callers inspecting its alignment
+             before they choose the memory representation.  */
+          if (modifier == EXPAND_SUM && !TARGET_EXTENDED && to == 9
+              && GET_CODE (op1) == CONST_INT
+              && (HOST_WIDE_INT) (int) INTVAL (op1) == INTVAL (op1)
+              && pdp10_const_word36_byte_pointer_p (old))
+            {
+              new = pdp10_simplify_unspec (gen_rtx_ADJBP (Pmode, old, op1),
+                                          NULL_RTX);
+              if (new)
+                return new;
+            }
+
 	  if (modifier == EXPAND_INITIALIZER)
 	    {
 	      old = gen_rtx_ADJBP (Pmode, old, op1);
