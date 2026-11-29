@@ -17544,6 +17544,28 @@ pdp10_convert_pointer (exp, op0, target, mod, stack, not_null)
     }
 #endif
 
+  /* An integer receives the complete materialized pointer word, not a
+     symbolic address that can be adjusted by generic RTL folding.  This
+     distinction matters for local RH18 relocations, which cannot carry
+     into the high half.  Constant data initializers have no executable
+     conversion; their relocation contract is handled separately. */
+  if (!TARGET_EXTENDED && !stack && modifier != EXPAND_INITIALIZER
+      && INTEGRAL_TYPE_P (TREE_TYPE (exp))
+      && TYPE_PRECISION (TREE_TYPE (exp)) == BITS_PER_WORD
+      && POINTER_TYPE_P (TREE_TYPE (TREE_OPERAND (exp, 0))))
+    {
+      rtx result;
+      if (!op0)
+        op0 = expand_expr (TREE_OPERAND (exp, 0), NULL_RTX, Pmode,
+                           EXPAND_NORMAL);
+      if (GET_CODE (op0) == CONST_INT)
+        return op0;
+      op0 = force_reg (Pmode, op0);
+      result = gen_reg_rtx (SImode);
+      emit_insn (gen_pdp10_pointer_integer (result, op0));
+      return result;
+    }
+
   if (!(POINTER_TYPE_P (TREE_TYPE (exp))
 	 && (stack || POINTER_TYPE_P (TREE_TYPE (TREE_OPERAND (exp, 0))))))
     return NULL_RTX;

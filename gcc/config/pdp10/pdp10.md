@@ -510,7 +510,8 @@
    (UNSPEC_DF_NORMALIZE 22)	; Canonicalize low word after MUL (SImode):
 				;   Operand 0 is the raw low word.
 				;   Operand 1 is the raw high word.
-   (UNSPEC_GLOBAL_RELOC 23)])	; Symbol, selector, signed word displacement.
+   (UNSPEC_GLOBAL_RELOC 23)     ; Symbol, selector, signed word displacement.
+   (UNSPEC_POINTER_INTEGER 24)]) ; Materialized pointer representation.
 
 (define_constants
   [(VUNSPEC_BLOCKAGE	0)
@@ -3977,6 +3978,19 @@
     else
       return "lsh %0,%2\;ash %0,-%2";
   })
+
+;; A pointer converted to a full-width integer has the same bits, but
+;; subsequent arithmetic is integer arithmetic, not address relocation.
+;; Keep the representation boundary until register allocation.  A local
+;; symbolic address has independent halfword relocation; it cannot encode
+;; a full-word carry or borrow from a later integer addition.
+(define_insn "pdp10_pointer_integer"
+  [(set (match_operand:SI 0 "register_operand" "=r,r")
+        (unspec:SI [(match_operand:SI 1 "register_operand" "0,r")]
+                   UNSPEC_POINTER_INTEGER))]
+  ""
+  "*return rtx_equal_p (operands[0], operands[1]) ? \"\" : \"move %0,%1\";"
+  [(set_attr "length" "0,1")])
 
 (define_insn "truncsiqi2"
   [(set (match_operand:QI 0 "register_operand" "=r")
