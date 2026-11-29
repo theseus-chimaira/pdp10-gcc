@@ -11523,56 +11523,20 @@ pdp10_address_base_offset (x, basep, offp)
   return 1;
 }
 
+/* BLT receives physical word addresses, not C storage-unit counts.
+   A symbolic byte-pointer selector is not part of its effective address.
+   Never infer address units from the displacement or copy length. */
 static rtx
-pdp10_normalize_block_word_address (addr, length, convert_units)
+pdp10_block_word_address (addr)
      rtx addr;
-     HOST_WIDE_INT length;
-     int convert_units;
 {
   rtx x;
-  rtx base;
-  HOST_WIDE_INT offset;
-  int was_const;
-
-  was_const = 0;
-  x = addr;
-  if (GET_CODE (x) == CONST)
-    {
-      was_const = 1;
-      x = XEXP (x, 0);
-    }
-
-  if (GET_CODE (x) != PLUS
-      || GET_CODE (XEXP (x, 1)) != CONST_INT)
+  if (GET_CODE (addr) != CONST)
     return addr;
-
-  base = XEXP (x, 0);
-  offset = INTVAL (XEXP (x, 1));
-
-  /* BLKmode lengths use 9-bit C storage units, but BLT operands carry
-     36-bit word addresses.  A symbolic/global ARRAY_REF can retain a
-     C-unit displacement, which needs conversion for word-aligned copies.
-
-     Word-aligned BLKmode frame-relative operands already use native
-     word addresses, including return-value spill slots.  Their numeric
-     values can nevertheless be exact multiples of a C object size: FP+32
-     may be the genuine word address of a four-word return temporary.
-     Converting it to FP+8 corrupts the copy.  Do not infer byte units
-     from the magnitude of a frame-relative offset.  */
-  if (convert_units && pdp10_frame_address_p (base))
+  x = XEXP (addr, 0);
+  if (GET_CODE (x) != PLUS || GET_CODE (XEXP (x, 1)) != CONST_INT)
     return addr;
-
-  if (convert_units
-      && length > 0
-      && offset >= length
-      && offset % length == 0
-      && offset % UNITS_PER_WORD == 0)
-    offset /= UNITS_PER_WORD;
-
-  if (was_const)
-    offset &= ADDRESS_MASK;
-
-  return plus_constant (base, offset);
+  return plus_constant (XEXP (x, 0), INTVAL (XEXP (x, 1)) & ADDRESS_MASK);
 }
 
 int
@@ -11591,159 +11555,6 @@ pdp10_word_address_plus_one_p (first, second)
 
   return (rtx_equal_p (first_base, second_base)
           && second_off == first_off + 1);
-}
-
-int
-pdp10_normalize_blt_source_p (src, dest, end, outp)
-     rtx src;
-     rtx dest;
-     rtx end;
-     rtx *outp;
-{
-  rtx x;
-  rtx src_base;
-  rtx dst_base;
-  rtx end_base;
-  HOST_WIDE_INT src_off;
-  HOST_WIDE_INT dst_off;
-  HOST_WIDE_INT end_off;
-  HOST_WIDE_INT words;
-  HOST_WIDE_INT length;
-  rtx out;
-
-  if (GET_CODE (src) != CONST
-      || GET_CODE (XEXP (src, 0)) != PLUS
-      || GET_CODE (XEXP (XEXP (src, 0), 1)) != CONST_INT)
-    return 0;
-
-  x = XEXP (src, 0);
-  src_base = XEXP (x, 0);
-  src_off = INTVAL (XEXP (x, 1));
-
-  if (!pdp10_address_base_offset (dest, &dst_base, &dst_off)
-      || !pdp10_address_base_offset (end, &end_base, &end_off))
-    return 0;
-
-  if (!rtx_equal_p (dst_base, end_base))
-    {
-      if (REG_P (end)
-          && pdp10_frame_address_p (dst_base)
-          && dst_off < 0)
-        end_off = 0;
-      else
-        return 0;
-    }
-
-  words = end_off - dst_off + 1;
-  if (words <= 0)
-    return 0;
-
-  length = words * UNITS_PER_WORD;
-  if (src_off < length
-      || src_off % length != 0
-      || src_off % UNITS_PER_WORD != 0)
-    return 0;
-
-  out = plus_constant (src_base, src_off / UNITS_PER_WORD);
-  if (rtx_equal_p (out, src))
-    return 0;
-
-  if (outp)
-    *outp = out;
-  return 1;
-}
-
-int
-pdp10_normalize_blt_source_for_output (insn, src, dest, outp)
-     rtx insn;
-     rtx src;
-     rtx dest;
-     rtx *outp;
-{
-  rtx next;
-  rtx pat;
-  rtx use;
-  rtx end;
-  rtx scan;
-  int i;
-
-  next = next_nonnote_insn (insn);
-  if (next == 0
-      || GET_CODE (next) != INSN
-      || GET_CODE (PATTERN (next)) != PARALLEL)
-    return 0;
-
-  pat = PATTERN (next);
-  if (XVECLEN (pat, 0) < 3)
-    return 0;
-
-  use = XVECEXP (pat, 0, 2);
-  if (GET_CODE (use) != USE
-      || GET_CODE (XEXP (use, 0)) != MEM)
-    return 0;
-
-  end = XEXP (XEXP (use, 0), 0);
-
-  /* Some BLTs keep the end address in a register already computed before
-     the BLT setup.  Recover a nearby simple SET chain so source
-     normalization can use the real destination range instead of guessing
-     from the raw register.  The old reload output often computes this as
-     MOVE end,SP followed by ADD end,const.  */
-  if (REG_P (end))
-    {
-      rtx end_reg;
-      HOST_WIDE_INT end_offset;
-
-      end_reg = end;
-      end_offset = 0;
-      scan = prev_nonnote_insn (insn);
-      for (i = 0; scan != 0 && i < 20; scan = prev_nonnote_insn (scan), i++)
-        {
-          rtx set;
-          rtx rhs;
-
-          if (GET_CODE (scan) == JUMP_INSN
-              || GET_CODE (scan) == CALL_INSN
-              || GET_CODE (scan) == CODE_LABEL)
-            break;
-
-          if (GET_CODE (scan) != INSN
-              || GET_CODE (PATTERN (scan)) != SET
-              || !REG_P (SET_DEST (PATTERN (scan)))
-              || REGNO (SET_DEST (PATTERN (scan))) != REGNO (end_reg))
-            continue;
-
-          set = PATTERN (scan);
-          rhs = SET_SRC (set);
-          if (GET_CODE (rhs) == PLUS
-              && REG_P (XEXP (rhs, 0))
-              && REGNO (XEXP (rhs, 0)) == REGNO (end_reg)
-              && GET_CODE (XEXP (rhs, 1)) == CONST_INT)
-            {
-              end_offset += INTVAL (XEXP (rhs, 1));
-              continue;
-            }
-
-          if (GET_CODE (rhs) == PLUS
-              && GET_CODE (XEXP (rhs, 1)) == CONST_INT)
-            {
-              end = plus_constant (XEXP (rhs, 0),
-                                   INTVAL (XEXP (rhs, 1)) + end_offset);
-              break;
-            }
-
-          if (REG_P (rhs) || GET_CODE (rhs) == SYMBOL_REF)
-            {
-              end = plus_constant (rhs, end_offset);
-              break;
-            }
-
-          end = rhs;
-          break;
-        }
-    }
-
-  return pdp10_normalize_blt_source_p (src, dest, end, outp);
 }
 
 /* Try to emit instructions to BLT a memory block of LENGTH storage
@@ -12200,9 +12011,6 @@ pdp10_expand_movstrsi (operands)
      operands[1] is the block source address
      operands[2] is the block length
      operands[3] is the known alignment.  */
-  rtx raw_destination;
-  rtx raw_source;
-
 #if TARGET_STRING
   if (HAVE_MOVSLJ && TARGET_STRING)
     return expand_movslj (operands[0], operands[1], operands[2]);
@@ -12210,8 +12018,6 @@ pdp10_expand_movstrsi (operands)
 
   operands[0] = XEXP (operands[0], 0);
   operands[1] = XEXP (operands[1], 0);
-  raw_destination = operands[0];
-  raw_source = operands[1];
 
   if (GET_CODE (operands[3]) != CONST_INT)
     return 0;
@@ -12227,31 +12033,8 @@ pdp10_expand_movstrsi (operands)
   if (INTVAL (operands[3]) != UNITS_PER_WORD)
     return 0;
 
-  if (GET_CODE (operands[2]) == CONST_INT
-      && INTVAL (operands[2]) > 0
-      && INTVAL (operands[2]) % UNITS_PER_WORD == 0)
-    {
-      HOST_WIDE_INT length = INTVAL (operands[2]);
-
-      operands[0] = pdp10_normalize_block_word_address (operands[0],
-                                                        length, 1);
-      operands[1] = pdp10_normalize_block_word_address (operands[1],
-                                                        length, 1);
-
-      /* Structure-return temporaries can be allocated at a real stack word
-	 offset equal to the C-storage-unit size of the destination object.
-	 The generic BLKmode copy then looks like SRC=fp+48, DST=fp+12,
-	 LEN=48 for a twelve-word record.  That source offset is already a
-	 word address; converting it would create a false self-copy from
-	 fp+12 to fp+12 and discard the returned aggregate.  If source
-	 normalization collapses a distinct raw stack source onto the
-	 destination, keep the raw source.  */
-      if (!rtx_equal_p (raw_source, raw_destination)
-	  && rtx_equal_p (operands[1], operands[0]))
-	operands[1] = raw_source;
-    }
-  else
-    operands[1] = pdp10_normalize_block_word_address (operands[1], 0, 0);
+  operands[0] = pdp10_block_word_address (operands[0]);
+  operands[1] = pdp10_block_word_address (operands[1]);
 
   if (use_xblt (operands[0], operands[1], operands[2]))
     return expand_xblt (operands[0], operands[1], operands[2]);

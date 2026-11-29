@@ -7174,6 +7174,17 @@ get_inner_reference (exp, pbitsize, pbitpos, poffset, pmode,
   if (native32_array && *pbitpos % BITS_PER_WORD == 0)
     *pbitsize = BITS_PER_WORD;
 
+  /* A complete word-aligned aggregate is a memory object, not an
+     integer bitfield.  In particular a 72-bit record cannot be
+     extracted via the 71-bit arithmetic representation.  BLKmode
+     has no scalar bit size; retain it for these references. */
+#if REAL_BITS_PER_UNIT == 36
+  if (mode == BLKmode && *pbitsize > 0
+      && *pbitsize % BITS_PER_WORD == 0
+      && *pbitpos % BITS_PER_WORD == 0 && *poffset == 0)
+    ;
+  else
+#endif
   if (GET_MODE_BITSIZE (mode) != *pbitsize)
     mode = VOIDmode;
 

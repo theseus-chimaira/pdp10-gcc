@@ -2067,18 +2067,6 @@
 		   UNSPEC_BLT_SETUP))]
   ""
   {
-    rtx normalized_source;
-
-    /* A BLT source encoded as SYMBOL+N can still be a C storage-unit
-       offset when copying an aggregate after CSE/reload.  BLT wants word
-       addresses.  Use the following BLT end address to distinguish C-unit
-       offsets such as GA+96 for a twelve-word object from already normalized
-       word offsets such as GA+36.  */
-    normalized_source = NULL_RTX;
-    if (pdp10_normalize_blt_source_for_output (insn, operands[1], operands[2],
-                                               &normalized_source))
-      operands[1] = normalized_source;
-
     switch (which_alternative)
       {
       case 0: return "movei %0,(%2)\;hrl %0,%1";
@@ -7443,57 +7431,6 @@
 
 
 
-
-;; Normalize the same source when CSE has already propagated the symbolic
-;; address into the BLT setup itself.
-(define_peephole2
-  [(set (match_operand:SI 0 "register_operand" "")
-        (unspec:SI [(match_operand:SI 1 "address_operand" "")
-                    (match_operand:SI 2 "address_operand" "")]
-                   UNSPEC_BLT_SETUP))
-   (parallel [(unspec_volatile:BLK [(match_dup 0)] VUNSPEC_BLT)
-              (clobber (match_dup 0))
-              (use (match_operand:BLK 3 "memory_operand" ""))
-              (clobber (mem:BLK (scratch)))])]
-  "pdp10_normalize_blt_source_p (operands[1], operands[2],
-                                  XEXP (operands[3], 0), 0)"
-  [(set (match_dup 0)
-        (unspec:SI [(match_dup 4) (match_dup 2)] UNSPEC_BLT_SETUP))
-   (parallel [(unspec_volatile:BLK [(match_dup 0)] VUNSPEC_BLT)
-              (clobber (match_dup 0))
-              (use (match_dup 3))
-              (clobber (mem:BLK (scratch)))])]
-  "if (!pdp10_normalize_blt_source_p (operands[1], operands[2],
-                                      XEXP (operands[3], 0), &operands[4]))
-     abort ();")
-
-;; Normalize a full-word aggregate source address that survived as a symbolic
-;; C-storage-unit offset before BLT setup.  Example: the source for gp[1]
-;; of a three-word struct can arrive as gp+12 storage units; BLT needs gp+3
-;; word addresses.
-(define_peephole2
-  [(set (match_operand:SI 0 "register_operand" "")
-        (match_operand:SI 1 "" ""))
-   (set (match_operand:SI 2 "register_operand" "")
-        (unspec:SI [(match_dup 0)
-                    (match_operand:SI 3 "address_operand" "")]
-                   UNSPEC_BLT_SETUP))
-   (parallel [(unspec_volatile:BLK [(match_dup 2)] VUNSPEC_BLT)
-              (clobber (match_dup 2))
-              (use (match_operand:BLK 4 "memory_operand" ""))
-              (clobber (mem:BLK (scratch)))])]
-  "pdp10_normalize_blt_source_p (operands[1], operands[3],
-                                  XEXP (operands[4], 0), 0)"
-  [(set (match_dup 0) (match_dup 5))
-   (set (match_dup 2)
-        (unspec:SI [(match_dup 0) (match_dup 3)] UNSPEC_BLT_SETUP))
-   (parallel [(unspec_volatile:BLK [(match_dup 2)] VUNSPEC_BLT)
-              (clobber (match_dup 2))
-              (use (match_dup 4))
-              (clobber (mem:BLK (scratch)))])]
-  "if (!pdp10_normalize_blt_source_p (operands[1], operands[3],
-                                      XEXP (operands[4], 0), &operands[5]))
-     abort ();")
 
 ;; Remove unneeded address recomputation before a BLT after reload.  Late
 ;; aggregate bitfield expansion can extract a word-aligned two-word record
