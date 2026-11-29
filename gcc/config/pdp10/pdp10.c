@@ -1299,6 +1299,26 @@ pdp10_stack_dynamic_offset ()
   return 1;
 }
 
+/* Local PUSHJ saves flags in the left half of the return word.
+   Replace them with the same P,S field used for GNU label addresses
+   (POINT 9,pc,35).  Do not interpret processor flags as pointer bits.
+   Extended-section return words need a separate section-aware ABI. */
+rtx
+pdp10_return_addr_rtx (frame)
+     rtx frame;
+{
+  rtx mem = gen_rtx_MEM (Pmode, plus_constant (frame, -1));
+  rtx pc;
+
+  set_mem_alias_set (mem, get_frame_alias_set ());
+  if (TARGET_EXTENDED)
+    return mem;
+
+  pc = copy_to_mode_reg (Pmode, mem);
+  emit_insn (gen_HRLI (pc, GEN_INT (01100)));
+  return pc;
+}
+
 /* Called by the INITIAL_ELIMINATION_OFFSET macro.  */
 int
 pdp10_initial_elimination_offset (from, to)

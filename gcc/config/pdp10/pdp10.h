@@ -934,8 +934,7 @@ enum reg_class
 
 /* A C expression whose value is RTL representing the value of the
    return address for the frame COUNT steps up from the current frame.  */
-#define RETURN_ADDR_RTX(COUNT, FRAME) \
-  gen_rtx_MEM (Pmode, gen_rtx_PLUS (Pmode, (FRAME), constm1_rtx))
+#define RETURN_ADDR_RTX(COUNT, FRAME) pdp10_return_addr_rtx (FRAME)
 
 #if 0
 #define INCOMING_RETURN_ADDR_RTX \

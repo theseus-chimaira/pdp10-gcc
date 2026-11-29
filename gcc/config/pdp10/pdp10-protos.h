@@ -74,6 +74,7 @@ extern int	pdp10_starting_frame_offset PARAMS ((void));
 extern int	pdp10_stack_pointer_offset PARAMS ((void));
 extern int	pdp10_first_parm_offset PARAMS ((void));
 extern int	pdp10_stack_dynamic_offset PARAMS ((void));
+extern rtx	pdp10_return_addr_rtx PARAMS ((rtx));
 extern int	pdp10_initial_elimination_offset PARAMS ((int, int));
 extern rtx	pdp10_gen_stack_adjust PARAMS ((rtx adjust));
 extern void	pdp10_output_func_prologue PARAMS ((FILE *, HOST_WIDE_INT));
