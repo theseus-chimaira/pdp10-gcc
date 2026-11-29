@@ -5359,6 +5359,34 @@ pdp10_output_packed_constructor (exp, size)
 }
 #endif
 
+#ifdef __PDP10_H__
+/* Advance a declared native-byte layout without rounding a partial
+   word gap to a separate word.  Skip whole words only at word boundaries;
+   emit the leading and trailing partial bytes through the byte buffer. */
+static void
+pdp10_native_constructor_padding (from, to)
+     HOST_WIDE_INT from, to;
+{
+  HOST_WIDE_INT words;
+  while (from < to && from % UNITS_PER_WORD)
+    {
+      assemble_integer (const0_rtx, 1, BITS_PER_UNIT, 1);
+      ++from;
+    }
+  words = (to - from) / UNITS_PER_WORD;
+  if (words > 0)
+    {
+      assemble_zeros (words * UNITS_PER_WORD);
+      from += words * UNITS_PER_WORD;
+    }
+  while (from < to)
+    {
+      assemble_integer (const0_rtx, 1, BITS_PER_UNIT, 1);
+      ++from;
+    }
+}
+#endif
+
 /* Subroutine of output_constant, used for CONSTRUCTORs (aggregate constants).
    Generate at least SIZE bytes, padding if necessary.  */
 
@@ -5379,6 +5407,7 @@ output_constructor (exp, size, align)
   int byte = 0;
 #ifdef __PDP10_H__
   HOST_WIDE_INT pdp10_record_bits = 0;
+  int pdp10_declared_layout = pdp10_aligned_native_record_p (type);
 #endif
 
   if (HOST_BITS_PER_WIDE_INT < BITS_PER_UNIT)
@@ -5487,7 +5516,7 @@ output_constructor (exp, size, align)
 	     treats these fields as a continuous PDP-10 byte run; using
 	     int_byte_position here inserts bogus .space directives before packed
 	     fields such as the first char6 member of a struct initializer.  */
-	  if (TREE_CODE (type) == RECORD_TYPE
+	  if (TREE_CODE (type) == RECORD_TYPE && !pdp10_declared_layout
 	      && pdp10_constructor_packed_subword_field_p (field))
 	    pos = total_bytes;
 #endif
@@ -5509,6 +5538,11 @@ output_constructor (exp, size, align)
 	     if each element has the proper size.  */
 	  if ((field != 0 || index != 0) && pos != total_bytes)
 	    {
+#ifdef __PDP10_H__
+              if (pdp10_declared_layout)
+                pdp10_native_constructor_padding (total_bytes, pos);
+              else
+#endif
 	      assemble_zeros (pos - total_bytes);
 	      total_bytes = pos;
 	    }
@@ -5549,7 +5583,7 @@ output_constructor (exp, size, align)
 
 	  /* Output the element's initial value.  */
 #ifdef __PDP10_H__
-	  if (TREE_CODE (type) == RECORD_TYPE)
+	  if (TREE_CODE (type) == RECORD_TYPE && !pdp10_declared_layout)
 	    {
 	      int field_unit_bits;
 	      int saved_bits_per_unit;
@@ -5747,6 +5781,11 @@ output_constructor (exp, size, align)
     }
 
 #ifdef __PDP10_H__
+  if (pdp10_declared_layout && total_bytes < size)
+    {
+      pdp10_native_constructor_padding (total_bytes, size);
+      total_bytes = size;
+    }
   if (TREE_CODE (type) == RECORD_TYPE)
     pdp10_output_byte (asm_out_file, NULL_RTX, 0);
 #endif

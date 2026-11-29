@@ -103,6 +103,12 @@ pdp10_expr_type_bitsize (type, bitsp)
         tree field;
         HOST_WIDE_INT bitpos = 0;
 
+        if (pdp10_aligned_native_record_p (type)
+            && TYPE_SIZE (type) && host_integerp (TYPE_SIZE (type), 1))
+          {
+            *bitsp = tree_low_cst (TYPE_SIZE (type), 1);
+            return 1;
+          }
         for (field = TYPE_FIELDS (type); field; field = TREE_CHAIN (field))
           {
             tree ftype;
@@ -160,6 +166,11 @@ pdp10_expr_record_field_bitpos (record_type, wanted, bitposp)
 
   if (record_type == 0 || TREE_CODE (record_type) != RECORD_TYPE)
     return 0;
+  if (pdp10_aligned_native_record_p (record_type))
+    {
+      *bitposp = int_bit_position (wanted);
+      return 1;
+    }
 
   for (field = TYPE_FIELDS (record_type); field; field = TREE_CHAIN (field))
     {

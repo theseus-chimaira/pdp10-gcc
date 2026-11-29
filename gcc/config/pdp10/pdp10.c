@@ -12510,6 +12510,40 @@ pdp10_continuous_record_p (type)
   return 0;
 }
 
+/* Explicit alignment is part of the laid-out C record, not a hint to
+   the legacy native-byte packing walkers.  For ordinary native-width
+   fields their declared positions are directly usable physical bit
+   coordinates.  Non-native packed widths have a different layout
+   contract and must continue through their existing lowering paths. */
+int
+pdp10_aligned_native_record_p (type)
+     tree type;
+{
+  tree field;
+  int user_aligned;
+  if (!type || TREE_CODE (type) != RECORD_TYPE)
+    return 0;
+  user_aligned = TYPE_USER_ALIGN (type);
+  for (field = TYPE_FIELDS (type); field; field = TREE_CHAIN (field))
+    {
+      int width;
+      if (TREE_CODE (field) != FIELD_DECL)
+        continue;
+      user_aligned |= DECL_USER_ALIGN (field);
+      width = pdp10_bytesize (TREE_TYPE (field));
+      if (DECL_BIT_FIELD (field) || !DECL_SIZE (field)
+          || !host_integerp (DECL_SIZE (field), 1)
+          || tree_low_cst (DECL_SIZE (field), 1) % BITS_PER_UNIT
+          || !DECL_FIELD_OFFSET (field)
+          || !host_integerp (DECL_FIELD_OFFSET (field), 1)
+          || !host_integerp (DECL_FIELD_BIT_OFFSET (field), 1)
+          || int_bit_position (field) % BITS_PER_UNIT
+          || (width != 9 && width != 18 && width != 36))
+        return 0;
+    }
+  return user_aligned;
+}
+
 int
 pdp10_bytesize (type)
      tree type;
@@ -15746,6 +15780,12 @@ pdp10_initializer_record_field_bitpos (type, wanted, bitposp)
     }
   if (TREE_CODE (type) != RECORD_TYPE)
     return 0;
+
+  if (pdp10_aligned_native_record_p (type))
+    {
+      *bitposp = int_bit_position (wanted);
+      return 1;
+    }
 
   bitpos = 0;
   for (field = TYPE_FIELDS (type); field; field = TREE_CHAIN (field))
