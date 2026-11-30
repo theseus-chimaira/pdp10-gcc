@@ -12317,8 +12317,6 @@ static rtx	expand_adjust_byte_pointer PARAMS ((tree type, rtx target,
 						    rtx op1, rtx op2));
 static rtx	expand_adjust_byte_pointer_size PARAMS ((int byte_size, rtx target,
 						         rtx op1, rtx op2));
-static rtx	pdp10_expand_addbp_units PARAMS ((int byte_size, rtx target,
-						    rtx op0, rtx op1));
 static void	avoid_reg_equal PARAMS ((rtx op0, rtx op1));
 static void	pdp10_emit_ibp1 PARAMS ((rtx op0, rtx op1));
 static int	maybe_expand_ibp PARAMS ((int byte_size, rtx op0, rtx op1,
@@ -13424,7 +13422,7 @@ pdp10_expand_addbp_elements (type, target, op0, op1)
   return pdp10_expand_addbp_units (byte_size, target, op0, op1);
 }
 
-static rtx
+rtx
 pdp10_expand_addbp_units (byte_size, target, op0, op1)
      int byte_size;
      rtx target;

@@ -222,6 +222,7 @@ extern int pdp10_continuous_record_p PARAMS ((tree));
 extern int pdp10_aligned_native_record_p PARAMS ((tree));
 extern rtx	pdp10_expand_addbp3 PARAMS ((tree type, rtx target, rtx op0,
 					     rtx op1));
+extern rtx pdp10_expand_addbp_units PARAMS ((int, rtx, rtx, rtx));
 extern rtx	pdp10_expand_addbp_elements PARAMS ((tree type, rtx target, rtx op0,
 					     rtx op1));
 extern rtx pdp10_first_byte_word_address PARAMS ((rtx));

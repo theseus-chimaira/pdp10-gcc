@@ -4743,6 +4743,74 @@ pdp10_copy_aggregate_bits (dst, dstpos, src, srcpos, bits)
 #endif
 
 #if REAL_BITS_PER_UNIT == 36
+/* Plain native arrays have a single element-coordinate system, even
+   when a row is not a whole number of machine words. Accumulate every
+   subscript in scalar element units before installing the byte pointer.
+   Exact16 named arrays have two native slots per word; packed record
+   members and indirect exact16 arrays can have logical representations
+   and are handled by their separate typed paths. */
+static rtx
+pdp10_native_array_mem (exp)
+     tree exp;
+{
+  tree root, t, type, count, ptrtype;
+  int width, depth = 0, volatilep = 0;
+  rtx base, displacement, addr, mem;
+  enum machine_mode mode;
+
+  if (TARGET_EXTENDED || TREE_CODE (exp) != ARRAY_REF
+      || !INTEGRAL_TYPE_P (TREE_TYPE (exp)))
+    return NULL_RTX;
+  type = TREE_TYPE (exp);
+  width = TYPE_PRECISION (type);
+  if (width != 9 && width != 16 && width != 18)
+    return NULL_RTX;
+  for (root = exp; TREE_CODE (root) == ARRAY_REF;
+       root = TREE_OPERAND (root, 0))
+    {
+      ++depth;
+      volatilep |= TREE_THIS_VOLATILE (root);
+    }
+  if ((width != 16 && depth < 2)
+      || (TREE_CODE (root) != VAR_DECL
+          && !(width != 16 && TREE_CODE (root) == INDIRECT_REF)))
+    return NULL_RTX;
+
+  count = size_zero_node;
+  for (t = exp; t != root; t = TREE_OPERAND (t, 0))
+    {
+      tree parent = TREE_OPERAND (t, 0);
+      tree domain = TYPE_DOMAIN (TREE_TYPE (parent));
+      tree low = domain ? TYPE_MIN_VALUE (domain) : integer_zero_node;
+      tree index = convert (sizetype, TREE_OPERAND (t, 1));
+      tree stride = TYPE_SIZE_UNIT (TREE_TYPE (t));
+      if (!integer_zerop (low))
+        index = size_diffop (index, convert (sizetype, low));
+      if (width != 9)
+        stride = size_binop (TRUNC_DIV_EXPR, stride, size_int (2));
+      count = size_binop (PLUS_EXPR, count,
+                          size_binop (MULT_EXPR, index, stride));
+    }
+  if (TREE_CODE (root) == INDIRECT_REF)
+    base = expand_expr (TREE_OPERAND (root, 0), NULL_RTX, Pmode,
+                        EXPAND_NORMAL);
+  else
+    {
+      ptrtype = build_pointer_type (TREE_TYPE (root));
+      base = pdp10_expand_ADDR_EXP (build1 (ADDR_EXPR, ptrtype, root),
+                                   ptrtype, NULL_RTX, 0, EXPAND_NORMAL);
+    }
+  displacement = expand_expr (count, NULL_RTX, Pmode, EXPAND_NORMAL);
+  addr = pdp10_expand_addbp_units (width, gen_reg_rtx (Pmode),
+                                  base, displacement);
+  mode = TYPE_MODE (type);
+  mem = gen_rtx_MEM (mode, memory_address (mode, force_reg (Pmode, addr)));
+  set_mem_attributes (mem, exp, 0);
+  set_mem_align (mem, width);
+  MEM_VOLATILE_P (mem) |= volatilep || TREE_THIS_VOLATILE (root);
+  return mem;
+}
+
 /* Extended native subword references carry an architectural global
    byte pointer.  Do not attach the containing record's word-relative
    offset or alignment to the resulting MEM. */
@@ -4793,6 +4861,30 @@ expand_assignment (to, from, want_value, suggest_reg)
     }
 
 #if REAL_BITS_PER_UNIT == 36
+  {
+    rtx mem = pdp10_native_array_mem (to);
+    if (mem)
+      {
+        tree type = TREE_TYPE (to);
+        rtx value = expand_expr (from, NULL_RTX, SImode, EXPAND_NORMAL);
+        value = force_reg (SImode, convert_modes (SImode,
+                    TYPE_MODE (TREE_TYPE (from)), value, TREE_UNSIGNED (TREE_TYPE (from))));
+        if (GET_MODE (mem) == QImode)
+          emit_insn (gen_native9_store (mem, value, GEN_INT (TYPE_PRECISION (type))));
+        else
+          emit_insn (gen_nativehi_store (mem, value, GEN_INT (TYPE_PRECISION (type))));
+        if (!want_value)
+          return NULL_RTX;
+        result = gen_reg_rtx (SImode);
+        if (TREE_UNSIGNED (type))
+          emit_insn (gen_zero_extendsi (result, value,
+                       GEN_INT (BITS_PER_WORD - TYPE_PRECISION (type))));
+        else
+          emit_insn (gen_sign_extendsi (result, value,
+                       GEN_INT (BITS_PER_WORD - TYPE_PRECISION (type))));
+        return convert_modes (TYPE_MODE (type), SImode, result, TREE_UNSIGNED (type));
+      }
+  }
   if (TARGET_EXTENDED && INTEGRAL_TYPE_P (TREE_TYPE (to))
       && TYPE_PRECISION (TREE_TYPE (to)) == 16
       && (TREE_CODE (to) == INDIRECT_REF || TREE_CODE (to) == ARRAY_REF
@@ -9196,6 +9288,26 @@ expand_expr (exp, target, tmode, modifier)
       if (TREE_CODE (TREE_TYPE (TREE_OPERAND (exp, 0))) != ARRAY_TYPE)
 	abort ();
 #if REAL_BITS_PER_UNIT == 36
+      if (modifier == EXPAND_NORMAL || modifier == EXPAND_SUM)
+        {
+          rtx mem = pdp10_native_array_mem (exp);
+          if (mem)
+            {
+              rtx value = gen_reg_rtx (SImode);
+              if (GET_MODE (mem) == QImode)
+                emit_insn (gen_native9_load (value, mem, GEN_INT (TYPE_PRECISION (type))));
+              else
+                emit_insn (gen_nativehi_load (value, mem, GEN_INT (TYPE_PRECISION (type))));
+              if (!TREE_UNSIGNED (type))
+                {
+                  rtx extended = gen_reg_rtx (SImode);
+                  emit_insn (gen_sign_extendsi (extended, value,
+                             GEN_INT (BITS_PER_WORD - TYPE_PRECISION (type))));
+                  value = extended;
+                }
+              return convert_modes (mode, SImode, value, TREE_UNSIGNED (type));
+            }
+        }
       if (TARGET_EXTENDED && code == ARRAY_REF
           && pdp10_exact32_type_p (type)
           && (modifier == EXPAND_NORMAL || modifier == EXPAND_SUM))
@@ -9672,6 +9784,8 @@ expand_expr (exp, target, tmode, modifier)
 	       words.  Constant QI subscripts are still handled by the existing
 	       BITPOS path in MD_ARRAY_OFFSET.  */
 	    if (code == ARRAY_REF
+		/* Keep the accumulated row offset for ordinary arrays. */
+		&& TREE_CODE (TREE_OPERAND (exp, 0)) == COMPONENT_REF
 		&& bitsize == BITS_PER_UNIT
 		&& pdp10_bytesize (TREE_TYPE (exp)) == BITS_PER_UNIT
 		&& TREE_CODE (TREE_TYPE (TREE_OPERAND (exp, 0))) == ARRAY_TYPE

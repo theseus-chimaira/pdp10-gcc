@@ -511,7 +511,8 @@
 				;   Operand 0 is the raw low word.
 				;   Operand 1 is the raw high word.
    (UNSPEC_GLOBAL_RELOC 23)     ; Symbol, selector, signed word displacement.
-   (UNSPEC_POINTER_INTEGER 24)]) ; Materialized pointer representation.
+   (UNSPEC_POINTER_INTEGER 24) ; Materialized pointer representation.
+   (UNSPEC_NATIVE_BYTE 25)]) ; Known architectural byte access.
 
 (define_constants
   [(VUNSPEC_BLOCKAGE	0)
@@ -1563,6 +1564,101 @@
   "@
    hrlz %0,%1
    hrlzm %1,%0")
+
+(define_insn "native9_load"
+  [(set (match_operand:SI 0 "register_operand" "=r")
+        (unspec:SI [(match_operand:QI 1 "pdp10_maybe_volatile_memory_operand" "m")
+                    (match_operand:SI 2 "const_int_operand" "i")]
+                   UNSPEC_NATIVE_BYTE))]
+  "!TARGET_EXTENDED"
+  "ldb %0,%1")
+
+(define_insn "native9_store"
+  [(set (match_operand:QI 0 "pdp10_maybe_volatile_memory_operand" "=m")
+        (unspec:QI [(match_operand:SI 1 "register_operand" "r")
+                    (match_operand:SI 2 "const_int_operand" "i")]
+                   UNSPEC_NATIVE_BYTE))]
+  "!TARGET_EXTENDED"
+  "dpb %1,%0")
+
+;; The address carries a known architectural 16- or 18-bit selector.
+;; Preserve the memory operand for aliasing and volatility; do not
+;; dispatch through the generic native/logical pointer load or store.
+(define_insn "nativehi_load"
+  [(set (match_operand:SI 0 "register_operand" "=r")
+        (unspec:SI [(match_operand:HI 1 "pdp10_maybe_volatile_memory_operand" "m")
+                    (match_operand:SI 2 "const_int_operand" "i")]
+                   UNSPEC_NATIVE_BYTE))]
+  "!TARGET_EXTENDED"
+  "ldb %0,%1")
+
+(define_insn "nativehi_store"
+  [(set (match_operand:HI 0 "pdp10_maybe_volatile_memory_operand" "=m")
+        (unspec:HI [(match_operand:SI 1 "register_operand" "r")
+                    (match_operand:SI 2 "const_int_operand" "i")]
+                   UNSPEC_NATIVE_BYTE))]
+  "!TARGET_EXTENDED"
+  "dpb %1,%0")
+
+;; GCSE store motion may materialize the stored value in a register
+;; before writing its physical bitfield. Likewise it may forward a
+;; loaded value from a register. Both are ordinary low-bit truncation,
+;; not memory accesses. Retain the exact precision in the UNSPEC.
+(define_insn "*native_qi_reg_load"
+  [(set (match_operand:SI 0 "register_operand" "=r")
+        (unspec:SI [(match_operand:QI 1 "register_operand" "r")
+                    (match_operand:SI 2 "const_int_operand" "i")]
+                   UNSPEC_NATIVE_BYTE))]
+  "!TARGET_EXTENDED"
+  {
+    operands[2] = GEN_INT (((HOST_WIDE_INT) 1 << INTVAL (operands[2])) - 1);
+    if (REGNO (operands[0]) == REGNO (operands[1]))
+      return "andi %0,%2";
+    return "move %0,%1\;andi %0,%2";
+  }
+  [(set_attr "length" "2")])
+
+(define_insn "*native_qi_reg_store"
+  [(set (match_operand:QI 0 "register_operand" "=r")
+        (unspec:QI [(match_operand:SI 1 "register_operand" "r")
+                    (match_operand:SI 2 "const_int_operand" "i")]
+                   UNSPEC_NATIVE_BYTE))]
+  "!TARGET_EXTENDED"
+  {
+    operands[2] = GEN_INT (((HOST_WIDE_INT) 1 << INTVAL (operands[2])) - 1);
+    if (REGNO (operands[0]) == REGNO (operands[1]))
+      return "andi %0,%2";
+    return "move %0,%1\;andi %0,%2";
+  }
+  [(set_attr "length" "2")])
+
+(define_insn "*native_hi_reg_load"
+  [(set (match_operand:SI 0 "register_operand" "=r")
+        (unspec:SI [(match_operand:HI 1 "register_operand" "r")
+                    (match_operand:SI 2 "const_int_operand" "i")]
+                   UNSPEC_NATIVE_BYTE))]
+  "!TARGET_EXTENDED"
+  {
+    operands[2] = GEN_INT (((HOST_WIDE_INT) 1 << INTVAL (operands[2])) - 1);
+    if (REGNO (operands[0]) == REGNO (operands[1]))
+      return "andi %0,%2";
+    return "move %0,%1\;andi %0,%2";
+  }
+  [(set_attr "length" "2")])
+
+(define_insn "*native_hi_reg_store"
+  [(set (match_operand:HI 0 "register_operand" "=r")
+        (unspec:HI [(match_operand:SI 1 "register_operand" "r")
+                    (match_operand:SI 2 "const_int_operand" "i")]
+                   UNSPEC_NATIVE_BYTE))]
+  "!TARGET_EXTENDED"
+  {
+    operands[2] = GEN_INT (((HOST_WIDE_INT) 1 << INTVAL (operands[2])) - 1);
+    if (REGNO (operands[0]) == REGNO (operands[1]))
+      return "andi %0,%2";
+    return "move %0,%1\;andi %0,%2";
+  }
+  [(set_attr "length" "2")])
 
 (define_insn "*loadhi"
   [(set (match_operand:HI 0 "register_operand" "=r")
