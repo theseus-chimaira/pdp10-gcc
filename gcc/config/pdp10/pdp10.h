@@ -1199,6 +1199,11 @@ enum reg_class
    argument shuffling before the tail jump.  GCC 3.2 treats -Os as
    optimize=2 plus optimize_size, so avoid that code-size trap while
    leaving the ordinary -O2 tail-call choice unchanged.  */
+/* Incoming split register arguments are homed by moving the return
+   address upward.  Only the original caller-owned slots survive the
+   epilogue and can be reused by a sibling call.  Size is in C units. */
+#define SIBCALL_PRIVATE_ARG_SIZE current_function_pretend_args_size
+
 #define FUNCTION_OK_FOR_SIBCALL(DECL) \
   !(current_function_stdarg || current_function_varargs \
     || (optimize_size && current_function_args_size > 0))

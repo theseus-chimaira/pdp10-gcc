@@ -39,6 +39,10 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 #define FUNCTION_OK_FOR_SIBCALL(DECL) 1
 #endif
 
+#ifndef SIBCALL_PRIVATE_ARG_SIZE
+#define SIBCALL_PRIVATE_ARG_SIZE 0
+#endif
+
 /* Decide whether a function's arguments should be processed
    from first to last or from last to first.
 
@@ -1998,7 +2002,7 @@ check_sibcall_argument_overlap_1 (x)
 {
   RTX_CODE code;
   int i, j;
-  unsigned int k;
+  unsigned int k, size;
   const char *fmt;
 
   if (x == NULL_RTX)
@@ -2018,12 +2022,26 @@ check_sibcall_argument_overlap_1 (x)
       else
 	return 0;
 
+      /* PDP-10 RTL addresses are in words; the bitmap is in C units.
+         A BLKmode access must also account for its actual extent. */
+      i *= UNITS_PER_WORD / REAL_UNITS_PER_WORD;
+      if (GET_MODE (x) != BLKmode)
+        size = GET_MODE_SIZE (GET_MODE (x));
+      else if (MEM_SIZE (x))
+        size = INTVAL (MEM_SIZE (x));
+      else
+        {
+          for (k = 0; k < stored_args_map->n_bits; k++)
+            if (TEST_BIT (stored_args_map, k))
+              return 1;
+          return 0;
+        }
 #ifdef ARGS_GROW_DOWNWARD
-      i = -i - GET_MODE_SIZE (GET_MODE (x));
+      i = -i - size;
 #endif
 
-      for (k = 0; k < GET_MODE_SIZE (GET_MODE (x)); k++)
-	if (i + k < stored_args_map->n_bits
+      for (k = 0; k < size; k++)
+	if (i + (int) k >= 0 && i + k < stored_args_map->n_bits
 	    && TEST_BIT (stored_args_map, i + k))
 	  return 1;
 
@@ -2071,6 +2089,9 @@ check_sibcall_argument_overlap (insn, arg)
     if (INSN_P (insn)
 	&& check_sibcall_argument_overlap_1 (PATTERN (insn)))
       break;
+
+  if (arg == NULL)
+    return insn != NULL_RTX;
 
 #ifdef ARGS_GROW_DOWNWARD
   low = -arg->slot_offset.constant - arg->size.constant;
@@ -2482,7 +2503,8 @@ expand_call (exp, target, ignore)
       || !FUNCTION_OK_FOR_SIBCALL (fndecl)
       /* If this function requires more stack slots than the current
 	 function, we cannot change it into a sibling call.  */
-      || args_size.constant > current_function_args_size
+      || args_size.constant > (current_function_args_size
+                               - SIBCALL_PRIVATE_ARG_SIZE)
       /* If the callee pops its own arguments, then it must pop exactly
 	 the same number of arguments as the current function.  */
       || RETURN_POPS_ARGS (fndecl, funtype, args_size.constant)
@@ -2729,7 +2751,16 @@ expand_call (exp, target, ignore)
       if (pass == 0)
 	{
 	  argblock = virtual_incoming_args_rtx;
-	  stored_args_map = sbitmap_alloc (args_size.constant);
+          /* Express the physical caller-owned block in the same coordinates
+             as incoming parameter references.  The generic argument offsets
+             are still in C units here, before word-address conversion. */
+          for (i = 0; i < num_actuals; i++)
+            {
+              args[i].offset.constant -= SIBCALL_PRIVATE_ARG_SIZE;
+              args[i].slot_offset.constant -= SIBCALL_PRIVATE_ARG_SIZE;
+            }
+	  stored_args_map = sbitmap_alloc (args_size.constant
+                                           + SIBCALL_PRIVATE_ARG_SIZE);
 	  sbitmap_zero (stored_args_map);
 	}
 
@@ -3047,7 +3078,14 @@ expand_call (exp, target, ignore)
       funexp = prepare_call_address (funexp, fndecl, &call_fusage,
 				     reg_parm_seen, pass == 0);
 
-      load_register_parameters (args, num_actuals, &call_fusage, flags);
+      /* A precomputed register argument can still be a MEM.  Do not
+         select a tail sequence that reads an already overwritten slot. */
+      {
+        rtx before_regs = get_last_insn ();
+        load_register_parameters (args, num_actuals, &call_fusage, flags);
+        if (pass == 0 && check_sibcall_argument_overlap (before_regs, NULL))
+          sibcall_failure = 1;
+      }
 
       /* Perform postincrements before actually calling the function.  */
       emit_queue ();
@@ -3383,6 +3421,8 @@ expand_call (exp, target, ignore)
 	      args[i].value = 0;
 	      args[i].aligned_regs = 0;
 	      args[i].stack = 0;
+              args[i].offset.constant += SIBCALL_PRIVATE_ARG_SIZE;
+              args[i].slot_offset.constant += SIBCALL_PRIVATE_ARG_SIZE;
 	    }
 
 	  sbitmap_free (stored_args_map);
@@ -4542,7 +4582,8 @@ store_one_arg (arg, argblock, flags, variable_size, reg_parm_stack_space)
 		  && GET_CODE (XEXP (XEXP (x, 0), 1)) == CONST_INT))
 	    {
 	      if (XEXP (x, 0) != current_function_internal_arg_pointer)
-		i = INTVAL (XEXP (XEXP (x, 0), 1));
+		i = INTVAL (XEXP (XEXP (x, 0), 1))
+                  * (UNITS_PER_WORD / REAL_UNITS_PER_WORD);
 
 	      /* expand_call should ensure this */
 	      if (arg->offset.var || GET_CODE (size_rtx) != CONST_INT)
