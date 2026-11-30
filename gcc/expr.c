@@ -306,8 +306,10 @@ static int is_zeros_p		PARAMS ((tree));
 static int mostly_zeros_p	PARAMS ((tree));
 static void store_constructor_field PARAMS ((rtx, unsigned HOST_WIDE_INT,
 					     HOST_WIDE_INT, enum machine_mode,
-					     tree, tree, int, int));
+					     tree, tree, int, int, int));
 static void store_constructor	PARAMS ((tree, rtx, int, HOST_WIDE_INT));
+static void store_constructor_at PARAMS ((tree, rtx, int, HOST_WIDE_INT,
+                                          HOST_WIDE_INT, HOST_WIDE_INT));
 static rtx store_field		PARAMS ((rtx, HOST_WIDE_INT,
 					 HOST_WIDE_INT, enum machine_mode,
 					 tree, enum machine_mode, int, tree,
@@ -6043,6 +6045,36 @@ mostly_zeros_p (exp)
   return is_zeros_p (exp);
 }
 
+/* Clear only the physical bits owned by an embedded constructor.  A
+   partial first or last word can contain a live neighboring field.  Use
+   ordinary block clearing for the aligned interior, without a temporary. */
+static void
+pdp10_clear_constructor_bits (target, pos, bits)
+     rtx target;
+     HOST_WIDE_INT pos, bits;
+{
+  HOST_WIDE_INT n;
+  target = pdp10_aggregate_word_mem (target);
+  if (pos % BITS_PER_WORD)
+    {
+      n = MIN (bits, BITS_PER_WORD - pos % BITS_PER_WORD);
+      if (n)
+        pdp10_packed_scalar_store (target, pos, n, const0_rtx);
+      pos += n;
+      bits -= n;
+    }
+  n = bits / BITS_PER_WORD;
+  if (n)
+    {
+      rtx block = adjust_address (target, BLKmode, pos / BITS_PER_WORD);
+      clear_storage (block, GEN_INT (n * UNITS_PER_WORD));
+      pos += n * BITS_PER_WORD;
+      bits -= n * BITS_PER_WORD;
+    }
+  if (bits)
+    pdp10_packed_scalar_store (target, pos, bits, const0_rtx);
+}
+
 /* Helper function for store_constructor.
    TARGET, BITSIZE, BITPOS, MODE, EXP are as for store_field.
    TYPE is the type of the CONSTRUCTOR, not the element type.
@@ -6056,17 +6088,57 @@ mostly_zeros_p (exp)
 
 static void
 store_constructor_field (target, bitsize, bitpos, mode, exp, type, cleared,
-			 alias_set)
+			 alias_set, physical)
      rtx target;
      unsigned HOST_WIDE_INT bitsize;
      HOST_WIDE_INT bitpos;
      enum machine_mode mode;
      tree exp, type;
      int cleared;
-     int alias_set;
+     int alias_set, physical;
 {
+  if (TREE_CODE (exp) == CONSTRUCTOR && GET_CODE (target) == MEM
+      && (bitpos % BITS_PER_WORD || bitsize % BITS_PER_WORD)
+      && (HOST_WIDE_INT) bitsize > 0)
+    {
+      /* Do not discard the intra-word origin of a nested aggregate or
+         round its clear to a whole word.  All descendant coordinates
+         remain relative to this containing memory object. */
+      store_constructor_at (exp, target, cleared, bitsize / BITS_PER_UNIT,
+                            bitpos, bitsize);
+      return;
+    }
+  if (physical && GET_CODE (target) == MEM && bitpos % BITS_PER_WORD
+      && (HOST_WIDE_INT) bitsize > 0
+      && TREE_CODE (exp) != CONSTRUCTOR)
+    {
+      tree ft = TREE_TYPE (exp);
+      if (bitsize <= BITS_PER_WORD
+          && (INTEGRAL_TYPE_P (ft) || POINTER_TYPE_P (ft)))
+        {
+          rtx value = expand_expr (exp, NULL_RTX, VOIDmode, EXPAND_NORMAL);
+          value = convert_modes (SImode, TYPE_MODE (ft), value,
+                                 TREE_UNSIGNED (ft));
+          pdp10_packed_scalar_store (pdp10_aggregate_word_mem (target),
+                                     bitpos, bitsize, value);
+          return;
+        }
+      if (bitsize == 2 * BITS_PER_WORD && TYPE_MODE (ft) == DFmode)
+        {
+          rtx value = expand_expr (exp, NULL_RTX, VOIDmode, EXPAND_NORMAL);
+          pdp10_packed_double_access (pdp10_aggregate_word_mem (target),
+                                      bitpos, NULL_RTX, value);
+          return;
+        }
+      /* Preserve raw bits for other unaligned leaves.  In particular a
+         BLKmode value is a physical aggregate, not a wide integer. */
+      store_bit_field (target, bitsize, bitpos, mode,
+                       expand_expr (exp, NULL_RTX, VOIDmode, EXPAND_NORMAL),
+                       -1);
+      return;
+    }
   if (TREE_CODE (exp) == CONSTRUCTOR
-      && bitpos % BITS_PER_UNIT == 0
+      && bitpos % REAL_BITS_PER_UNIT == 0
       /* If we have a non-zero bitpos for a register target, then we just
 	 let store_field do the bitfield handling.  This is unlikely to
 	 generate unnecessary clear instructions anyways.  */
@@ -6078,7 +6150,7 @@ store_constructor_field (target, bitsize, bitpos, mode, exp, type, cleared,
 			    GET_MODE (target) == BLKmode
 			    || 0 != (bitpos
 				     % GET_MODE_ALIGNMENT (GET_MODE (target)))
-			    ? BLKmode : VOIDmode, bitpos / BITS_PER_UNIT);
+			    ? BLKmode : VOIDmode, bitpos / REAL_BITS_PER_UNIT);
 
 
       /* Update the alias set, if required.  */
@@ -6096,6 +6168,106 @@ store_constructor_field (target, bitsize, bitpos, mode, exp, type, cleared,
 		 alias_set);
 }
 
+/* Only identical saved expressions or equal constants may be reused
+   across consecutive array elements.  Front-end narrowing conversions
+   can wrap the shared SAVE_EXPR in separate tree nodes. */
+static int
+pdp10_constructor_conversion_p (value)
+     tree value;
+{
+  return TREE_CODE (value) == NOP_EXPR || TREE_CODE (value) == CONVERT_EXPR
+    || TREE_CODE (value) == NON_LVALUE_EXPR;
+}
+
+static int
+pdp10_constructor_same_value (a, b)
+     tree a, b;
+{
+  while (TREE_CODE (a) == TREE_CODE (b) && TREE_TYPE (a) == TREE_TYPE (b)
+         && pdp10_constructor_conversion_p (a))
+    {
+      a = TREE_OPERAND (a, 0);
+      b = TREE_OPERAND (b, 0);
+    }
+  if (TREE_TYPE (a) != TREE_TYPE (b))
+    return 0;
+  if (a == b && (TREE_CODE (a) == SAVE_EXPR || TREE_CONSTANT (a)))
+    return 1;
+  return TREE_CODE (a) == INTEGER_CST && TREE_CODE (b) == INTEGER_CST
+    && tree_int_cst_equal (a, b);
+}
+
+/* A constant range embedded at a nonword bit origin repeats its
+   selector after at most one word's worth of element positions.
+   Emit one bounded group of stores in a loop, rather than expanding
+   the entire range or treating its displacement as a word count. */
+static void
+pdp10_store_constructor_range (target, pos, stride, count, bitsize, mode,
+                               value, type, cleared, alias_set)
+     rtx target;
+     HOST_WIDE_INT pos, stride, count, bitsize;
+     enum machine_mode mode;
+     tree value, type;
+     int cleared, alias_set;
+{
+  HOST_WIDE_INT a = BITS_PER_WORD, b = stride % BITS_PER_WORD;
+  HOST_WIDE_INT period, groups, tail, i;
+  rtx addr, mem, counter = NULL_RTX, loop = NULL_RTX;
+
+  while (b)
+    {
+      HOST_WIDE_INT r = a % b;
+      a = b;
+      b = r;
+    }
+  period = BITS_PER_WORD / a;
+  groups = count / period;
+  tail = count % period;
+  target = pdp10_aggregate_word_mem (target);
+  addr = copy_to_mode_reg (Pmode, plus_constant (XEXP (target, 0),
+                                                  pos / BITS_PER_WORD));
+  pos %= BITS_PER_WORD;
+  mem = gen_rtx_MEM (BLKmode, addr);
+  MEM_VOLATILE_P (mem) = MEM_VOLATILE_P (target);
+  set_mem_align (mem, BITS_PER_WORD);
+
+  /* The C front end gives every element of a range the same saved
+     value. Materialize it before entering the emitted loop. */
+  if (!TREE_CONSTANT (value))
+    {
+      tree vt = TREE_TYPE (value);
+      rtx v = expand_expr (value, NULL_RTX, VOIDmode, EXPAND_NORMAL);
+      if (TYPE_MODE (vt) != BLKmode)
+        v = force_reg (TYPE_MODE (vt), v);
+      value = make_tree (vt, v);
+      emit_queue ();
+    }
+  if (groups > 1)
+    {
+      counter = copy_to_mode_reg (SImode, GEN_INT (groups));
+      loop = gen_label_rtx ();
+      emit_label (loop);
+    }
+  if (groups)
+    {
+      for (i = 0; i < period; ++i)
+        store_constructor_field (mem, bitsize, pos + i * stride, mode,
+                                 value, type, cleared, alias_set, 1);
+      if (groups > 1 || tail)
+        emit_insn (gen_addsi3 (addr, addr,
+                              GEN_INT (period * stride / BITS_PER_WORD)));
+      if (groups > 1)
+        {
+          emit_insn (gen_subsi3 (counter, counter, const1_rtx));
+          emit_cmp_and_jump_insns (counter, const0_rtx, NE, NULL_RTX,
+                                   SImode, 0, loop);
+        }
+    }
+  for (i = 0; i < tail; ++i)
+    store_constructor_field (mem, bitsize, pos + i * stride, mode,
+                             value, type, cleared, alias_set, 1);
+}
+
 /* Store the value of constructor EXP into the rtx TARGET.
    TARGET is either a REG or a MEM; we know it cannot conflict, since
    safe_from_p has been called.
@@ -6110,6 +6282,18 @@ store_constructor (exp, target, cleared, size)
      rtx target;
      int cleared;
      HOST_WIDE_INT size;
+{
+  store_constructor_at (exp, target, cleared, size, 0, 0);
+}
+
+/* ORIGIN and EXTENT describe a partial physical subobject in TARGET.
+   Zero EXTENT selects the usual independently addressable object path. */
+static void
+store_constructor_at (exp, target, cleared, size, origin, extent)
+     tree exp;
+     rtx target;
+     int cleared;
+     HOST_WIDE_INT size, origin, extent;
 {
   tree type = TREE_TYPE (exp);
 #ifdef WORD_REGISTER_OPERATIONS
@@ -6128,7 +6312,10 @@ store_constructor (exp, target, cleared, size)
 	  && ! CONSTRUCTOR_ELTS (exp))
 	/* If the constructor is empty, clear the union.  */
 	{
-	  clear_storage (target, expr_size (exp));
+          if (extent)
+            pdp10_clear_constructor_bits (target, origin, extent);
+          else
+	    clear_storage (target, expr_size (exp));
 	  cleared = 1;
 	}
 
@@ -6148,7 +6335,7 @@ store_constructor (exp, target, cleared, size)
 	 clear the whole structure first.  Don't do this if TARGET is a
 	 register whose mode size isn't equal to SIZE since clear_storage
 	 can't handle this case.  */
-      else if (! cleared && size > 0
+      else if (! cleared && (size > 0 || extent > 0)
 	       && ((list_length (CONSTRUCTOR_ELTS (exp))
 		    != fields_length (type))
 		   || mostly_zeros_p (exp))
@@ -6156,11 +6343,14 @@ store_constructor (exp, target, cleared, size)
 		   || ((HOST_WIDE_INT) GET_MODE_SIZE (GET_MODE (target))
 		       == size)))
 	{
-	  clear_storage (target, GEN_INT (size));
+          if (extent)
+            pdp10_clear_constructor_bits (target, origin, extent);
+          else
+	    clear_storage (target, GEN_INT (size));
 	  cleared = 1;
 	}
 
-      if (! cleared)
+      if (! cleared && !extent)
 	emit_insn (gen_rtx_CLOBBER (VOIDmode, target));
 
       /* Store each element of the constructor into
@@ -6276,9 +6466,10 @@ store_constructor (exp, target, cleared, size)
 	      MEM_KEEP_ALIAS_SET_P (to_rtx) = 1;
 	    }
 
-	  store_constructor_field (to_rtx, bitsize, bitpos, mode,
+	  store_constructor_field (to_rtx, bitsize, bitpos + origin, mode,
 				   value, type, cleared,
-				   get_alias_set (TREE_TYPE (field)));
+				   get_alias_set (TREE_TYPE (field)),
+                                   extent != 0 || TYPE_PACKED (type));
 	}
     }
   else if (TREE_CODE (type) == ARRAY_TYPE
@@ -6366,12 +6557,14 @@ store_constructor (exp, target, cleared, size)
 	    need_to_clear = 1;
 	}
 
-      if (need_to_clear && size > 0)
+      if (need_to_clear && (size > 0 || extent > 0))
 	{
 	  if (! cleared)
 	    {
 	      if (REG_P (target))
 		emit_move_insn (target,  CONST0_RTX (GET_MODE (target)));
+              else if (extent)
+                pdp10_clear_constructor_bits (target, origin, extent);
 	      else
 		clear_storage (target, GEN_INT (size));
 	    }
@@ -6405,9 +6598,43 @@ store_constructor (exp, target, cleared, size)
 	    bitsize = (host_integerp (TYPE_SIZE (elttype), 1)
 		       ? tree_low_cst (TYPE_SIZE (elttype), 1)
 		       : -1);
+	  else if (extent && host_integerp (TYPE_SIZE (elttype), 1))
+            bitsize = tree_low_cst (TYPE_SIZE (elttype), 1);
 	  else
 	    bitsize = GET_MODE_BITSIZE (mode);
 
+          /* C's initializer parser expands GNU ranges to consecutive
+             entries sharing one saved expression.  Recover long runs
+             here so physical subobject initialization stays bounded. */
+          if (extent && const_bounds_p && index && host_integerp (index, 0)
+              && host_integerp (TYPE_SIZE (elttype), 1)
+              && pdp10_constructor_same_value (value, value))
+            {
+              tree last = elt, next;
+              HOST_WIDE_INT first = tree_low_cst (index, 0);
+              HOST_WIDE_INT stride = tree_low_cst (TYPE_SIZE (elttype), 1);
+              HOST_WIDE_INT count = 1;
+              for (next = TREE_CHAIN (last); next; next = TREE_CHAIN (last))
+                {
+                  tree ni = TREE_PURPOSE (next);
+                  if (!ni || !host_integerp (ni, 0)
+                      || tree_low_cst (ni, 0) != first + count
+                      || !pdp10_constructor_same_value (value, TREE_VALUE (next)))
+                    break;
+                  last = next;
+                  ++count;
+                }
+              if (stride > 0 && count > 2 && count * stride > 40 * 8)
+                {
+                  pdp10_store_constructor_range (target,
+                       origin + (first - minelt) * stride, stride, count,
+                       bitsize, mode, value, type, cleared,
+                       get_alias_set (elttype));
+                  elt = last;
+                  i += count - 1;
+                  continue;
+                }
+            }
 	  if (index != NULL_TREE && TREE_CODE (index) == RANGE_EXPR)
 	    {
 	      tree lo_index = TREE_OPERAND (index, 0);
@@ -6417,6 +6644,29 @@ store_constructor (exp, target, cleared, size)
 	      HOST_WIDE_INT lo, hi, count;
 	      tree position;
 
+              /* A partial subobject cannot use the ordinary dynamic
+                 word-addressed range expansion.  Keep its physical
+                 bit origin and bound the emitted loop body. */
+              if (extent && const_bounds_p
+                  && host_integerp (lo_index, 0)
+                  && host_integerp (hi_index, 0)
+                  && host_integerp (TYPE_SIZE (elttype), 1)
+                  && tree_low_cst (TYPE_SIZE (elttype), 1) > 0)
+                {
+                  lo = tree_low_cst (lo_index, 0);
+                  hi = tree_low_cst (hi_index, 0);
+                  count = hi - lo + 1;
+                  if (count > 2 && count * tree_low_cst (TYPE_SIZE (elttype), 1)
+                      > 40 * 8)
+                    {
+                      HOST_WIDE_INT stride = tree_low_cst (TYPE_SIZE (elttype), 1);
+                      pdp10_store_constructor_range (target,
+                           origin + (lo - minelt) * stride, stride, count,
+                           bitsize, mode, value, type, cleared,
+                           get_alias_set (elttype));
+                      continue;
+                    }
+                }
 	      /* If the range is constant and "small", unroll the loop.  */
 	      if (const_bounds_p
 		  && host_integerp (lo_index, 0)
@@ -6425,6 +6675,7 @@ store_constructor (exp, target, cleared, size)
 		      hi = tree_low_cst (hi_index, 0),
 		      count = hi - lo + 1,
 		      (GET_CODE (target) != MEM
+                       || extent
 		       || count <= 2
 		       || (host_integerp (TYPE_SIZE (elttype), 1)
 			   && (tree_low_cst (TYPE_SIZE (elttype), 1) * count
@@ -6445,8 +6696,8 @@ store_constructor (exp, target, cleared, size)
 			}
 
 		      store_constructor_field
-			(target, bitsize, bitpos, mode, value, type, cleared,
-			 get_alias_set (elttype));
+			(target, bitsize, bitpos + origin, mode, value, type, cleared,
+			 get_alias_set (elttype), extent != 0);
 		    }
 		}
 	      else
@@ -6542,8 +6793,9 @@ store_constructor (exp, target, cleared, size)
 		  MEM_KEEP_ALIAS_SET_P (target) = 1;
 		}
 
-	      store_constructor_field (target, bitsize, bitpos, mode, value,
-				       type, cleared, get_alias_set (elttype));
+	      store_constructor_field (target, bitsize, bitpos + origin, mode, value,
+				       type, cleared, get_alias_set (elttype),
+                                       extent != 0);
 
 	    }
 	}
