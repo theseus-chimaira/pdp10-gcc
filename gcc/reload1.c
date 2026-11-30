@@ -5739,16 +5739,33 @@ choose_reload_regs (chain)
 		    abort ();
 		}
 
-	      /* If we found a spill reg, reject it unless it is free
-		 and of the desired class.  */
-	      if (equiv != 0
-		  && ((TEST_HARD_REG_BIT (reload_reg_used_at_all, regno)
-		       && ! free_for_value_p (regno, rld[r].mode,
-					      rld[r].opnum, rld[r].when_needed,
-					      rld[r].in, rld[r].out, r, 1))
-		      || ! TEST_HARD_REG_BIT (reg_class_contents[(int) rld[r].class],
-					      regno)))
-		equiv = 0;
+          /* Check the entire equivalent register group, not just its first
+             register.  A later word may overlap a previously assigned reload.
+             Cancelling inheritance would still leave two reloads writing
+             overlapping registers.  */
+          if (equiv != 0)
+            {
+              int nr = HARD_REGNO_NREGS (regno, rld[r].mode);
+              int k, used = 0;
+
+              for (k = 0; k < nr; k++)
+                {
+                  if (regno + k >= FIRST_PSEUDO_REGISTER
+                      || ! TEST_HARD_REG_BIT
+                        (reg_class_contents[(int) rld[r].class], regno + k))
+                    {
+                      equiv = 0;
+                      break;
+                    }
+                  if (TEST_HARD_REG_BIT (reload_reg_used_at_all, regno + k))
+                    used = 1;
+                }
+              if (equiv && used
+                  && ! free_for_value_p (regno, rld[r].mode,
+                                        rld[r].opnum, rld[r].when_needed,
+                                        rld[r].in, rld[r].out, r, 1))
+                equiv = 0;
+            }
 
 	      if (equiv != 0 && ! HARD_REGNO_MODE_OK (regno, rld[r].mode))
 		equiv = 0;
