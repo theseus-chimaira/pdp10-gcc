@@ -4878,6 +4878,33 @@ pdp10_array_string_element_bits (array_type)
   return n / units;
 }
 
+/* Fill omitted elements in their actual native byte width, including
+   flattened narrow multidimensional arrays.  The generic .space hook
+   reserves whole words and therefore cannot describe partial gaps. */
+static void
+pdp10_constructor_zeros (type, size)
+     tree type;
+     HOST_WIDE_INT size;
+{
+  if (size <= 0)
+    return;
+  if (TREE_CODE (type) == ARRAY_TYPE)
+    {
+      int width, units;
+      do
+        type = TREE_TYPE (type);
+      while (TREE_CODE (type) == ARRAY_TYPE);
+      width = pdp10_bytesize (type);
+      units = int_size_in_bytes (type);
+      if (INTEGRAL_TYPE_P (type) && width > 0 && width < BITS_PER_WORD
+          && units > 0 && size % units == 0)
+        {
+          pdp10_output_zero_elements (asm_out_file, size / units, width);
+          return;
+        }
+    }
+  assemble_zeros (size);
+}
 /* Output a STRING_CST used as an array initializer.  Do not use
    ASM_OUTPUT_ASCII here: for uchar6/7/8/9 arrays we need raw array element
    values, not assembler text-string policy such as SIXBIT conversion.
@@ -5000,7 +5027,11 @@ output_constant (exp, size, align)
      This means to fill the space with zeros.  */
   if (TREE_CODE (exp) == CONSTRUCTOR && CONSTRUCTOR_ELTS (exp) == 0)
     {
+#ifdef __PDP10_H__
+      pdp10_constructor_zeros (TREE_TYPE (exp), size);
+#else
       assemble_zeros (size);
+#endif
       return;
     }
 
@@ -5072,10 +5103,11 @@ output_constant (exp, size, align)
       if (TREE_CODE (exp) == CONSTRUCTOR)
 	{
 	  int n = tree_low_cst (TYPE_SIZE (TREE_TYPE (TREE_TYPE (exp))), 1);
+	  int saved_bits_per_unit = pdp10_bits_per_unit;
 	  if (n % 9 != 0)
 	    pdp10_bits_per_unit = n / tree_low_cst (TYPE_SIZE_UNIT (TREE_TYPE (TREE_TYPE (exp))), 1);
 	  output_constructor (exp, size, align);
-	  pdp10_bits_per_unit = BITS_PER_UNIT;
+	  pdp10_bits_per_unit = saved_bits_per_unit;
 	  return;
 	}
       else if (TREE_CODE (exp) == STRING_CST)
@@ -5083,7 +5115,7 @@ output_constant (exp, size, align)
 #ifdef __PDP10_H__
 	  thissize = pdp10_output_string_initializer (exp, size, align);
 	  if (size > thissize)
-	    assemble_zeros (size - thissize);
+	    pdp10_constructor_zeros (TREE_TYPE (exp), size - thissize);
 	  return;
 #else
 	  thissize = MIN (TREE_STRING_LENGTH (exp), size);
@@ -5475,11 +5507,26 @@ output_constructor (exp, size, align)
 	  HOST_WIDE_INT index;
 	  unsigned int align2 = min_align (align, fieldsize * BITS_PER_UNIT);
 
+          HOST_WIDE_INT pos = (lo_index - tree_low_cst (min_index, 0))
+            * fieldsize;
+          if (pos > total_bytes)
+            {
+#ifdef __PDP10_H__
+              pdp10_constructor_zeros (type, pos - total_bytes);
+#else
+              assemble_zeros (pos - total_bytes);
+#endif
+              total_bytes = pos;
+            }
 	  for (index = lo_index; index <= hi_index; index++)
 	    {
 	      /* Output the element's initial value.  */
 	      if (val == 0)
+#ifdef __PDP10_H__
+                pdp10_constructor_zeros (type, fieldsize);
+#else
 		assemble_zeros (fieldsize);
+#endif
 	      else
 		output_constant (val, fieldsize, align2);
 
@@ -5542,8 +5589,10 @@ output_constructor (exp, size, align)
               if (pdp10_declared_layout)
                 pdp10_native_constructor_padding (total_bytes, pos);
               else
-#endif
+                pdp10_constructor_zeros (type, pos - total_bytes);
+#else
 	      assemble_zeros (pos - total_bytes);
+#endif
 	      total_bytes = pos;
 	    }
 
@@ -5626,7 +5675,11 @@ output_constructor (exp, size, align)
 	  else
 #endif
 	  if (val == 0)
+#ifdef __PDP10_H__
+            pdp10_constructor_zeros (field ? TREE_TYPE (field) : type, fieldsize);
+#else
 	    assemble_zeros (fieldsize);
+#endif
 	  else
 	    output_constant (val, fieldsize, align2);
 
@@ -5791,7 +5844,11 @@ output_constructor (exp, size, align)
 #endif
 
   if (total_bytes < size)
+#ifdef __PDP10_H__
+    pdp10_constructor_zeros (type, size - total_bytes);
+#else
     assemble_zeros (size - total_bytes);
+#endif
 }
 
 /* This TREE_LIST contains any weak symbol declarations waiting

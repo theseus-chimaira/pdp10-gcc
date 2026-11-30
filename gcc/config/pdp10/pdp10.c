@@ -6997,6 +6997,47 @@ pdp10_align_with_pad (pad)
 }
 #endif /* __PDP10_GAS_H__ */
 
+/* Emit missing array elements in the same packing stream as nonzero
+   elements.  A C storage-unit count is not an assembler reservation:
+   even a gap at the start of an array can end inside a word.  Skip only
+   complete zero words, retaining the final group in the byte stream so
+   a following field can use any otherwise unused bits. */
+void
+pdp10_output_zero_elements (stream, count, width)
+     FILE *stream;
+     HOST_WIDE_INT count;
+     int width;
+{
+  HOST_WIDE_INT words;
+  int slots = BITS_PER_WORD / width;
+#ifdef __PDP10_GAS_H__
+  int *used = &gas_bits_in_word;
+#else
+  int *used = &bits_in_word;
+#endif
+
+  while (count > 0 && *used != 0)
+    {
+      if (*used + width > BITS_PER_WORD)
+        {
+          pdp10_output_byte (stream, NULL_RTX, 0);
+          break;
+        }
+      pdp10_output_byte (stream, const0_rtx, width);
+      --count;
+    }
+  if (count == 0)
+    return;
+  words = (count - 1) / slots;
+  if (words > 0)
+    {
+      ASM_OUTPUT_SKIP (stream, (int) (words * UNITS_PER_WORD));
+      count -= words * slots;
+    }
+  while (count-- > 0)
+    pdp10_output_byte (stream, const0_rtx, width);
+}
+
 
 
 /**********************************************************************

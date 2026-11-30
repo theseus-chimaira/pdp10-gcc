@@ -260,6 +260,7 @@ extern const char *
 extern void	pdp10_output_byte PARAMS ((FILE *stream, rtx exp,
 					   int byte_size));
 extern void	pdp10_asm_output_skip PARAMS ((FILE *stream, int nbytes));
+extern void pdp10_output_zero_elements PARAMS ((FILE *, HOST_WIDE_INT, int));
 extern rtx	pdp10_compare_op0, pdp10_compare_op1;
 #endif
 
