@@ -796,15 +796,10 @@
 	(match_operand:HI 1 "register_operand" "r"))]
   "pdp10_scalar_mem_p (operands[0])"
   "hrrm %1,%W0")
-(define_insn ""
-  [(set (zero_extract:SI
-	 (match_operand:SI 0 "memory_operand" "+m")
-	 (const_int 18)
-	 (const_int 18))
-	(and:SI (match_operand:SI 1 "register_operand" "r")
-		(const_int RIGHT_HALF)))]
-  "pdp10_scalar_mem_p (operands[0])"
-  "hrlm %1,%0")
+
+;; Explicit physical halfword inserts, including pointer address updates
+;; in anonymous outgoing argument slots, use HRR/HRL below.  Scalar MEM
+;; classification cannot change the bit position of a ZERO_EXTRACT.
 
 ;; Same rule for scalar HI objects: storing a promoted register into a
 ;; scalar halfword slot should not require a separate zero-extension
