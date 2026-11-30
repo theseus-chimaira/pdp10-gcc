@@ -2664,6 +2664,49 @@ build_binary_op (code, orig_op0, orig_op1, convert_p)
 /* Return a tree for the difference of pointers OP0 and OP1.
    The resulting tree has type int.  */
 
+#ifdef __PDP10_H__
+/* pointer_int_sum scales its offset to the native address unit before
+   building PLUS_EXPR.  Recover C storage units before cancelling a
+   shared base.  The offset is a number, not an encoded pointer, even
+   though the front end gives it pointer type.  */
+static tree
+pdp10_pointer_offset_in_units (offset, pointer_type, result_type)
+     tree offset, pointer_type, result_type;
+{
+  int width = pdp10_bytesize (TREE_TYPE (pointer_type));
+  int scale = width >= BITS_PER_WORD ? UNITS_PER_WORD
+    : width == BITS_PER_WORD / 2 ? 2 : 1;
+
+  if ((TREE_CODE (offset) == CONVERT_EXPR || TREE_CODE (offset) == NOP_EXPR)
+      && INTEGRAL_TYPE_P (TREE_TYPE (TREE_OPERAND (offset, 0))))
+    offset = TREE_OPERAND (offset, 0);
+  offset = convert (result_type, offset);
+  if (scale != 1)
+    offset = fold (build (MULT_EXPR, result_type, offset,
+                          convert (result_type, build_int_2 (scale, 0))));
+  return offset;
+}
+
+/* A conversion to a finer native pointer preserves the coordinate of
+   an aligned object.  A conversion to a coarser one can discard a byte
+   position; mixed logical exact-width representations likewise need
+   the typed pointer subtraction rather than cancellation.  */
+static int
+pdp10_offset_cast_preserves_units (from, to)
+     tree from, to;
+{
+  tree a = TREE_TYPE (from), b = TREE_TYPE (to);
+  int aw = pdp10_bytesize (a), bw = pdp10_bytesize (b);
+
+  if (aw == bw && pdp10_exact32_type_p (a) == pdp10_exact32_type_p (b))
+    return 1;
+  if (pdp10_exact32_type_p (a) || pdp10_exact32_type_p (b))
+    return 0;
+  return (aw == 36 || aw == 18 || aw == 9)
+    && (bw == 36 || bw == 18 || bw == 9) && aw >= bw;
+}
+#endif
+
 static tree
 pointer_diff (op0, op1)
      tree op0, op1;
@@ -2674,6 +2717,9 @@ pointer_diff (op0, op1)
   tree target_type = TREE_TYPE (TREE_TYPE (op0));
   tree con0, con1, lit0, lit1;
   tree orig_op1 = op1;
+#ifdef __PDP10_H__
+  tree offset_type0, offset_type1;
+#endif
 
   if (pedantic || warn_pointer_arith)
     {
@@ -2699,6 +2745,11 @@ pointer_diff (op0, op1)
   con0 = TREE_CODE (op0) == NOP_EXPR ? TREE_OPERAND (op0, 0) : op0;
   con1 = TREE_CODE (op1) == NOP_EXPR ? TREE_OPERAND (op1, 0) : op1;
 
+#ifdef __PDP10_H__
+  offset_type0 = TREE_TYPE (con0);
+  offset_type1 = TREE_TYPE (con1);
+#endif
+
   if (TREE_CODE (con0) == PLUS_EXPR)
     {
       lit0 = TREE_OPERAND (con0, 1);
@@ -2715,26 +2766,20 @@ pointer_diff (op0, op1)
   else
     lit1 = integer_zero_node;
 
-  /* The exact16 C-unit offsets can themselves have pointer type.
-     Keep typed dynamic subtraction intact instead of interpreting
-     those integer offsets as encoded software pointers. Constant
-     same-base offsets are still eligible for initializer folding. */
   if (operand_equal_p (con0, con1, 0)
 #ifdef __PDP10_H__
-      && (!(TARGET_EXTENDED && pdp10_bytesize (target_type) == 16)
-          || (TREE_CODE (lit0) == INTEGER_CST
-              && TREE_CODE (lit1) == INTEGER_CST))
+      && POINTER_TYPE_P (offset_type0) && POINTER_TYPE_P (offset_type1)
+      && pdp10_offset_cast_preserves_units (offset_type0, TREE_TYPE (op0))
+      && pdp10_offset_cast_preserves_units (offset_type1, TREE_TYPE (op1))
 #endif
       )
     {
+#ifdef __PDP10_H__
+      op0 = pdp10_pointer_offset_in_units (lit0, offset_type0, restype);
+      op1 = pdp10_pointer_offset_in_units (lit1, offset_type1, restype);
+#else
       op0 = lit0;
       op1 = lit1;
-#ifdef __PDP10_H__
-      if (TARGET_EXTENDED && pdp10_bytesize (target_type) == 16)
-        {
-          op0 = convert (restype, op0);
-          op1 = convert (restype, op1);
-        }
 #endif
     }
 
