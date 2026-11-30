@@ -6523,6 +6523,10 @@ int pdp10_bits_per_unit = BITS_PER_UNIT;
    service that the MACRO path gets from BYTE pseudo output.  */
 static HOST_WIDE_INT gas_byte_word;
 static int gas_bits_in_word;
+/* A BYTE directive in progress may contain symbolic as well as numeric
+   fields.  End it only at a word boundary, preserving neighbouring fields. */
+static int gas_symbolic_byte_word;
+static void pdp10_gas_print_labeldiff PARAMS ((FILE *, rtx));
 
 void
 pdp10_output_byte (stream, exp, byte_size)
@@ -6537,24 +6541,52 @@ pdp10_output_byte (stream, exp, byte_size)
     {
       if (gas_bits_in_word > 0)
 	{
-	  gas_byte_word <<= BITS_PER_WORD - gas_bits_in_word;
-	  fputs ("\t.word\t", stream);
-	  pdp10_print_unsigned (stream, gas_byte_word);
+          if (!gas_symbolic_byte_word)
+            {
+              gas_byte_word <<= BITS_PER_WORD - gas_bits_in_word;
+              fputs ("\t.word\t", stream);
+              pdp10_print_unsigned (stream, gas_byte_word);
+            }
 	  fputc ('\n', stream);
 	  gas_byte_word = 0;
 	  gas_bits_in_word = 0;
+          gas_symbolic_byte_word = 0;
 	}
       return;
     }
-
-  if (GET_CODE (exp) != CONST_INT)
-    abort ();
 
   if (byte_size <= 0 || byte_size > BITS_PER_WORD)
     abort ();
 
   if (gas_bits_in_word + byte_size > BITS_PER_WORD)
     pdp10_output_byte (stream, NULL_RTX, 0);
+
+  if (gas_symbolic_byte_word || GET_CODE (exp) != CONST_INT)
+    {
+      if (!gas_symbolic_byte_word)
+        {
+          fputs ("\tBYTE\t", stream);
+          if (gas_bits_in_word)
+            {
+              fprintf (stream, "(%d)", gas_bits_in_word);
+              pdp10_print_unsigned (stream, gas_byte_word);
+              fputc (',', stream);
+            }
+          gas_symbolic_byte_word = 1;
+        }
+      else
+        fputc (',', stream);
+      fprintf (stream, "(%d)", byte_size);
+      if (GET_CODE (exp) == CONST_INT)
+        pdp10_print_unsigned (stream, INTVAL (exp)
+                             & (((HOST_WIDE_INT) 1 << byte_size) - 1));
+      else
+        pdp10_gas_print_labeldiff (stream, exp);
+      gas_bits_in_word += byte_size;
+      if (gas_bits_in_word == BITS_PER_WORD)
+        pdp10_output_byte (stream, NULL_RTX, 0);
+      return;
+    }
 
   mask = ((HOST_WIDE_INT) 1 << byte_size) - 1;
   value = INTVAL (exp) & mask;
@@ -6648,156 +6680,38 @@ pdp10_gas_output_ascii (stream, ptr, len)
 }
 
 
-/* GAS/custom-assembler path: support a symbolic label difference stored in
-   the low half of a packed 18-bit short pair.
-
-   labels-3.c contains:
-
-       static const short ar[] = { &&l1 - &&l1, &&l2 - &&l1 };
-
-   The first element is an ordinary CONST_INT and leaves an 18-bit pending
-   high half in gas_byte_word.  The second element expands as a HImode
-   MINUS of two PDP-10 label pointer constants.  Generic varasm cannot split
-   that symbolic HImode value into target bytes, so assemble it here as one
-   complete 36-bit word:
-
-       .word  <pending-high-half shifted left 18> + label2 - label1
-
-   For the common {0, labeldiff} case this becomes just:
-
-       .word  label2-label1
-
-   which the local PDP-10 assembler resolves and naturally leaves in the
-   right halfword.  */
+/* Static label differences are C byte counts, represented as
+   4 * (word-label - word-label).  Only unwrap truncations here: extending
+   an already truncated symbolic value is not the same operation.  */
 static int
-pdp10_gas_labeldiff_halfword_part (x, labelp, offsetp)
+pdp10_gas_labeldiff_p (x)
      rtx x;
-     rtx *labelp;
-     HOST_WIDE_INT *offsetp;
 {
-  rtx a;
-  rtx b;
-
-  *offsetp = 0;
-
-  while (GET_CODE (x) == SUBREG || GET_CODE (x) == CONST)
-    {
-      if (GET_CODE (x) == SUBREG)
-	x = SUBREG_REG (x);
-      else
-	x = XEXP (x, 0);
-    }
-
-  if (GET_CODE (x) == LABEL_REF)
-    {
-      *labelp = x;
-      return 1;
-    }
-
-  if (GET_CODE (x) != PLUS)
-    return 0;
-
-  a = XEXP (x, 0);
-  b = XEXP (x, 1);
-
-  if (GET_CODE (a) == LABEL_REF && GET_CODE (b) == CONST_INT)
-    {
-      *labelp = a;
-      *offsetp = INTVAL (b);
-      return 1;
-    }
-
-  if (GET_CODE (b) == LABEL_REF && GET_CODE (a) == CONST_INT)
-    {
-      *labelp = b;
-      *offsetp = INTVAL (a);
-      return 1;
-    }
-
-  return 0;
-}
-
-static int
-pdp10_gas_labeldiff_halfword_p (x, leftp, rightp, deltap)
-     rtx x;
-     rtx *leftp;
-     rtx *rightp;
-     HOST_WIDE_INT *deltap;
-{
-  HOST_WIDE_INT loff;
-  HOST_WIDE_INT roff;
-
-  if (GET_CODE (x) == CONST)
+  while (GET_CODE (x) == CONST || GET_CODE (x) == SUBREG)
     x = XEXP (x, 0);
-
-  if (GET_CODE (x) != MINUS)
-    return 0;
-
-  if (! pdp10_gas_labeldiff_halfword_part (XEXP (x, 0), leftp, &loff))
-    return 0;
-
-  if (! pdp10_gas_labeldiff_halfword_part (XEXP (x, 1), rightp, &roff))
-    return 0;
-
-  *deltap = loff - roff;
-  return 1;
+  return (GET_CODE (x) == MULT
+          && GET_CODE (XEXP (x, 1)) == CONST_INT
+          && INTVAL (XEXP (x, 1)) == 4
+          && GET_CODE (XEXP (x, 0)) == MINUS
+          && GET_CODE (XEXP (XEXP (x, 0), 0)) == LABEL_REF
+          && GET_CODE (XEXP (XEXP (x, 0), 1)) == LABEL_REF);
 }
 
 static void
-pdp10_gas_print_labeldiff_halfword_expr (stream, left, right, delta)
+pdp10_gas_print_labeldiff (stream, x)
      FILE *stream;
-     rtx left;
-     rtx right;
-     HOST_WIDE_INT delta;
-{
-  output_addr_const (stream, left);
-  fputc ('-', stream);
-  output_addr_const (stream, right);
-
-  if (delta > 0)
-    {
-      fputc ('+', stream);
-      pdp10_print_unsigned (stream, delta);
-    }
-  else if (delta < 0)
-    {
-      fputc ('-', stream);
-      pdp10_print_unsigned (stream, -delta);
-    }
-}
-
-static int
-pdp10_gas_assemble_labeldiff_halfword (x)
      rtx x;
 {
-  rtx left;
-  rtx right;
-  HOST_WIDE_INT delta;
-  HOST_WIDE_INT high_word;
-
-  if (! pdp10_gas_labeldiff_halfword_p (x, &left, &right, &delta))
-    return 0;
-
-  /* This helper is for the second halfword of a packed pair.  If a future
-     case needs a symbolic first halfword, handle that separately rather
-     than silently changing the object layout.  */
-  if (gas_bits_in_word != 18)
-    return 0;
-
-  high_word = (gas_byte_word & (HOST_WIDE_INT) 0777777) << 18;
-
-  fputs ("\t.word\t", asm_out_file);
-  if (high_word != 0)
-    {
-      pdp10_print_unsigned (asm_out_file, high_word);
-      fputc ('+', asm_out_file);
-    }
-  pdp10_gas_print_labeldiff_halfword_expr (asm_out_file, left, right, delta);
-  fputc ('\n', asm_out_file);
-
-  gas_byte_word = 0;
-  gas_bits_in_word = 0;
-  return 1;
+  if (!pdp10_gas_labeldiff_p (x))
+    abort ();
+  while (GET_CODE (x) == CONST || GET_CODE (x) == SUBREG)
+    x = XEXP (x, 0);
+  x = XEXP (x, 0);
+  fputs ("4*(", stream);
+  output_addr_const (stream, XEXP (x, 0));
+  fputc ('-', stream);
+  output_addr_const (stream, XEXP (x, 1));
+  fputc (')', stream);
 }
 
 /* A local PDP-10 pointer constant is a pair of independent 18-bit fields:
@@ -6908,8 +6822,9 @@ pdp10_assemble_integer (x, size, aligned_p)
 	x = folded;
     }
 
-  if (size == 2 && pdp10_gas_assemble_labeldiff_halfword (x))
+  if (size <= 4 && pdp10_gas_labeldiff_p (x))
     {
+      pdp10_output_byte (asm_out_file, x, pdp10_bits_per_unit * size);
       pdp10_byte_count += size;
       return true;
     }
@@ -14023,16 +13938,49 @@ expand_subtract_pointers (mode, target, op0, type0, op1, type1)
   return target;
 }
 
+/* The semantic pointer-difference node must be recognized before generic
+   initializer validation.  A same-function pair of label addresses has no
+   surviving relocation; arbitrary pointer subtraction is not constant. */
+int
+pdp10_static_label_diff_p (exp)
+     tree exp;
+{
+  tree a, b;
+  if (TREE_CODE (exp) != PDP10_PTR_DIFF_EXPR)
+    return 0;
+  a = TREE_OPERAND (exp, 0);
+  b = TREE_OPERAND (exp, 1);
+  if (TREE_CODE (a) != ADDR_EXPR || TREE_CODE (b) != ADDR_EXPR)
+    return 0;
+  a = TREE_OPERAND (a, 0);
+  b = TREE_OPERAND (b, 0);
+  return (TREE_CODE (a) == LABEL_DECL && TREE_CODE (b) == LABEL_DECL
+          && DECL_CONTEXT (a) != NULL_TREE
+          && DECL_CONTEXT (a) == DECL_CONTEXT (b));
+}
+
 /* Expand the typed C pointer difference. Evaluate each operand once,
    preserving its value before expanding the other operand. */
 rtx
-pdp10_expand_pointer_diff (exp, target)
+pdp10_expand_pointer_diff (exp, target, modifier)
      tree exp;
      rtx target;
+     int modifier;
 {
   tree a = TREE_OPERAND (exp, 0), b = TREE_OPERAND (exp, 1);
-  rtx p = expand_expr (a, NULL_RTX, Pmode, EXPAND_NORMAL);
-  rtx q;
+  rtx p, q;
+  if (modifier == EXPAND_INITIALIZER && pdp10_static_label_diff_p (exp))
+    {
+      /* Expand LABEL_DECLs to preserve the forced-label bookkeeping,
+         but subtract their word addresses before scaling to C bytes. */
+      p = expand_expr (TREE_OPERAND (a, 0), NULL_RTX, VOIDmode,
+                       EXPAND_INITIALIZER);
+      q = expand_expr (TREE_OPERAND (b, 0), NULL_RTX, VOIDmode,
+                       EXPAND_INITIALIZER);
+      return gen_rtx_MULT (Pmode,
+               gen_rtx_MINUS (Pmode, XEXP (p, 0), XEXP (q, 0)), GEN_INT (4));
+    }
+  p = expand_expr (a, NULL_RTX, Pmode, EXPAND_NORMAL);
   p = protect_from_queue (p, 0);
   if (!CONSTANT_P (p))
     p = copy_to_mode_reg (Pmode, p);

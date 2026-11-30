@@ -207,7 +207,8 @@ extern int	pdp10_expand_cmpstrsi PARAMS ((rtx *operands));
 
 /* Pointer Arithmetic.  */
 extern int	pdp10_bytesize PARAMS ((tree type));
-extern rtx pdp10_expand_pointer_diff PARAMS ((tree, rtx));
+extern int pdp10_static_label_diff_p PARAMS ((tree));
+extern rtx pdp10_expand_pointer_diff PARAMS ((tree, rtx, int));
 extern int pdp10_const_logical_bit_pointer_p PARAMS ((rtx));
 extern int pdp10_exact32_type_p PARAMS ((tree));
 extern rtx pdp10_global_word_symbolic_add PARAMS ((rtx, HOST_WIDE_INT));

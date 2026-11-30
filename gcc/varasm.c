@@ -4640,6 +4640,49 @@ output_addressed_constants (exp)
    therefore, we do not need to check for such things as
    arithmetic-combinations of integers.  */
 
+#ifdef __PDP10_H__
+/* Classify the restricted symbolic label-difference initializer form.
+   0: ordinary expression; 1: supported; -1: unsupported combination.
+   In particular, widening after narrowing requires a signedness-aware
+   relocation expression, not simply the original word difference. */
+static int
+pdp10_label_initializer_kind (value)
+     tree value;
+{
+  tree inner;
+  int kind;
+
+  switch (TREE_CODE (value))
+    {
+    case PDP10_PTR_DIFF_EXPR:
+      return pdp10_static_label_diff_p (value) ? 1 : 0;
+    case NON_LVALUE_EXPR:
+      return pdp10_label_initializer_kind (TREE_OPERAND (value, 0));
+    case CONVERT_EXPR:
+    case NOP_EXPR:
+    case VIEW_CONVERT_EXPR:
+      inner = TREE_OPERAND (value, 0);
+      kind = pdp10_label_initializer_kind (inner);
+      if (kind > 0
+          && (!INTEGRAL_TYPE_P (TREE_TYPE (value))
+              || !INTEGRAL_TYPE_P (TREE_TYPE (inner))
+              || TYPE_PRECISION (TREE_TYPE (value)) > BITS_PER_WORD
+              || TYPE_PRECISION (TREE_TYPE (value))
+                 > TYPE_PRECISION (TREE_TYPE (inner))))
+        return -1;
+      return kind;
+    case PLUS_EXPR:
+    case MINUS_EXPR:
+      if (pdp10_label_initializer_kind (TREE_OPERAND (value, 0))
+          || pdp10_label_initializer_kind (TREE_OPERAND (value, 1)))
+        return -1;
+      return 0;
+    default:
+      return 0;
+    }
+}
+#endif
+
 tree
 initializer_constant_valid_p (value, endtype)
      tree value;
@@ -4649,8 +4692,19 @@ initializer_constant_valid_p (value, endtype)
      looks more like a constant to the back-end.  */
   value = (*lang_hooks.expand_constant) (value);
 
+#ifdef __PDP10_H__
+  {
+    int kind = pdp10_label_initializer_kind (value);
+    if (kind)
+      return (kind > 0 && INTEGRAL_TYPE_P (endtype)
+              && TYPE_PRECISION (endtype) <= BITS_PER_WORD)
+        ? null_pointer_node : 0;
+  }
+#endif
+
   switch (TREE_CODE (value))
     {
+
     case CONSTRUCTOR:
       if ((TREE_CODE (TREE_TYPE (value)) == UNION_TYPE
 	   || TREE_CODE (TREE_TYPE (value)) == RECORD_TYPE)

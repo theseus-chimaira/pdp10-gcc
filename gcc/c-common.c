@@ -3803,7 +3803,7 @@ c_expand_expr (exp, target, tmode, modifier)
     {
 #ifdef __PDP10_H__
     case PDP10_PTR_DIFF_EXPR:
-      return pdp10_expand_pointer_diff (exp, target);
+      return pdp10_expand_pointer_diff (exp, target, modifier);
 #endif
     case STMT_EXPR:
       {
