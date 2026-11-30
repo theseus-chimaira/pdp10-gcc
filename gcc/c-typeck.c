@@ -2730,6 +2730,19 @@ pointer_diff (op0, op1)
     }
 
 #ifdef __PDP10_H__
+  /* Null-base member offsets are C coordinates, not pointer words. */
+  {
+    tree left = pdp10_null_member_offset (op0);
+    tree right = pdp10_null_member_offset (op1);
+    if ((left && integer_zerop (op1)) || (right && integer_zerop (op0)))
+      {
+        tree delta = build_binary_op (MINUS_EXPR,
+          convert (restype, left ? left : integer_zero_node),
+          convert (restype, right ? right : integer_zero_node), 0);
+        return fold (build (EXACT_DIV_EXPR, restype, delta,
+                            convert (restype, c_size_in_bytes (target_type))));
+      }
+  }
   folded = pdp10_fold_global_scalar_diff (op0, op1, restype);
   if (folded) return folded;
 #endif
@@ -3284,6 +3297,7 @@ build_unary_op (code, xarg, flag)
       if (TREE_CODE (arg) == ARRAY_REF
 #ifdef __PDP10_H__
 	  && !pdp10_preserve_array_ref_address_p (arg)
+	  && !pdp10_null_member_ref_offset (arg)
 #endif
 	  )
 	{
@@ -3345,6 +3359,15 @@ build_unary_op (code, xarg, flag)
       if (!c_mark_addressable (arg))
 	return error_mark_node;
 
+#ifdef __PDP10_H__
+      if (pdp10_null_member_ref_offset (arg))
+        {
+          tree addr = build1 (ADDR_EXPR, argtype, arg);
+          TREE_CONSTANT (addr) = 1;
+          TREE_SIDE_EFFECTS (addr) = 0;
+          return addr;
+        }
+#endif
       {
 	tree addr;
 

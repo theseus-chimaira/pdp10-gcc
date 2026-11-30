@@ -31,6 +31,7 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 #include "convert.h"
 #include "c-common.h"
 #include "toplev.h"
+#include "tm_p.h"
 
 /* Change of width--truncation and extension of integers or reals--
    is represented with NOP_EXPR.  Proper functioning of many things
@@ -89,7 +90,14 @@ convert (type, expr)
     return convert (type, TREE_OPERAND (expr, 0));
 #endif
   if (code == INTEGER_TYPE || code == ENUMERAL_TYPE)
-    return fold (convert_to_integer (type, e));
+    {
+#ifdef __PDP10_H__
+      tree offset = pdp10_null_member_offset (e);
+      if (offset)
+        return fold (convert_to_integer (type, offset));
+#endif
+      return fold (convert_to_integer (type, e));
+    }
   if (code == BOOLEAN_TYPE)
     {
       tree t = c_common_truthvalue_conversion (expr);

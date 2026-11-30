@@ -15768,6 +15768,133 @@ pdp10_initializer_ref_bitpos (exp, basep, bitposp)
 }
 
 
+/* Retain a null-derived member's physical C storage coordinate until
+   its consumer is known.  Only constant native member/array selections
+   qualify; a loaded or arbitrary nonzero pointer is not an offset. */
+static int
+pdp10_null_ref_bitpos (object, bitsp)
+     tree object;
+     pdp10_word36 *bitsp;
+{
+  tree parent, field, type, index, domain, low;
+  pdp10_word36 base, bits;
+  HOST_WIDE_INT idx;
+  int width;
+
+  switch (TREE_CODE (object))
+    {
+    case INDIRECT_REF:
+      if (!integer_zerop (TREE_OPERAND (object, 0)))
+        return 0;
+      *bitsp = 0;
+      return 1;
+    case COMPONENT_REF:
+      parent = TREE_OPERAND (object, 0);
+      field = TREE_OPERAND (object, 1);
+      type = TREE_TYPE (parent);
+      if (DECL_BIT_FIELD_TYPE (field) || !pdp10_null_ref_bitpos (parent, &base))
+        return 0;
+      width = pdp10_bytesize (TREE_TYPE (field));
+      if (width != 9 && width != 18 && width != 36)
+        return 0;
+      /* Word and aggregate accesses use declared word alignment.  Native
+         narrow members use the same positions as local byte pointers. */
+      if (TARGET_EXTENDED || TREE_CODE (type) == UNION_TYPE
+          || TYPE_PACKED (type) || DECL_PACKED (field)
+          || width == BITS_PER_WORD
+          || TREE_CODE (TREE_TYPE (field)) == RECORD_TYPE)
+        {
+          if (!DECL_FIELD_OFFSET (field)
+              || !host_integerp (DECL_FIELD_OFFSET (field), 1)
+              || !host_integerp (DECL_FIELD_BIT_OFFSET (field), 1))
+            return 0;
+          bits = int_bit_position (field);
+        }
+      else if (!pdp10_initializer_record_field_bitpos (type, field, &bits))
+        return 0;
+      /* The narrow pointer builder falls back to the declared layout
+         if the packed candidate crosses a word boundary. */
+      if (width < BITS_PER_WORD && bits % BITS_PER_WORD + width > BITS_PER_WORD)
+        bits = int_bit_position (field);
+      if (bits > PDP10_WORD36_MASK || base > PDP10_WORD36_MASK - bits)
+        return 0;
+      *bitsp = base + bits;
+      return 1;
+    case ARRAY_REF:
+      parent = TREE_OPERAND (object, 0);
+      index = TREE_OPERAND (object, 1);
+      domain = TYPE_DOMAIN (TREE_TYPE (parent));
+      low = domain ? TYPE_MIN_VALUE (domain) : integer_zero_node;
+      type = TREE_TYPE (object);
+      if (!host_integerp (index, 0) || !host_integerp (low, 0)
+          || !pdp10_null_ref_bitpos (parent, &base)
+          || !TYPE_SIZE (type) || !host_integerp (TYPE_SIZE (type), 1))
+        return 0;
+      idx = tree_low_cst (index, 0) - tree_low_cst (low, 0);
+      if (idx < 0)
+        return 0;
+      bits = tree_low_cst (TYPE_SIZE (type), 1);
+      if (bits && (pdp10_word36) idx > (PDP10_WORD36_MASK - base) / bits)
+        return 0;
+      *bitsp = base + (pdp10_word36) idx * bits;
+      return 1;
+    default:
+      return 0;
+    }
+}
+
+tree
+pdp10_null_member_ref_offset (object)
+     tree object;
+{
+  pdp10_word36 bits;
+  tree member = object;
+  int width;
+  /* Do not turn arbitrary null-pointer array arithmetic into offsetof. */
+  while (TREE_CODE (member) == ARRAY_REF)
+    member = TREE_OPERAND (member, 0);
+  if (TREE_CODE (member) != COMPONENT_REF
+      || !pdp10_null_ref_bitpos (object, &bits)
+      || bits % BITS_PER_UNIT)
+    return NULL_TREE;
+  width = pdp10_bytesize (TREE_TYPE (object));
+  if (width != 9 && width != 18 && width != 36)
+    return NULL_TREE;
+  if (bits % BITS_PER_WORD + width > BITS_PER_WORD
+      || (TARGET_EXTENDED && bits % width))
+    return NULL_TREE;
+  return size_int (bits / BITS_PER_UNIT);
+}
+
+/* Strip only pointer conversions that preserve the storage coordinate.
+   Do not mistake a nonzero raw integer-to-pointer cast for offsetof. */
+tree
+pdp10_null_member_offset (exp)
+     tree exp;
+{
+  tree inner, result;
+  int width;
+  if (!POINTER_TYPE_P (TREE_TYPE (exp)))
+    return NULL_TREE;
+  if (TREE_CODE (exp) == ADDR_EXPR)
+    return pdp10_null_member_ref_offset (TREE_OPERAND (exp, 0));
+  if (TREE_CODE (exp) != NOP_EXPR && TREE_CODE (exp) != CONVERT_EXPR
+      && TREE_CODE (exp) != NON_LVALUE_EXPR)
+    return NULL_TREE;
+  inner = TREE_OPERAND (exp, 0);
+  result = pdp10_null_member_offset (inner);
+  if (!result)
+    return NULL_TREE;
+  width = pdp10_bytesize (TREE_TYPE (TREE_TYPE (exp)));
+  if (width != 9 && width != 18 && width != 36)
+    return NULL_TREE;
+  if ((width > pdp10_bytesize (TREE_TYPE (TREE_TYPE (inner)))
+       || TARGET_EXTENDED)
+      && (tree_low_cst (result, 1) * BITS_PER_UNIT) % width)
+    return NULL_TREE;
+  return result;
+}
+
 /* Compute the bit position of EXP relative to the beginning of its
    containing PDP-10 object.  Unlike pdp10_initializer_ref_bitpos, this
    deliberately stops at any dynamic base object, such as *p, because the
@@ -18146,6 +18273,29 @@ pdp10_expand_ADDR_EXP (exp, type, target, ignore, mod)
   /* If nonzero, TEMP will be set to the address of something that might
      be a MEM corresponding to a stack slot.  */
   temp = 0;
+
+  /* A null-derived member address which was not consumed by an integer
+     offset expression still denotes a native pointer, not a byte count. */
+  {
+    tree offset = pdp10_null_member_offset (exp);
+    if (offset)
+      {
+        pdp10_word36 units = tree_low_cst (offset, 1);
+        pdp10_word36 word = (units / UNITS_PER_WORD) & ADDRESS_MASK;
+        int bit = (units % UNITS_PER_WORD) * BITS_PER_UNIT;
+        int width = pdp10_bytesize (TREE_TYPE (TREE_TYPE (exp)));
+        int ps;
+        if (width == BITS_PER_WORD)
+          return pdp10_gen_word36_constant (word);
+        if (TARGET_EXTENDED)
+          {
+            ps = ps_base_for_bytesize (width) + bit / width;
+            return pdp10_gen_word36_constant (((pdp10_word36) ps << 30) | word);
+          }
+        ps = ((BITS_PER_WORD - bit - width) << 6) + width;
+        return pdp10_gen_word36_constant (((pdp10_word36) ps << 24) | word);
+      }
+  }
 
   if (TARGET_EXTENDED && !ignore)
     {

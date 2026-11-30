@@ -4724,6 +4724,11 @@ initializer_constant_valid_p (value, endtype)
       return null_pointer_node;
 
     case ADDR_EXPR:
+#ifdef __PDP10_H__
+      if (pdp10_null_member_offset (value))
+        return null_pointer_node;
+#endif
+      /* Fall through.  */
     case FDESC_EXPR:
       return staticp (TREE_OPERAND (value, 0)) ? TREE_OPERAND (value, 0) : 0;
 
