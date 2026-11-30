@@ -296,6 +296,7 @@ extern rtx	pdp10_convert_pointer PARAMS ((tree exp, rtx op0, rtx target,
 extern rtx	pdp10_convert_ptr PARAMS ((tree exp, rtx op0, rtx target,
 					   int from, int to, int not_null));
 extern rtx	pdp10_simplify_unspec PARAMS ((rtx x, rtx insn));
+extern rtx	pdp10_negate_wide_constant PARAMS ((rtx x));
 extern void	pdp10_md_array_offset PARAMS ((tree exp, tree index,
 					       tree unit_size, tree *offset,
 					       tree *bit_offset));

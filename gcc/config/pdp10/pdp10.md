@@ -2814,11 +2814,10 @@
        }
    }")
 
-;; KA10/PDP-6-class 71-bit DImode addition.  GCC's generic lowering
-;; computes the low word, then tests carry by sign-bit-flipping two
-;; temporaries and comparing them.  Use PDP-10 arithmetic flags directly
-;; instead, keeping the flag-setting ADD and JCRY0 in one insn so the
-;; intermediate carry flag does not have to be represented in RTL.
+;; PDP-6/KA10/KI10 normalized 71-bit addition.  Carry into the
+;; low word's sign position (CRY1) crosses the 35-bit payload boundary;
+;; CRY0 instead includes the redundant sign and is not the limb carry.
+;; Copy the final high-word sign into the low word after arithmetic.
 ;; Tie the in-place alternatives to operand 1; separate destinations
 ;; must not overlap either input. Even in-place arithmetic modifies
 ;; the low limb before the high input and its address have been read.
@@ -2830,29 +2829,37 @@
   {
     int same = rtx_equal_p (operands[0], operands[1]);
 
+    const char *sequence;
+
     switch (which_alternative / 2)
       {
       case 0:
-	return same
-	  ? "jfcl 17,.+1\;add %Z0,%Z2\;jcry0 .+2\;%_jrst .+2\;%_aoja %0,.+1\;add %0,%2"
-	  : "move %0,%1\;move %Z0,%Z1\;jfcl 17,.+1\;add %Z0,%Z2\;jcry0 .+2\;%_jrst .+2\;%_aoja %0,.+1\;add %0,%2";
+	sequence = same
+	  ? "jfcl 17,.+1\;add %Z0,%Z2\;jfcl 2,.+2\;%_jrst .+2\;%_aoja %0,.+1\;add %0,%2"
+	  : "move %0,%1\;move %Z0,%Z1\;jfcl 17,.+1\;add %Z0,%Z2\;jfcl 2,.+2\;%_jrst .+2\;%_aoja %0,.+1\;add %0,%2";
+        break;
       case 1:
-	return same
-	  ? "jfcl 17,.+1\;addi %Z0,%2\;jcry0 .+2\;%_jrst .+2\;%_aoja %0,.+1"
-	  : "move %0,%1\;move %Z0,%Z1\;jfcl 17,.+1\;addi %Z0,%2\;jcry0 .+2\;%_jrst .+2\;%_aoja %0,.+1";
+	sequence = same
+	  ? "jfcl 17,.+1\;addi %Z0,%2\;jfcl 2,.+2\;%_jrst .+2\;%_aoja %0,.+1"
+	  : "move %0,%1\;move %Z0,%Z1\;jfcl 17,.+1\;addi %Z0,%2\;jfcl 2,.+2\;%_jrst .+2\;%_aoja %0,.+1";
+        break;
       case 2:
-	return same
-	  ? "jfcl 17,.+1\;subi %Z0,%N2\;jcry0 .+2\;%_subi %0,1"
-	  : "move %0,%1\;move %Z0,%Z1\;jfcl 17,.+1\;subi %Z0,%N2\;jcry0 .+2\;%_subi %0,1";
+	sequence = same
+	  ? "jfcl 17,.+1\;subi %Z0,%N2\;jfcl 2,.+2\;%_subi %0,1"
+	  : "move %0,%1\;move %Z0,%Z1\;jfcl 17,.+1\;subi %Z0,%N2\;jfcl 2,.+2\;%_subi %0,1";
+        break;
       case 3:
-	return same
-	  ? "jfcl 17,.+1\;add %Z0,[%B2]\;jcry0 .+2\;%_jrst .+2\;%_aoja %0,.+1\;add %0,[%A2]"
-	  : "move %0,%1\;move %Z0,%Z1\;jfcl 17,.+1\;add %Z0,[%B2]\;jcry0 .+2\;%_jrst .+2\;%_aoja %0,.+1\;add %0,[%A2]";
+	sequence = same
+	  ? "jfcl 17,.+1\;add %Z0,[%B2]\;jfcl 2,.+2\;%_jrst .+2\;%_aoja %0,.+1\;add %0,[%A2]"
+	  : "move %0,%1\;move %Z0,%Z1\;jfcl 17,.+1\;add %Z0,[%B2]\;jfcl 2,.+2\;%_jrst .+2\;%_aoja %0,.+1\;add %0,[%A2]";
+        break;
       default:
 	abort ();
       }
+    output_asm_insn (sequence, operands);
+    return "tlz %Z0,0400000\;tlne %0,0400000\;%_tlo %Z0,0400000";
   }
-  [(set_attr "length" "6,8,5,7,4,6,6,8")])
+  [(set_attr "length" "9,11,8,10,7,9,9,11")])
 
 (define_insn "*adddi3"
   [(set (match_operand:DI 0 "nonimmediate_operand" "=r,r,r,r,o,o,o")
@@ -2946,20 +2953,17 @@
        }
    }")
 
-;; KA10/PDP-6-class 71-bit DImode subtraction.  GCC's generic lowering
-;; computes the low word, then builds an unsigned borrow test through
-;; sign-bit flips and a compare.  Use PDP-10 arithmetic flags directly:
-;; after SUB of the low word, JCRY0 means no borrow, so only the fallthrough
-;; path decrements the high word.
+;; Normalized 71-bit subtraction.  CRY1 is no borrow from the
+;; low 35-bit payload; the redundant sign must be restored afterwards.
 (define_insn "subdi3_71_no_dadd"
   [(set (match_operand:DI 0 "register_operand" "=&r,&r")
 	(minus:DI (match_operand:DI 1 "register_operand" "0,r")
 		  (match_operand:DI 2 "reg_or_mem_operand" "ro,ro")))]
   "TARGET_71BIT && !TARGET_KL10up"
   "@
-   jfcl 17,.+1\;sub %Z0,%Z2\;jcry0 .+2\;%_subi %0,1\;sub %0,%2
-   move %0,%1\;move %Z0,%Z1\;jfcl 17,.+1\;sub %Z0,%Z2\;jcry0 .+2\;%_subi %0,1\;sub %0,%2"
-  [(set_attr "length" "5,7")])
+   jfcl 17,.+1\;sub %Z0,%Z2\;jfcl 2,.+2\;%_subi %0,1\;sub %0,%2\;tlz %Z0,0400000\;tlne %0,0400000\;%_tlo %Z0,0400000
+   move %0,%1\;move %Z0,%Z1\;jfcl 17,.+1\;sub %Z0,%Z2\;jfcl 2,.+2\;%_subi %0,1\;sub %0,%2\;tlz %Z0,0400000\;tlne %0,0400000\;%_tlo %Z0,0400000"
+  [(set_attr "length" "8,10")])
 
 (define_insn "*subdi3"
   [(set (match_operand:DI 0 "register_operand" "=r,o")

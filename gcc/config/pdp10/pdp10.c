@@ -334,6 +334,28 @@ pdp10_split_integer_double (x, word0p, word1p)
   *word1p = word1 & WORD_MASK;
 }
 
+/* Negate a normalized DImode integer constant modulo 2^71.  RTL stores
+   the two physical words, so generic 72-bit negation would propagate
+   the redundant low-word sign into the high payload.  */
+rtx
+pdp10_negate_wide_constant (x)
+     rtx x;
+{
+  unsigned HOST_WIDE_INT hi, lo, bits;
+  HOST_WIDE_INT upper;
+
+  pdp10_split_integer_double (x, &hi, &lo);
+  lo &= SIGN_BIT - 1;
+  hi = (0 - hi - (lo != 0)) & WORD_MASK;
+  lo = ((0 - lo) & (SIGN_BIT - 1)) | (hi & SIGN_BIT);
+  bits = (hi << 36) | lo;
+  upper = (HOST_WIDE_INT) (hi >> (HOST_BITS_PER_WIDE_INT - 36));
+  if (hi & SIGN_BIT)
+    upper |= ~(((unsigned HOST_WIDE_INT) 1
+                << (72 - HOST_BITS_PER_WIDE_INT)) - 1);
+  return immed_double_const ((HOST_WIDE_INT) bits, upper, DImode);
+}
+
 
 /**********************************************************************
 

@@ -349,6 +349,14 @@ simplify_unary_operation (code, mode, op, op_mode)
   unsigned int width = GET_MODE_BITSIZE (mode);
   rtx trueop = avoid_constant_pool_reference (op);
 
+#ifdef __PDP10_H__
+  if (TARGET_71BIT && mode == DImode && code == NEG
+      && GET_MODE (trueop) == VOIDmode
+      && (GET_CODE (trueop) == CONST_INT
+          || GET_CODE (trueop) == CONST_DOUBLE))
+    return pdp10_negate_wide_constant (trueop);
+#endif
+
   /* The order of these tests is critical so that, for example, we don't
      check the wrong mode (input vs. output) for a conversion operation,
      such as FIX.  At some point, this should be simplified.  */
