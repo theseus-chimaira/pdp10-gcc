@@ -16677,7 +16677,8 @@ pdp10_dynamic_addr_expr_byte_pointer (exp, bytesize)
       if (base_size != bytesize)
         ptr = pdp10_convert_ptr (NULL_TREE, ptr, NULL_RTX,
                                  base_size, bytesize, 1);
-      return pdp10_expand_addbp_elements (TREE_TYPE (object), reg, ptr, inc);
+      reg = pdp10_expand_addbp_elements (TREE_TYPE (object), reg, ptr, inc);
+      goto adjust_index;
     }
 
   if (word_offset != 0 && GET_CODE (base_addr) != REG)
@@ -16688,8 +16689,11 @@ pdp10_dynamic_addr_expr_byte_pointer (exp, bytesize)
   /* Static/global addresses can still be returned as constants here.  Frame
      addresses and register-held pointers must be materialized at run time. */
   if (CONSTANT_ADDRESS_P (addr) && !pdp10_frame_address_p (addr))
-    return pdp10_plus_constant_word36 (addr,
-                                      ((pdp10_word36) ps) << 24);
+    {
+      reg = pdp10_plus_constant_word36 (addr,
+                                        ((pdp10_word36) ps) << 24);
+      goto adjust_index;
+    }
 
   reg = gen_reg_rtx (Pmode);
   if (GET_CODE (base_addr) == REG
@@ -16734,6 +16738,10 @@ pdp10_dynamic_addr_expr_byte_pointer (exp, bytesize)
      fields. */
   emit_TLO (reg, reg, ps << 6);
 
+ adjust_index:
+  /* A constant member base is not a constant element address when
+     the subscript is dynamic. Apply the element displacement on every
+     base construction path, including converted narrow record pointers. */
   if (dyn_index != NULL_TREE)
     {
       rtx index_rtx;
@@ -16741,6 +16749,24 @@ pdp10_dynamic_addr_expr_byte_pointer (exp, bytesize)
       index_rtx = expand_expr (dyn_index, NULL_RTX, Pmode, EXPAND_NORMAL);
       if (!register_operand (index_rtx, Pmode))
         index_rtx = force_reg (Pmode, index_rtx);
+      /* A word-aligned record stride is a displacement of the Y field,
+         not an architectural byte-pointer increment.  ADJBP on a
+         noncanonical POINT 18 at bit 9 has only one byte per word,
+         for example, although the record stride in 18-bit units was
+         calculated with two.  Move by the declared number of words
+         and preserve the original P/S, even on ADJBP-capable CPUs.
+         For a valid array element the word address cannot overflow Y. */
+      if (!TARGET_EXTENDED && dyn_index_scale != 1
+          && (dyn_index_scale * bytesize) % BITS_PER_WORD == 0)
+        {
+          HOST_WIDE_INT words = dyn_index_scale * bytesize / BITS_PER_WORD;
+          rtx result = gen_reg_rtx (Pmode);
+          if (words != 1)
+            index_rtx = expand_mult (Pmode, index_rtx, GEN_INT (words),
+                                     NULL_RTX, 0);
+          emit_insn (gen_addsi3 (result, force_reg (Pmode, reg), index_rtx));
+          return result;
+        }
       if (dyn_index_scale != 1)
         {
           rtx scaled = gen_reg_rtx (Pmode);
@@ -16748,7 +16774,8 @@ pdp10_dynamic_addr_expr_byte_pointer (exp, bytesize)
                                  GEN_INT (dyn_index_scale)));
           index_rtx = scaled;
         }
-      return pdp10_expand_addbp_elements (dyn_elem_type, reg, reg, index_rtx);
+      return pdp10_expand_addbp_elements (dyn_elem_type, gen_reg_rtx (Pmode),
+                                         reg, index_rtx);
     }
 
   return reg;
