@@ -244,6 +244,9 @@ extern const char *
 extern rtx	pdp10_flip_sign_bit PARAMS ((rtx x));
 #define pdp10_remove_unnecessary_label(INSN, LABEL)			\
 do {									\
+  /* A register RTX must never be treated as a label.  */		\
+  if (GET_CODE (LABEL) != CODE_LABEL)				\
+    abort ();								\
   /* Also see maybe_remove_label_and_following_code.  */		\
   if (get_attr_length (INSN) == 1 && --LABEL_NUSES (LABEL) == 0		\
       && !(LABEL_PRESERVE_P (LABEL) || LABEL_NAME (LABEL)))		\

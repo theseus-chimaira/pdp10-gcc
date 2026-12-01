@@ -7055,7 +7055,8 @@
 	|| (GET_CODE (next) == BARRIER
 	    && next_nonnote_insn (next) == operands[2]))
       {
-	pdp10_remove_unnecessary_label (insn, operands[1]);
+	/* Operand 2 is the branch label; operand 1 is the live AC. */
+	pdp10_remove_unnecessary_label (insn, operands[2]);
 	return "subi %0,1";
       }
     else
