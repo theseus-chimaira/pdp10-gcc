@@ -119,10 +119,17 @@ upstream historical maintenance notes rather than work specific to this fork.
   1317 distinct matrix keys, 1273 prior installed acceptances matched
   by current source hash, 44 remaining array-address failures repaired
   and verified. See gccerrors.md v11 and the reconciliation manifest.
+- [x] Verify mixed GCC/KCC C99 UCN, long ASCII and external inline
+  linkage: 352 mixed profiles and 176 exact negative link controls.
+  All 86 shared C99 v9 sources have historical GCC pass evidence.
+- [ ] Recover the host-only extended P10X link capability before
+  further extended C execution work. Installed GCC/DAS static-pointer
+  objects and KL10B ISA/paging tests pass; installed dlink rejects
+  --extended. Preserve existing local DXR and DAIMOS behavior.
 - [ ] Establish additional focused correctness coverage where evidence
   is missing. Historical queue closure is not complete C99 or matrix
-  conformance. Mixed GCC/KCC UCN linkage, raw Unicode source input,
-  extended-section execution and memory/performance remain unverified.
+  conformance. Raw Unicode source input, extended C execution and
+  memory/performance remain unverified.
 
 - [x] Repair and verify native PDP-6 GCC 36-bit signed/unsigned
   SF and D-format conversions. Canonical normalized 27-bit SF,

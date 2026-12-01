@@ -1,5 +1,32 @@
 # PDP-10 GCC error ledger
 
+## 2026-12-01 - mixed C99 linkage verified (v12)
+
+Installed compiler unchanged at 41fad5df. Testkit 2473fd51:
+352 mixed GCC/KCC linkage profiles pass (176 UCN, 88 long ASCII,
+88 external inline). All 176 missing/duplicate inline-provider
+links reject with the required diagnostics. Four mixed unit
+assignments, 11 local CPU/ISA profiles, paired optimization
+levels; no complete Cartesian product or ABI-wide claim.
+Installed toolchain hashes unchanged, no compiler or ABI change.
+All 86 shared C99 v9 sources have prior passing evidence for
+44 GCC profiles each. Historical evidence is not a new replay.
+
+Extended prerequisites: four global static-pointer object
+profiles pass with installed GCC/DAS; independent KL10B paging
+controls, 92 ISA assertions and 20 memory observations pass.
+Extended-link test stops at unsupported --extended in installed
+dlink. The historical host-only P10X implementation is absent
+from current daimos-tools HEAD. Restore/recover this capability
+before extended C runtime acceptance, retaining legacy DXR behavior.
+No linker change in this increment.
+
+Evidence: pdp10-testkit/manifests/PDP10-C99-MIXED-LINKAGE-20261201-v1.tsv.
+Raw evidence: $HOME/tmp/gcc-kcc-mixed-ucn-v1.nqbxAy.
+The prior 1317-key failure reconciliation remains unchanged.
+No full sweep, raw Unicode input, complete C99 conformance,
+extended C execution, peak memory or execution speed claim.
+
 ## 2026-12-01 - native array row stride installed (v11)
 
 Compiler 41fad5df, testkit 31431a1c. Constant MD_ARRAY_OFFSET
