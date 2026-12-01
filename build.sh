@@ -563,63 +563,66 @@ fi
 # symbols and public C library functions have different ownership.
 # Each installed assembly module is independently selectable by the linker.
 FREESTANDING_SRC="$SRC/gcc/config/pdp10/freestanding"
+# Common sources have one owner, KCC's runtime/libc. The GCC-only
+# legacy formatter, console adapter and ABI headers remain local.
+KCC_SHARED_ROOT=${P10_FREESTANDING_KCC_ROOT:-"$SRC/../kcc"}
+KCC_SHARED_ROOT=$(CDPATH= cd -- "$KCC_SHARED_ROOT" && pwd)
+FREESTANDING_COMMON="$KCC_SHARED_ROOT/runtime/libc"
+test -f "$FREESTANDING_COMMON/build-core-v3.sh" || {
+    echo 'error: canonical KCC freestanding source checkout required' >&2
+    exit 1
+}
 FREESTANDING_DST="$PREFIX/lib/gcc-lib/$TARGET/3.2/freestanding"
 FREESTANDING_INCLUDE="$PREFIX/$TARGET/include"
 P10C_TMPBASE=${TMPDIR:-$HOME/tmp}
 mkdir -p "$P10C_TMPBASE"
-P10C_INSTALL_STAGE=$(mktemp -d "$P10C_TMPBASE/gcc-p10c-install-v2.XXXXXXXX")
-sh "$FREESTANDING_SRC/build-archive-v2.sh" "$FREESTANDING_SRC" \
-    "$P10C_INSTALL_STAGE/libp10c-v2.a"
-sh "$FREESTANDING_SRC/build-shared-archives-v1.sh" "$FREESTANDING_SRC" \
-    "$P10C_INSTALL_STAGE"
+P10C_INSTALL_STAGE=$(mktemp -d "$P10C_TMPBASE/gcc-p10c-install-v3.XXXXXXXX")
+P10_CORE_GCC="$PREFIX/bin/$TARGET-gcc"
+export P10_CORE_GCC
+sh "$FREESTANDING_COMMON/build-core-v3.sh" "$P10C_INSTALL_STAGE"
 sh "$FREESTANDING_SRC/build-stdio-archive-v1.sh" "$FREESTANDING_SRC" \
     "$P10C_INSTALL_STAGE/libp10stdio-v1.a" \
     "$P10C_INSTALL_STAGE/p10stdio-format-v1.s"
-sh "$FREESTANDING_SRC/build-stdio-archive-v2.sh" "$FREESTANDING_SRC" \
+sh "$FREESTANDING_SRC/build-stdio-archive-v2.sh" "$FREESTANDING_COMMON" \
     "$P10C_INSTALL_STAGE/libp10stdio-v2.a" \
     "$P10C_INSTALL_STAGE/libp10stdio-daimos-v1.a" \
     "$P10C_INSTALL_STAGE"
-sh "$FREESTANDING_SRC/build-stdio-archive-v3.sh" "$FREESTANDING_SRC" \
+sh "$FREESTANDING_SRC/build-stdio-archive-v3.sh" "$FREESTANDING_COMMON" \
     "$P10C_INSTALL_STAGE/libp10stdio-v3.a" \
     "$P10C_INSTALL_STAGE/p10stdio-format-v3.s"
-sh "$FREESTANDING_SRC/build-heap-archive-v1.sh" "$FREESTANDING_SRC" \
+sh "$FREESTANDING_SRC/build-heap-archive-v1.sh" "$FREESTANDING_COMMON" \
     "$P10C_INSTALL_STAGE/libp10heap-arena-v1.a" \
     "$P10C_INSTALL_STAGE/p10heap-arena-v1.s"
-sh "$FREESTANDING_SRC/build-math-archive-v1.sh" "$FREESTANDING_SRC" \
+sh "$FREESTANDING_SRC/build-math-archive-v1.sh" "$FREESTANDING_COMMON" \
     "$P10C_INSTALL_STAGE"
-if [ "$INSTALL_WITH_PRIV" = yes ]; then
-	privileged_command mkdir -p "$FREESTANDING_DST" "$FREESTANDING_INCLUDE"
-	privileged_command cp "$FREESTANDING_SRC"/kcc-libc-*.s "$FREESTANDING_SRC/p10bytes-v2.s" "$FREESTANDING_DST/"
-	privileged_command cp "$P10C_INSTALL_STAGE/libp10c-v2.a" "$FREESTANDING_DST/"
-	privileged_command cp "$P10C_INSTALL_STAGE/libp10ctype-c-locale-v1.a" "$P10C_INSTALL_STAGE/libp10fp36-pdp6-v1.a" "$P10C_INSTALL_STAGE/libp10fp36-signed-df-pdp6-v1.a" "$FREESTANDING_DST/"
-	privileged_command cp "$P10C_INSTALL_STAGE/libp10heap-arena-v1.a" "$P10C_INSTALL_STAGE/p10heap-arena-v1.s" "$FREESTANDING_DST/"
-	privileged_command cp "$P10C_INSTALL_STAGE/libp10math-v1.a" "$P10C_INSTALL_STAGE"/p10math-*-v1.s "$FREESTANDING_DST/"
-	privileged_command cp "$P10C_INSTALL_STAGE/libp10stdio-v1.a" "$FREESTANDING_DST/"
-	privileged_command cp "$P10C_INSTALL_STAGE/p10stdio-format-v1.s" "$FREESTANDING_DST/"
-	privileged_command cp "$P10C_INSTALL_STAGE/libp10stdio-v2.a" "$P10C_INSTALL_STAGE/libp10stdio-daimos-v1.a" "$P10C_INSTALL_STAGE/libp10stdio-v3.a" "$FREESTANDING_DST/"
-	privileged_command cp "$P10C_INSTALL_STAGE/p10stdio-format-v2.s" "$P10C_INSTALL_STAGE/p10stdio-daimos-console-v1.s" "$P10C_INSTALL_STAGE/p10stdio-format-v3.s" "$FREESTANDING_DST/"
-	privileged_command cp "$FREESTANDING_SRC/include/string.h" "$FREESTANDING_SRC/include/p10bytes-v2.h" "$FREESTANDING_INCLUDE/"
-	privileged_command cp "$FREESTANDING_SRC/include/stdio.h" "$FREESTANDING_INCLUDE/"
-	privileged_command cp "$FREESTANDING_SRC/include/p10stdio-daimos-v1.h" "$FREESTANDING_INCLUDE/"
-	privileged_command cp "$FREESTANDING_SRC/include/p10heap-arena-v1.h" "$FREESTANDING_INCLUDE/"
-	privileged_command cp "$FREESTANDING_SRC/include/math.h" "$FREESTANDING_SRC/include/errno.h" "$FREESTANDING_INCLUDE/"
-else
-	mkdir -p "$FREESTANDING_DST" "$FREESTANDING_INCLUDE"
-	cp "$FREESTANDING_SRC"/kcc-libc-*.s "$FREESTANDING_SRC/p10bytes-v2.s" "$FREESTANDING_DST/"
-	cp "$P10C_INSTALL_STAGE/libp10c-v2.a" "$FREESTANDING_DST/"
-	cp "$P10C_INSTALL_STAGE/libp10ctype-c-locale-v1.a" "$P10C_INSTALL_STAGE/libp10fp36-pdp6-v1.a" "$P10C_INSTALL_STAGE/libp10fp36-signed-df-pdp6-v1.a" "$FREESTANDING_DST/"
-	cp "$P10C_INSTALL_STAGE/libp10heap-arena-v1.a" "$P10C_INSTALL_STAGE/p10heap-arena-v1.s" "$FREESTANDING_DST/"
-	cp "$P10C_INSTALL_STAGE/libp10math-v1.a" "$P10C_INSTALL_STAGE"/p10math-*-v1.s "$FREESTANDING_DST/"
-	cp "$P10C_INSTALL_STAGE/libp10stdio-v1.a" "$FREESTANDING_DST/"
-	cp "$P10C_INSTALL_STAGE/p10stdio-format-v1.s" "$FREESTANDING_DST/"
-	cp "$P10C_INSTALL_STAGE/libp10stdio-v2.a" "$P10C_INSTALL_STAGE/libp10stdio-daimos-v1.a" "$P10C_INSTALL_STAGE/libp10stdio-v3.a" "$FREESTANDING_DST/"
-	cp "$P10C_INSTALL_STAGE/p10stdio-format-v2.s" "$P10C_INSTALL_STAGE/p10stdio-daimos-console-v1.s" "$P10C_INSTALL_STAGE/p10stdio-format-v3.s" "$FREESTANDING_DST/"
-	cp "$FREESTANDING_SRC/include/string.h" "$FREESTANDING_SRC/include/p10bytes-v2.h" "$FREESTANDING_INCLUDE/"
-	cp "$FREESTANDING_SRC/include/stdio.h" "$FREESTANDING_INCLUDE/"
-	cp "$FREESTANDING_SRC/include/p10stdio-daimos-v1.h" "$FREESTANDING_INCLUDE/"
-	cp "$FREESTANDING_SRC/include/p10heap-arena-v1.h" "$FREESTANDING_INCLUDE/"
-	cp "$FREESTANDING_SRC/include/math.h" "$FREESTANDING_SRC/include/errno.h" "$FREESTANDING_INCLUDE/"
+# Reuse one core build for both compiler views if KCC is installed.
+# Do not overwrite another installation through shared hardlink inodes.
+set -- "$FREESTANDING_DST"
+if [ -d "$PREFIX/lib/kcc/freestanding" ]; then
+    set -- "$@" "$PREFIX/lib/kcc/freestanding"
 fi
+if [ "$INSTALL_WITH_PRIV" = yes ]; then
+    privileged_command sh "$FREESTANDING_COMMON/install-core-v3.sh" "$P10C_INSTALL_STAGE" "$@"
+else
+    sh "$FREESTANDING_COMMON/install-core-v3.sh" "$P10C_INSTALL_STAGE" "$@"
+fi
+# Compiler-specific code and ABI headers are installed only into GCC.
+install_gcc_freestanding()
+{
+    if [ "$INSTALL_WITH_PRIV" = yes ]; then
+        privileged_command install "$@"
+    else
+        install "$@"
+    fi
+}
+install_gcc_freestanding -d "$FREESTANDING_INCLUDE"
+install_gcc_freestanding -m 644 "$P10C_INSTALL_STAGE"/libp10stdio*.a \
+    "$P10C_INSTALL_STAGE"/p10stdio-*.s \
+    "$P10C_INSTALL_STAGE/libp10math-v1.a" "$P10C_INSTALL_STAGE"/p10math-*-v1.s "$FREESTANDING_DST/"
+install_gcc_freestanding -m 644 "$FREESTANDING_SRC"/include/*.h \
+    "$KCC_SHARED_ROOT/self/include/p10bytes-v2.h" \
+    "$KCC_SHARED_ROOT/self/include/p10heap-arena-v1.h" \
+    "$KCC_SHARED_ROOT/self/include/math.h" "$FREESTANDING_INCLUDE/"
 rm -r "$P10C_INSTALL_STAGE"
 
 INSTALLED_AS=`"$PREFIX/bin/$TARGET-gcc" -print-prog-name=as`

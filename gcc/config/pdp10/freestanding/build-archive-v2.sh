@@ -1,30 +1,11 @@
 #!/bin/sh
-# Build the freestanding PDP-6 C library with the target assembler/archiver.
-# This is deliberately independent of KCC, DAIMOS, and GCC's hosted libc.
+# Compatibility entry point; the common core is owned by KCC.
 set -eu
-
-src=$1
-output=$2
-if [ -z "${PDP10_PREFIX:-}" ]; then
-    echo 'PDP10_PREFIX is required' >&2
-    exit 2
-fi
-
-tmpbase=${TMPDIR:-$HOME/tmp}
-mkdir -p "$tmpbase"
-work=$(mktemp -d "$tmpbase/gcc-p10c-v2.XXXXXXXX")
+root=${P10_FREESTANDING_KCC_ROOT:-$HOME/git/kcc}
+out=$2
+tmp=${TMPDIR:-$HOME/tmp}
+mkdir -p "$tmp"
+work=$(mktemp -d "$tmp/p10-common-core-compat-v3.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT HUP INT TERM
-
-set --
-for name in kcc-libc-memcpy-v1 kcc-libc-memmove-v1 \
-            kcc-libc-memset-v1 kcc-libc-memcmp-v2 \
-            kcc-libc-strlen-v1 kcc-libc-strcmp-v1 \
-            kcc-libc-strncmp-v1 \
-            kcc-libc-strstr-v1 kcc-libc-strpbrk-v1 kcc-libc-strspn-v1 \
-            kcc-libc-dimode-float-pdp6-v1 \
-            p10bytes-v2 kcc-libc-string-v1; do
-    object="$work/$name.dobj"
-    "$PDP10_PREFIX/bin/das" -F -C -O "$object" "$src/$name.s"
-    set -- "$@" "$object"
-done
-"$PDP10_PREFIX/bin/darc" -o "$output" "$@"
+sh "$root/runtime/libc/build-core-v3.sh" "$work" core
+cp "$work/libp10c-v2.a" "$out"

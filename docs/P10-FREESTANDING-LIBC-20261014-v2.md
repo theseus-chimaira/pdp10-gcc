@@ -79,3 +79,16 @@ levels, and the complete freestanding string regression passed on PDP-6
 at `-O0/-O1/-O2/-Os` with the updated installed compiler. The same
 reproducer compiled with `-O1` for PDP-6, KA10, KI10, KS10, and KL10.
 Execution on the latter four CPUs has not been verified by this patch.
+
+## Canonical source and installation (2026-12-01, v3)
+
+The shared source is now owned by the KCC repository's runtime/libc.
+GCC no longer maintains copied assembly or portable C implementations.
+The sibling kcc checkout is used by default; set
+P10_FREESTANDING_KCC_ROOT to select another checkout and P10_CORE_KCC
+to select a built host KCC before bootstrapping GCC. The same canonical
+builder installs the core, C-locale, FP36, signed-DF and heap archives
+into both compiler views when they exist. Math and stdio are compiled
+with the GCC ABI from the shared C source. The historical v1 formatter,
+DAIMOS console adapter and compiler-specific declarations remain local.
+See pdp10-doc/TOOLCHAIN/PDP10-COMMON-FREESTANDING-LIBC-20261201-V3.MD.

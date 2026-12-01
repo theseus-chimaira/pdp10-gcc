@@ -16,7 +16,7 @@ mkdir -p "$tmpbase"
 work=$(mktemp -d "$tmpbase/gcc-p10stdio-build-v1.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT HUP INT TERM
 
-"$PDP10_PREFIX/bin/pdp10-dec-none-gcc" \
+"${P10_CORE_GCC:-$PDP10_PREFIX/bin/pdp10-dec-none-gcc}" \
     -std=c89 -ffreestanding -fno-builtin -fno-common \
     -march=base -mtune=166 -munextended -mno-string \
     -Os -S "$src/p10stdio-format-v1.c" -o "$work/p10stdio-format-v1.s"
