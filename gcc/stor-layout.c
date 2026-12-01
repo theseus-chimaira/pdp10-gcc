@@ -1008,6 +1008,41 @@ place_field (rli, field)
       rli->bitpos = round_up (rli->bitpos, type_align);
     }
 
+#ifdef __PDP10_H__
+  /* Ordinary native-byte arrays must support address-taking and
+     pointer stepping.  Preserve short arrays in an existing word
+     whenever all elements fit.  If the array crosses a word from
+     a noncanonical slot, align it to a word.  The same declared
+     layout is used by direct scalar accesses and address creation;
+     a scalar in such a record must not straddle two words either. */
+  if (pdp10_narrow_array_record_p (rli->t)
+      && !DECL_PACKED (field) && !DECL_BIT_FIELD (field)
+      && DECL_SIZE (field) && host_integerp (DECL_SIZE (field), 1)
+      && host_integerp (rli->offset, 1)
+      && host_integerp (rli->bitpos, 1))
+    {
+      int array = TREE_CODE (type) == ARRAY_TYPE;
+      tree elem = array ? TREE_TYPE (type) : type;
+      int width = INTEGRAL_TYPE_P (elem) ? TYPE_PRECISION (elem) : 0;
+      HOST_WIDE_INT pos = (tree_low_cst (rli->offset, 1)
+                           % UNITS_PER_WORD) * BITS_PER_UNIT
+                         + tree_low_cst (rli->bitpos, 1);
+      pos %= BITS_PER_WORD;
+      if ((width == 6 || width == 7 || width == 8)
+          && pos != 0
+          && (!array || pos % width || BITS_PER_WORD % width)
+          && tree_low_cst (DECL_SIZE (field), 1) > BITS_PER_WORD - pos)
+        {
+          rli->offset = size_binop (PLUS_EXPR, rli->offset,
+              convert (sizetype, size_binop (CEIL_DIV_EXPR, rli->bitpos,
+                                              bitsize_unit_node)));
+          rli->offset = round_up (rli->offset, UNITS_PER_WORD);
+          rli->bitpos = bitsize_zero_node;
+          rli->record_align = MAX (rli->record_align, BITS_PER_WORD);
+        }
+    }
+#endif
+
   /* Offset so far becomes the position of this field after normalizing.  */
   normalize_rli (rli);
   DECL_FIELD_OFFSET (field) = rli->offset;
@@ -1549,6 +1584,25 @@ layout_type (type)
 
 	    TYPE_SIZE (type) = size_binop (MULT_EXPR, element_size,
 					   convert (bitsizetype, length));
+
+#ifdef __PDP10_H__
+            /* Native seven- and eight-bit arrays reserve the unused
+               tail of every complete word.  Keep the established
+               logical C element count in TYPE_SIZE_UNIT, but make the
+               physical bit extent large enough for all byte slots. */
+            if (INTEGRAL_TYPE_P (element) && !TYPE_PACKED (type)
+                && (TYPE_PRECISION (element) == 7
+                    || TYPE_PRECISION (element) == 8))
+              {
+                int width = TYPE_PRECISION (element);
+                int slots = BITS_PER_WORD / width;
+                tree complete = size_binop (TRUNC_DIV_EXPR,
+                    convert (bitsizetype, length), bitsize_int (slots));
+                TYPE_SIZE (type) = size_binop (PLUS_EXPR, TYPE_SIZE (type),
+                    size_binop (MULT_EXPR, complete,
+                               bitsize_int (BITS_PER_WORD % width)));
+              }
+#endif
 
 	    /* If we know the size of the element, calculate the total
 	       size directly, rather than do some division thing below.

@@ -12600,6 +12600,28 @@ pdp10_aligned_native_record_p (type)
   return user_aligned;
 }
 
+/* Ordinary records with a 6-, 7- or 8-bit native array use the
+   declared physical field coordinates.  Unlike the legacy homogeneous
+   scalar byte stream, an array must have a stable first element and
+   the same pointer stride as a standalone array. */
+int
+pdp10_narrow_array_record_p (tree type)
+{
+  tree field;
+  if (!type || TREE_CODE (type) != RECORD_TYPE || TYPE_PACKED (type))
+    return 0;
+  for (field = TYPE_FIELDS (type); field; field = TREE_CHAIN (field))
+    if (TREE_CODE (field) == FIELD_DECL && !DECL_PACKED (field)
+        && TREE_CODE (TREE_TYPE (field)) == ARRAY_TYPE
+        && INTEGRAL_TYPE_P (TREE_TYPE (TREE_TYPE (field))))
+      {
+        int width = TYPE_PRECISION (TREE_TYPE (TREE_TYPE (field)));
+        if (width == 6 || width == 7 || width == 8)
+          return 1;
+      }
+  return 0;
+}
+
 /* Ordinary records with native scalar fields and arrays of such fields
    have an exact layout in
    nine-bit storage units.  Use the declared positions and extent, not
@@ -15920,6 +15942,29 @@ pdp10_initializer_type_bitsize (type, bitsp)
   return 1;
 }
 
+/* Native 7- and 8-bit arrays leave unused bits at the end of each
+   full machine word.  Use the same offset as MD_ARRAY_OFFSET for
+   ordinary array references, rather than a continuous bit product. */
+static pdp10_word36
+pdp10_native_array_bit_offset (tree array, pdp10_word36 index,
+                               pdp10_word36 width)
+{
+  pdp10_word36 bits = index * width;
+
+  if (width == 7 || width == 8)
+    {
+      tree parent = array;
+      while (TREE_CODE (parent) == ARRAY_REF)
+        parent = TREE_OPERAND (parent, 0);
+      if (TREE_CODE (parent) != COMPONENT_REF
+          || (!TYPE_PACKED (TREE_TYPE (TREE_OPERAND (parent, 0)))
+              && !DECL_PACKED (TREE_OPERAND (parent, 1))))
+        bits += (index / (BITS_PER_WORD / width))
+          * (BITS_PER_WORD % width);
+    }
+  return bits;
+}
+
 /* Compute the PDP-10 byte-packed bit offset of WANTED inside record TYPE.
 
    Do not use int_bit_position here.  GCC's generic record layout measures
@@ -15959,7 +16004,8 @@ pdp10_initializer_record_field_bitpos (type, wanted, bitposp)
      counting the preceding scalar payload widths loses that padding. */
   if (TREE_CODE (TREE_TYPE (wanted)) == ARRAY_TYPE
       || pdp10_aligned_native_record_p (type)
-      || pdp10_native_scalar_record_p (type))
+      || pdp10_native_scalar_record_p (type)
+      || pdp10_narrow_array_record_p (type))
     {
       *bitposp = int_bit_position (wanted);
       return 1;
@@ -16061,7 +16107,7 @@ pdp10_initializer_ref_bitpos (exp, basep, bitposp)
           return 0;
         if (pdp10_packed_exact32_ref_p (exp))
           elem_bits = 32;
-        *bitposp = base_bits + (pdp10_word36) idx * elem_bits;
+        *bitposp = base_bits + pdp10_native_array_bit_offset (array, (pdp10_word36) idx, elem_bits);
         return 1;
       }
 
@@ -16258,7 +16304,7 @@ pdp10_dynamic_ref_bitpos (exp, bitposp)
           return 0;
         if (!pdp10_initializer_type_bitsize (TREE_TYPE (exp), &elem_bits))
           return 0;
-        *bitposp = base_bits + (pdp10_word36) idx * elem_bits;
+        *bitposp = base_bits + pdp10_native_array_bit_offset (array, (pdp10_word36) idx, elem_bits);
         return 1;
       }
 
@@ -16365,7 +16411,7 @@ pdp10_addr_expr_array_position (exp, bytesize, bytep, wordp)
             {
               bitpos = base_bits
                 + (pdp10_word36) int_bit_position (field)
-                + (pdp10_word36) idx * elem_bits;
+                + pdp10_native_array_bit_offset (array, (pdp10_word36) idx, elem_bits);
 
               byte_pos = bitpos % BITS_PER_WORD;
               if (byte_pos + (pdp10_word36) bytesize <= BITS_PER_WORD
@@ -16745,7 +16791,7 @@ pdp10_dynamic_ref_base_bitpos (exp, basep, bitposp)
             if (pdp10_packed_exact32_ref_p (exp))
               elem_bits = 32;
             *bitposp = base_bits + field_bits
-              + (pdp10_word36) idx * elem_bits;
+              + pdp10_native_array_bit_offset (array, (pdp10_word36) idx, elem_bits);
             return 1;
           }
 
@@ -16760,7 +16806,7 @@ pdp10_dynamic_ref_base_bitpos (exp, basep, bitposp)
           return 0;
         if (pdp10_packed_exact32_ref_p (exp))
           elem_bits = 32;
-        *bitposp = base_bits + (pdp10_word36) idx * elem_bits;
+        *bitposp = base_bits + pdp10_native_array_bit_offset (array, (pdp10_word36) idx, elem_bits);
         return 1;
       }
 
@@ -17068,6 +17114,8 @@ pdp10_dynamic_addr_expr_byte_pointer (exp, bytesize)
 
   if ((GET_CODE (base_addr) == REG || GET_CODE (base_addr) == MEM)
       && TREE_CODE (base_tree) == INDIRECT_REF
+      && !(pdp10_narrow_array_record_p (TREE_TYPE (base_tree))
+           && TYPE_ALIGN (TREE_TYPE (base_tree)) >= BITS_PER_WORD)
       && byte_pos % (pdp10_word36) bytesize == 0
       && pdp10_normalize_pointer_bytesize (pdp10_bytesize (TREE_TYPE (base_tree)))
          < BITS_PER_WORD)
@@ -18733,8 +18781,8 @@ pdp10_expand_ADDR_EXP (exp, type, target, ignore, mod)
 
       else if (GET_CODE (op0) == REG
 	       || (GET_CODE (op0) == SUBREG
-		   && GET_CODE (XEXP (op0, 0)) != ZERO_EXTRACT
-		   && GET_CODE (XEXP (XEXP (op0, 0), 0)) != MEM)
+		   && GET_CODE (SUBREG_REG (op0)) != ZERO_EXTRACT
+                   && GET_CODE (SUBREG_REG (op0)) != MEM)
 	       || GET_CODE (op0) == CONCAT || GET_CODE (op0) == ADDRESSOF
 	       || GET_CODE (op0) == PARALLEL)
 	{

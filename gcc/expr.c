@@ -167,7 +167,8 @@ pdp10_expr_record_field_bitpos (record_type, wanted, bitposp)
   if (record_type == 0 || TREE_CODE (record_type) != RECORD_TYPE)
     return 0;
   if (pdp10_aligned_native_record_p (record_type)
-      || pdp10_native_scalar_record_p (record_type))
+      || pdp10_native_scalar_record_p (record_type)
+      || pdp10_narrow_array_record_p (record_type))
     {
       *bitposp = int_bit_position (wanted);
       return 1;
@@ -4919,6 +4920,29 @@ pdp10_native_subword_mem (exp)
     return NULL_RTX;
   type = TREE_TYPE (exp);
   width = TYPE_PRECISION (type);
+  /* A dynamic narrow member-array subscript uses the same native
+     address as &record.member[i], including its initial selector.
+     Constant subscripts keep their compact direct bit-field path. */
+  if ((width == 6 || width == 7 || width == 8)
+      && TREE_CODE (exp) == ARRAY_REF
+      && TREE_CODE (TREE_OPERAND (exp, 0)) == COMPONENT_REF
+      && !host_integerp (TREE_OPERAND (exp, 1), 0)
+      && pdp10_narrow_array_record_p
+         (TREE_TYPE (TREE_OPERAND (TREE_OPERAND (exp, 0), 0)))
+      && !DECL_PACKED (TREE_OPERAND (TREE_OPERAND (exp, 0), 1)))
+    {
+      ptrtype = build_pointer_type (type);
+      addr = pdp10_expand_ADDR_EXP (build1 (ADDR_EXPR, ptrtype, exp),
+                                   ptrtype, NULL_RTX, 0, EXPAND_NORMAL);
+      mode = TYPE_MODE (type);
+      mem = gen_rtx_MEM (mode, memory_address (mode, force_reg (Pmode, addr)));
+      set_mem_align (mem, width);
+      for (t = exp; TREE_CODE (t) == ARRAY_REF || TREE_CODE (t) == COMPONENT_REF;
+           t = TREE_OPERAND (t, 0))
+        volatilep |= TREE_THIS_VOLATILE (t);
+      MEM_VOLATILE_P (mem) = volatilep || TREE_THIS_VOLATILE (t);
+      return mem;
+    }
   if (width != 9 && width != 16 && width != 18)
     return NULL_RTX;
   /* A record-array index and a member-array index are independent

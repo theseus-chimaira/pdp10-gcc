@@ -5363,10 +5363,11 @@ pdp10_packed_stream_bits (stream, value, width)
 }
 
 static int
-pdp10_packed_constructor_walk (stream, exp, type, start, width)
+pdp10_packed_constructor_walk (stream, exp, type, start, width, native)
      struct pdp10_packed_stream *stream;
      tree exp, type;
      HOST_WIDE_INT start, width;
+     int native;
 {
   tree link;
   HOST_WIDE_INT end = start + width;
@@ -5382,6 +5383,25 @@ pdp10_packed_constructor_walk (stream, exp, type, start, width)
       && width <= BITS_PER_WORD)
     {
       pdp10_packed_stream_bits (stream, exp, width);
+      return 1;
+    }
+  /* A word-aligned scalar in an ordinary record may contain a
+     relocation or floating value.  Keep it in the declared bit stream,
+     but let the normal constant emitter produce its word(s).  Do not
+     attempt to split a relocation into nine-bit integer pieces. */
+  if (native && (POINTER_TYPE_P (type) || TREE_CODE (type) == REAL_TYPE)
+      && start % BITS_PER_WORD == 0 && width > 0
+      && width % BITS_PER_WORD == 0)
+    {
+      if (stream->emit)
+        {
+          int saved = pdp10_bits_per_unit;
+          pdp10_output_byte (asm_out_file, NULL_RTX, 0);
+          pdp10_bits_per_unit = BITS_PER_UNIT;
+          output_constant (exp, width / BITS_PER_UNIT, BITS_PER_WORD);
+          pdp10_bits_per_unit = saved;
+        }
+      stream->pos += width;
       return 1;
     }
   if (TREE_CODE (exp) != CONSTRUCTOR)
@@ -5402,7 +5422,9 @@ pdp10_packed_constructor_walk (stream, exp, type, start, width)
           bits = tree_low_cst (DECL_SIZE (field), 1);
           if (pos < start || pos > end || bits > end - pos
               || !pdp10_packed_constructor_walk (stream, TREE_VALUE (link),
-                                                 TREE_TYPE (field), pos, bits))
+                                                 TREE_TYPE (field), pos, bits,
+                                                 pdp10_narrow_array_record_p (type)
+                                                 && !DECL_PACKED (field)))
             return 0;
         }
     }
@@ -5442,9 +5464,15 @@ pdp10_packed_constructor_walk (stream, exp, type, start, width)
           if (first < low || last < first || last - low >= width / bits)
             return 0;
           for (i = first - low; i <= last - low; ++i)
-            if (!pdp10_packed_constructor_walk (stream, TREE_VALUE (link),
-                                               elem, start + i * bits, bits))
-              return 0;
+            {
+              HOST_WIDE_INT pos = i * bits;
+              if (native && (bits == 7 || bits == 8))
+                pos += i / (BITS_PER_WORD / bits) * (BITS_PER_WORD % bits);
+              if (pos + bits > width
+                  || !pdp10_packed_constructor_walk (stream, TREE_VALUE (link),
+                                             elem, start + pos, bits, native))
+                return 0;
+            }
         }
     }
   else
@@ -5466,19 +5494,20 @@ pdp10_output_packed_constructor (exp, size)
   while (TREE_CODE (inner) == ARRAY_TYPE)
     inner = TREE_TYPE (inner);
   if ((TREE_CODE (inner) != RECORD_TYPE && TREE_CODE (inner) != UNION_TYPE)
-      || !TYPE_PACKED (inner) || size < 0)
+      || (!TYPE_PACKED (inner) && !pdp10_narrow_array_record_p (inner))
+      || size < 0)
     return 0;
   stream.pos = 0;
   stream.byte = 0;
   stream.emit = 0;
   if (!pdp10_packed_constructor_walk (&stream, exp, type, 0,
-                                      size * BITS_PER_UNIT))
+                                      size * BITS_PER_UNIT, 0))
     return 0;
   stream.pos = 0;
   stream.byte = 0;
   stream.emit = 1;
   if (!pdp10_packed_constructor_walk (&stream, exp, type, 0,
-                                      size * BITS_PER_UNIT))
+                                      size * BITS_PER_UNIT, 0))
     abort ();
   return 1;
 }
