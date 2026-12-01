@@ -152,6 +152,9 @@ struct lexer_state
 
   /* Nonzero when parsing arguments to a function-like macro.  */
   unsigned char parsing_args;
+
+  /* Defer _Pragma until the substituted argument is rescanned.  */
+  bool expanding_arg;
 };
 
 /* Special nodes - identifiers with predefined significance.  */
@@ -399,6 +402,7 @@ extern void _cpp_init_tokenrun		PARAMS ((tokenrun *, unsigned int));
 extern bool _cpp_push_next_buffer	PARAMS ((cpp_reader *));
 
 /* In cpplib.c */
+extern cpp_buffer *_cpp_file_buffer PARAMS ((cpp_reader *));
 extern int _cpp_test_assertion PARAMS ((cpp_reader *, int *));
 extern int _cpp_handle_directive PARAMS ((cpp_reader *, int));
 extern void _cpp_define_builtin	PARAMS ((cpp_reader *, const char *));

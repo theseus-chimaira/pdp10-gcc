@@ -229,7 +229,9 @@ builtin_macro (pfile, node)
     case BT_PRAGMA:
       /* Don't interpret _Pragma within directives.  The standard is
          not clear on this, but to me this makes most sense.  */
-      if (pfile->state.in_directive)
+      /* Argument prescan must retain the operator and its operand.
+         The final rescan may duplicate, discard or stringify them.  */
+      if (pfile->state.in_directive || pfile->state.expanding_arg)
 	return 0;
 
       _cpp_do__Pragma (pfile);
@@ -921,6 +923,7 @@ expand_arg (pfile, arg)
      macro_arg *arg;
 {
   unsigned int capacity;
+  bool saved_expanding_arg = pfile->state.expanding_arg;
 
   if (arg->count == 0)
     return;
@@ -930,6 +933,7 @@ expand_arg (pfile, arg)
   arg->expanded = (const cpp_token **)
     xmalloc (capacity * sizeof (cpp_token *));
 
+  pfile->state.expanding_arg = true;
   push_ptoken_context (pfile, NULL, NULL, arg->first, arg->count + 1);
   for (;;)
     {
@@ -951,6 +955,7 @@ expand_arg (pfile, arg)
     }
 
   _cpp_pop_context (pfile);
+  pfile->state.expanding_arg = saved_expanding_arg;
 }
 
 /* Pop the current context off the stack, re-enabling the macro if the

@@ -1082,6 +1082,11 @@ do_pragma (pfile)
   pfile->state.prevent_expansion++;
 
   token = cpp_get_token (pfile);
+  if (token->type == CPP_EOF)
+    {
+      pfile->state.prevent_expansion--;
+      return;
+    }
   if (token->type == CPP_NAME)
     {
       p = lookup_pragma_entry (pfile->pragmas, token->val.node);
@@ -1120,12 +1125,14 @@ static void
 do_pragma_once (pfile)
      cpp_reader *pfile;
 {
+  cpp_buffer *buffer = _cpp_file_buffer (pfile);
+
   cpp_error (pfile, DL_WARNING, "#pragma once is obsolete");
- 
-  if (pfile->buffer->prev == NULL)
+
+  if (!buffer || buffer->prev == NULL)
     cpp_error (pfile, DL_WARNING, "#pragma once in main file");
   else
-    _cpp_never_reread (pfile->buffer->inc);
+    _cpp_never_reread (buffer->inc);
 
   check_eol (pfile);
 }
@@ -1174,9 +1181,9 @@ static void
 do_pragma_system_header (pfile)
      cpp_reader *pfile;
 {
-  cpp_buffer *buffer = pfile->buffer;
+  cpp_buffer *buffer = _cpp_file_buffer (pfile);
 
-  if (buffer->prev == 0)
+  if (!buffer || buffer->prev == 0)
     cpp_error (pfile, DL_WARNING,
 	       "#pragma system_header ignored outside include file");
   else
@@ -1279,7 +1286,12 @@ void
 _cpp_do__Pragma (pfile)
      cpp_reader *pfile;
 {
-  const cpp_token *string = get__Pragma_string (pfile);
+  const cpp_token *string;
+
+  /* Operand tokens can span source lines; keep the literal and the
+     surrounding replacement tokens valid until the directive returns.  */
+  pfile->keep_tokens++;
+  string = get__Pragma_string (pfile);
 
   if (!string)
     cpp_error (pfile, DL_ERROR,
@@ -1297,10 +1309,20 @@ _cpp_do__Pragma (pfile)
 	 Getting these correct line markers is a little tricky.  */
 
       unsigned int orig_line = pfile->line;
+      cpp_context *context = pfile->context;
+      struct lexer_state state = pfile->state;
+
+      /* A pragma is a separate directive token stream.  Its handler
+         does not expand macros, and directive cleanup must not consume
+         or release the enclosing macro replacement contexts.  Keep
+         their token storage alive until the original rescan resumes.  */
+      pfile->context = &pfile->base_context;
       destringize_and_run (pfile, &string->val.str);
+      pfile->context = context;
+      pfile->state = state;
       pfile->line = orig_line;
-      pfile->buffer->saved_flags = BOL;
     }
+  pfile->keep_tokens--;
 }
 
 /* Just ignore #sccs, on systems where we define it at all.  */
@@ -1871,6 +1893,19 @@ cpp_set_callbacks (pfile, cb)
      cpp_callbacks *cb;
 {
   pfile->cb = *cb;
+}
+
+/* Return the real input file underlying any synthetic lexer buffer.
+   File-scoped pragmas must affect that file, not the _Pragma text.  */
+cpp_buffer *
+_cpp_file_buffer (pfile)
+     cpp_reader *pfile;
+{
+  cpp_buffer *buffer = pfile->buffer;
+
+  while (buffer && !buffer->inc)
+    buffer = buffer->prev;
+  return buffer;
 }
 
 /* Push a new buffer on the buffer stack.  Returns the new buffer; it

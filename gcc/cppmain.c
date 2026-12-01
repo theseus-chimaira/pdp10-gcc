@@ -199,6 +199,9 @@ scan_translation_unit (pfile)
       print.source = NULL;
       print.prev = token;
       cpp_output_token (token, print.outf);
+      /* A _Pragma can interrupt and then resume an ordinary line
+         without a lexer line-change callback.  */
+      print.printed = 1;
 
       if (token->type == CPP_COMMENT)
 	check_multiline_token (&token->val.str);
@@ -409,6 +412,8 @@ cb_def_pragma (pfile, line)
   fputs ("#pragma ", print.outf);
   cpp_output_line (pfile, print.outf);
   print.line++;
+  print.prev = NULL;
+  print.source = NULL;
 }
 
 /* Dump out the hash table.  */

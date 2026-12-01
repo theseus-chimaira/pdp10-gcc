@@ -726,9 +726,10 @@ _cpp_compare_file_date (pfile, header)
      cpp_reader *pfile;
      const cpp_token *header;
 {
+  cpp_buffer *buffer = _cpp_file_buffer (pfile);
   struct include_file *inc = find_include_file (pfile, header, 0);
   
-  if (inc == NULL || inc == NO_INCLUDE_PATH)
+  if (!buffer || inc == NULL || inc == NO_INCLUDE_PATH)
     return -1;
 
   if (inc->fd > 0)
@@ -737,7 +738,7 @@ _cpp_compare_file_date (pfile, header)
       inc->fd = -1;
     }
     
-  return inc->st.st_mtime > pfile->buffer->inc->st.st_mtime;
+  return inc->st.st_mtime > buffer->inc->st.st_mtime;
 }
 
 
@@ -814,6 +815,12 @@ search_from (pfile, type)
 
   /* Ignore the current file's directory if -I- was given.  */
   if (CPP_OPTION (pfile, ignore_srcdir))
+    return CPP_OPTION (pfile, quote_include);
+
+  /* A dependency pragma may be lexed from a synthetic buffer.  Cache
+     its quote search path in the containing file, not that buffer.  */
+  buffer = _cpp_file_buffer (pfile);
+  if (!buffer)
     return CPP_OPTION (pfile, quote_include);
 
   if (! buffer->search_cached)
