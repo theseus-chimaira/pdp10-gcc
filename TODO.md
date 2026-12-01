@@ -113,7 +113,8 @@ upstream historical maintenance notes rather than work specific to this fork.
   The shared strict C99 baseline adds 627 matrix and 44 separate-TU
   failure observations on the same installed binary. Prioritize
   compiler ICE and assembler defects; use focused profile replays,
-  not a full testkit sweep. Keep immutable upstream source observations
+  not a full testkit sweep. The _Pragma ICE is repaired and installed
+  (44 historical cells recovered, plus 44 additional shared cells). Keep immutable upstream source observations
   separate from native-width regression adaptations.
 
 - [x] Repair and verify native PDP-6 GCC 36-bit signed/unsigned

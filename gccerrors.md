@@ -1,5 +1,43 @@
 # PDP-10 GCC error ledger
 
+## 2026-12-01 - _Pragma repair installed (v3)
+
+Compiler a8a4f830, testkit 919d9d0f. The original 44 macro-expanded
+_Pragma ICE cells now pass. The unchanged extended shared fixture
+was newly admitted to all 44 GCC profiles and also recovers from
+44 ICEs. The 44 negative operand controls and 280 adjacent macro
+guards all pass; 236 positive guard assemblies are byte-identical.
+The dedicated host preprocessor test passes staged and installed,
+including final rescan, stringization, discarded arguments, token
+run boundaries, text round trip, file ownership and diagnostics.
+
+Installed cc1 SHA256 (identical to tested staged binary):
+0551f70c4ac280b833da75d766168341a1f7136d39e220712a8bc5ecce014a43.
+The normal build helper installed the incremental rebuild from the
+previous clean source build. All 132 target cells pass on installed
+GCC; stage and installed assembly artifacts match.
+
+| Earlier failure cohort | Remaining queued outcomes |
+|---|---:|
+| Historical B11 stdio | 8 |
+| Shared C99 matrix (44 pragma ICEs removed) | 583 |
+| Separate-TU inline linkage | 44 |
+| Total on installed toolchain baseline | 635 |
+
+Of these, 44 are the DAS long-identifier dependency already fixed
+in a separate staged assembler, not installed. The other 591
+outcomes remain GCC investigation obligations. No replay of the
+other outstanding cells, full sweep or target RAM claim.
+
+Next GCC source repair: B11 stdio builtin folding and side effects.
+Keep the DAS dependency tracked separately.
+
+Replay manifest: pdp10-testkit/manifests/
+PDP10-GCC-PRAGMA-REPLAY-20261201-v1.tsv.
+Raw evidence and pre-repair installation backup:
+$HOME/tmp/gcc-pragma-repair-v1.E04eIB.
+Design: pdp10-doc/TOOLCHAIN/GCC-C99-PRAGMA-20261201-V1.MD.
+
 ## 2026-12-01 - installed source-verified baseline (v2)
 
 Compiler source revision: 40b3b1f1, clean out-of-tree build and
