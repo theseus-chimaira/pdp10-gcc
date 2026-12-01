@@ -740,7 +740,7 @@ c_lex (value)
       goto retry;
       
     case CPP_NAME:
-      *value = HT_IDENT_TO_GCC_IDENT (HT_NODE (tok->val.node));
+      *value = HT_IDENT_TO_GCC_IDENT (HT_NODE (tok->val.ident.node));
       break;
 
     case CPP_NUMBER:

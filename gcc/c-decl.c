@@ -3061,6 +3061,39 @@ c_make_fname_decl (id, type_dep)
   const char *name = fname_as_string (type_dep);
   tree decl, type, init;
   size_t length = strlen (name);
+  const char *contents = name;
+  size_t storage_length = length + 1;
+  int mapped = 0;
+
+#ifdef __PDP10_H__
+  if (strchr (name, '\\'))
+    {
+      const unsigned char *p = (const unsigned char *) name;
+      const unsigned char *end = p + length;
+      unsigned int width = TYPE_PRECISION (char_type_node);
+      unsigned HOST_WIDE_INT mask = ((unsigned HOST_WIDE_INT) 1 << width) - 1;
+      int unit = width > 8 ? 2 : 1;
+      char *buf = alloca (storage_length * unit);
+      char *out = buf;
+      length = 0;
+      while (p < end)
+        {
+          unsigned HOST_WIDE_INT c = *p++;
+          if (c == '\\')
+            c = cpp_parse_escape (parse_in, &p, end, mask);
+          if (unit == 2)
+            *out++ = (c >> 8) & 0377;
+          *out++ = c & 0377;
+          ++length;
+        }
+      if (unit == 2)
+        *out++ = 0;
+      *out++ = 0;
+      contents = buf;
+      storage_length = out - buf;
+      mapped = unit == 2;
+    }
+#endif
 
   type =  build_array_type
           (build_qualified_type (char_type_node, TYPE_QUAL_CONST),
@@ -3074,7 +3107,11 @@ c_make_fname_decl (id, type_dep)
   TREE_READONLY (decl) = 1;
   DECL_ARTIFICIAL (decl) = 1;
   
-  init = build_string (length + 1, name);
+  init = build_string (storage_length, contents);
+#ifdef __PDP10_H__
+  if (mapped)
+    PDP10_STRING_CST_9BIT_P (init) = 1;
+#endif
   TREE_TYPE (init) = type;
   DECL_INITIAL (decl) = init;
 

@@ -557,7 +557,7 @@ parse_defined (pfile)
 
   if (token->type == CPP_NAME)
     {
-      node = token->val.node;
+      node = token->val.ident.node;
       if (paren && cpp_get_token (pfile)->type != CPP_CLOSE_PAREN)
 	{
 	  cpp_error (pfile, DL_ERROR, "missing ')' after \"defined\"");
@@ -646,15 +646,15 @@ lex (pfile, skip_evaluation)
 	SYNTAX_ERROR2 ("invalid character '\\%03o' in #if", token->val.c);
 
     case CPP_NAME:
-      if (token->val.node == pfile->spec_nodes.n_defined)
+      if (token->val.ident.node == pfile->spec_nodes.n_defined)
 	return parse_defined (pfile);
       else if (CPP_OPTION (pfile, cplusplus)
-	       && (token->val.node == pfile->spec_nodes.n_true
-		   || token->val.node == pfile->spec_nodes.n_false))
+	       && (token->val.ident.node == pfile->spec_nodes.n_true
+		   || token->val.ident.node == pfile->spec_nodes.n_false))
 	{
 	  op.op = CPP_NUMBER;
 	  op.unsignedp = 0;
-	  op.value = num_word_value (token->val.node == pfile->spec_nodes.n_true);
+	  op.value = num_word_value (token->val.ident.node == pfile->spec_nodes.n_true);
 
 	  /* Warn about use of true or false in #if when pedantic
 	     and stdbool.h has not been included.  */
@@ -662,7 +662,7 @@ lex (pfile, skip_evaluation)
 	      && ! cpp_defined (pfile, DSC("__bool_true_false_are_defined")))
 	    cpp_error (pfile, DL_PEDWARN,
 		       "ISO C++ does not permit \"%s\" in #if",
-		       NODE_NAME (token->val.node));
+		       NODE_NAME (token->val.ident.node));
 	  return op;
 	}
       else
@@ -673,7 +673,7 @@ lex (pfile, skip_evaluation)
 
 	  if (CPP_OPTION (pfile, warn_undef) && !skip_evaluation)
 	    cpp_error (pfile, DL_WARNING, "\"%s\" is not defined",
-		       NODE_NAME (token->val.node));
+		       NODE_NAME (token->val.ident.node));
 	  return op;
 	}
 

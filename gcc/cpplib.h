@@ -179,7 +179,11 @@ struct cpp_token
 
   union
   {
-    cpp_hashnode *node;		/* An identifier.  */
+    struct
+    {
+      cpp_hashnode *node;       /* Canonical identifier identity.  */
+      const unsigned char *spelling; /* Alternate raw UCN spelling, or NULL. */
+    } ident;
     const cpp_token *source;	/* Inherit padding from this token.  */
     struct cpp_string str;	/* A string, or number.  */
     unsigned int arg_no;	/* Argument no. for a CPP_MACRO_ARG.  */

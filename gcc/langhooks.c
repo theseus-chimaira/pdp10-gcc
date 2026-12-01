@@ -161,7 +161,62 @@ lhd_set_decl_assembler_name (decl)
        for C, and GCC used to set DECL_ASSEMBLER_NAME to the same
        value as DECL_NAME in build_decl, so this choice provides
        backwards compatibility with existing front-ends.  */
-    SET_DECL_ASSEMBLER_NAME (decl, DECL_NAME (decl));
+    {
+#ifdef __PDP10_H__
+      tree id = DECL_NAME (decl);
+      const char *name = id ? IDENTIFIER_POINTER (id) : "";
+      if (strchr (name, '\\'))
+        {
+          /* Full canonical source identity remains in DECL_NAME.
+             External keys match KCC's reversible ASCII convention.
+             Private names use a translation-local declaration serial. */
+          char label[64];
+          char *out = label;
+          const char *p;
+          if (!TREE_PUBLIC (decl))
+            sprintf (label, "$$J%u", (unsigned int) DECL_UID (decl));
+          else
+            {
+              memcpy (out, "$$U", 3);
+              out += 3;
+              for (p = name; *p; ++p)
+                {
+                  if (*p == '\\')
+                    {
+                      if (out - label > 58 || p[1] != 'u'
+                          || strlen (p) < 6)
+                        goto ucn_name_too_long;
+                      *out++ = '$';
+                      memcpy (out, p + 2, 4);
+                      out += 4;
+                      p += 5;
+                    }
+                  else
+                    {
+                      if (out - label >= 63
+                          || (*p == '$' && out - label >= 62))
+                        goto ucn_name_too_long;
+                      if (*p == '$')
+                        *out++ = '$';
+                      *out++ = *p;
+                    }
+                }
+              *out = 0;
+            }
+          SET_DECL_ASSEMBLER_NAME (decl, get_identifier (label));
+          return;
+
+        ucn_name_too_long:
+          error_with_decl (decl, "external UCN identifier `%s' exceeds assembler name limit");
+          sprintf (label, "$$J%u", (unsigned int) DECL_UID (decl));
+          SET_DECL_ASSEMBLER_NAME (decl, get_identifier (label));
+          return;
+        }
+      if (!strncmp (name, "$$U", 3) || !strncmp (name, "$$J", 3))
+        error_with_decl (decl, "identifier `%s' uses reserved UCN assembler prefix");
+#endif
+      SET_DECL_ASSEMBLER_NAME (decl, DECL_NAME (decl));
+    }
   else
     /* Nobody should ever be asking for the DECL_ASSEMBLER_NAME of
        these DECLs -- unless they're in language-dependent code, in

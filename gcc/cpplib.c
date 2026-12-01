@@ -330,8 +330,8 @@ _cpp_handle_directive (pfile, indented)
 
   if (dname->type == CPP_NAME)
     {
-      if (dname->val.node->directive_index)
-	dir = &dtable[dname->val.node->directive_index - 1];
+      if (dname->val.ident.node->directive_index)
+	dir = &dtable[dname->val.ident.node->directive_index - 1];
     }
   /* We do not recognise the # followed by a number extension in
      assembler code.  */
@@ -473,14 +473,14 @@ lex_macro_node (pfile)
       else if (token->flags & NAMED_OP)
 	cpp_error (pfile, DL_ERROR,
 	   "\"%s\" cannot be used as a macro name as it is an operator in C++",
-		   NODE_NAME (token->val.node));
+		   NODE_NAME (token->val.ident.node));
       else
 	cpp_error (pfile, DL_ERROR, "macro names must be identifiers");
 
       return 0;
     }
 
-  node = token->val.node;
+  node = token->val.ident.node;
   if (node->flags & NODE_POISONED)
     return 0;
 
@@ -1089,13 +1089,13 @@ do_pragma (pfile)
     }
   if (token->type == CPP_NAME)
     {
-      p = lookup_pragma_entry (pfile->pragmas, token->val.node);
+      p = lookup_pragma_entry (pfile->pragmas, token->val.ident.node);
       if (p && p->is_nspace)
 	{
 	  count = 2;
 	  token = cpp_get_token (pfile);
 	  if (token->type == CPP_NAME)
-	    p = lookup_pragma_entry (p->u.space, token->val.node);
+	    p = lookup_pragma_entry (p->u.space, token->val.ident.node);
 	  else
 	    p = NULL;
 	}
@@ -1158,7 +1158,7 @@ do_pragma_poison (pfile)
 	  break;
 	}
 
-      hp = tok->val.node;
+      hp = tok->val.ident.node;
       if (hp->flags & NODE_POISONED)
 	continue;
 
@@ -1627,12 +1627,12 @@ parse_assertion (pfile, answerp, type)
     cpp_error (pfile, DL_ERROR, "predicate must be an identifier");
   else if (parse_answer (pfile, answerp, type) == 0)
     {
-      unsigned int len = NODE_LEN (predicate->val.node);
+      unsigned int len = NODE_LEN (predicate->val.ident.node);
       unsigned char *sym = alloca (len + 1);
 
       /* Prefix '#' to get it out of macro namespace.  */
       sym[0] = '#';
-      memcpy (sym + 1, NODE_NAME (predicate->val.node), len);
+      memcpy (sym + 1, NODE_NAME (predicate->val.ident.node), len);
       result = cpp_lookup (pfile, sym, len + 1);
     }
 

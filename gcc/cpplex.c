@@ -76,9 +76,9 @@ static int skip_block_comment PARAMS ((cpp_reader *));
 static int skip_line_comment PARAMS ((cpp_reader *));
 static void adjust_column PARAMS ((cpp_reader *));
 static int skip_whitespace PARAMS ((cpp_reader *, cppchar_t));
-static cpp_hashnode *parse_identifier PARAMS ((cpp_reader *));
+static cpp_hashnode *parse_identifier PARAMS ((cpp_reader *, cpp_token *, int));
 static U_CHAR *parse_slow PARAMS ((cpp_reader *, const U_CHAR *, int,
-				   unsigned int *));
+				   unsigned int *, int));
 static void parse_number PARAMS ((cpp_reader *, cpp_string *, int));
 static int unescaped_terminator_p PARAMS ((cpp_reader *, const U_CHAR *));
 static void parse_string PARAMS ((cpp_reader *, cpp_token *, cppchar_t));
@@ -105,7 +105,7 @@ cpp_ideq (token, string)
   if (token->type != CPP_NAME)
     return 0;
 
-  return !ustrcmp (NODE_NAME (token->val.node), (const U_CHAR *) string);
+  return !ustrcmp (NODE_NAME (token->val.ident.node), (const U_CHAR *) string);
 }
 
 /* Call when meeting a newline, assumed to be in buffer->cur[-1].
@@ -408,6 +408,143 @@ name_p (pfile, string)
   return 1;  
 }
 
+#include "cppucn-ranges-v1.h"
+
+/* Annex D is deliberately not the current Unicode identifier table. */
+static int
+ucn_allowed (unsigned int code, int initial)
+{
+  unsigned int lo = 0, hi = sizeof ucn_ranges / sizeof ucn_ranges[0];
+  while (lo < hi)
+    {
+      unsigned int mid = lo + (hi - lo) / 2;
+      if (code < ucn_ranges[mid].first)
+        hi = mid;
+      else if (code > ucn_ranges[mid].last)
+        lo = mid + 1;
+      else
+        return !initial || !ucn_ranges[mid].digit;
+    }
+  return 0;
+}
+
+static int
+ucn_enabled (cpp_reader *pfile)
+{
+  return CPP_OPTION (pfile, c99) || CPP_OPTION (pfile, cplusplus)
+#ifdef __PDP10_H__
+    || CPP_OPTION (pfile, lang) == CLK_GNUC89
+#endif
+    ;
+}
+
+/* The caller has consumed a backslash after phase 1/2 processing.
+   Read the exact escape spelling, without interpreting it as an
+   execution character.  Stop before the first non-hex character so
+   error recovery never consumes a delimiter or a subsequent token. */
+static int
+scan_ucn (cpp_reader *pfile, struct obstack *stack)
+{
+  cpp_buffer *buffer = pfile->buffer;
+  unsigned int n;
+  int c;
+
+  if (!ucn_enabled (pfile))
+    return 0;
+  if (buffer->cur >= buffer->rlimit)
+    return 0;
+  c = get_effective_char (pfile);
+  if (c != 'u' && c != 'U')
+    {
+      BACKUP ();
+      return 0;
+    }
+  obstack_1grow (stack, '\\');
+  obstack_1grow (stack, c);
+  n = c == 'u' ? 4 : 8;
+  while (n--)
+    {
+      if (buffer->cur >= buffer->rlimit)
+        break;
+      c = get_effective_char (pfile);
+      if (!ISXDIGIT (c))
+        {
+          BACKUP ();
+          break;
+        }
+      obstack_1grow (stack, c);
+    }
+  return 1;
+}
+
+/* Intern the canonical lowercase BMP escape key.  Only alternate
+   spellings require extra token storage; ordinary names use the
+   existing interned string and fast path unchanged. */
+static cpp_hashnode *
+intern_identifier (cpp_reader *pfile, cpp_token *token,
+                   const U_CHAR *raw, unsigned int len)
+{
+  struct obstack *stack = &pfile->hash_table->stack;
+  const U_CHAR *p = raw, *end = raw + len;
+  U_CHAR *key, *out;
+  cpp_hashnode *node;
+  static const char hex[] = "0123456789abcdef";
+
+  if (!memchr (raw, '\\', len))
+    return (cpp_hashnode *) ht_lookup (pfile->hash_table, raw, len, HT_ALLOCED);
+
+  if (CPP_OPTION (pfile, lang) == CLK_GNUC89
+      && CPP_PEDANTIC (pfile) && !pfile->state.skipping)
+    cpp_error (pfile, DL_PEDWARN,
+               "universal-character-name is a C99 extension");
+
+  key = xmalloc (len + 1);
+  out = key;
+  while (p < end)
+    {
+      unsigned int code = 0, n, i;
+      int initial = p == raw;
+      if (*p != '\\')
+        {
+          *out++ = *p++;
+          continue;
+        }
+      ++p;
+      n = *p++ == 'u' ? 4 : 8;
+      for (i = 0; i < n && p < end && ISXDIGIT (*p); ++i)
+        code = (code << 4) + hex_digit_value (*p++);
+      if (i != n || !ucn_allowed (code, initial))
+        {
+          if (!pfile->state.skipping)
+            cpp_error (pfile, DL_ERROR,
+                       "invalid universal character name in identifier");
+          /* Retain invalid raw spelling for recovery, not an alias
+             of a valid identifier.  No code generation follows error. */
+          free (key);
+          return (cpp_hashnode *) ht_lookup (pfile->hash_table, raw, len,
+                                             HT_ALLOCED);
+        }
+      *out++ = '\\';
+      *out++ = 'u';
+      for (i = 16; i != 0; i -= 4)
+        *out++ = hex[(code >> (i - 4)) & 15];
+    }
+  *out = 0;
+  if ((unsigned int) (out - key) == len && !memcmp (raw, key, len))
+    node = (cpp_hashnode *) ht_lookup (pfile->hash_table, raw, len, HT_ALLOCED);
+  else
+    {
+      U_CHAR *spelling = _cpp_unaligned_alloc (pfile, len + 1);
+      memcpy (spelling, raw, len + 1);
+      token->val.ident.spelling = spelling;
+      obstack_free (stack, (PTR) raw);
+      node = (cpp_hashnode *) ht_lookup (pfile->hash_table, key, out - key,
+                                         HT_ALLOC);
+    }
+  free (key);
+  return node;
+}
+
 /* Parse an identifier, skipping embedded backslash-newlines.  This is
    a critical inner loop.  The common case is an identifier which has
    not been split by backslash-newline, does not contain a dollar
@@ -417,26 +554,29 @@ name_p (pfile, string)
    split and no dollar sign.  The other possibilities are rare and
    have been relegated to parse_slow.  */
 static cpp_hashnode *
-parse_identifier (pfile)
+parse_identifier (pfile, token, initial_ucn)
      cpp_reader *pfile;
+     cpp_token *token;
+     int initial_ucn;
 {
   cpp_hashnode *result;
   const U_CHAR *cur, *base;
 
   /* Fast-path loop.  Skim over a normal identifier.
      N.B. ISIDNUM does not include $.  */
+  token->val.ident.spelling = NULL;
   cur = pfile->buffer->cur;
-  while (ISIDNUM (*cur))
-    cur++;
+  if (!initial_ucn)
+    while (ISIDNUM (*cur))
+      cur++;
 
   /* Check for slow-path cases.  */
-  if (*cur == '?' || *cur == '\\' || *cur == '$')
+  if (initial_ucn || *cur == '?' || *cur == '\\' || *cur == '$')
     {
       unsigned int len;
 
-      base = parse_slow (pfile, cur, 0, &len);
-      result = (cpp_hashnode *)
-	ht_lookup (pfile->hash_table, base, len, HT_ALLOCED);
+      base = parse_slow (pfile, cur, 0, &len, initial_ucn);
+      result = intern_identifier (pfile, token, base, len);
     }
   else
     {
@@ -474,11 +614,12 @@ parse_identifier (pfile)
    pointer to the token's NUL-terminated spelling in permanent
    storage, and sets PLEN to its length.  */
 static U_CHAR *
-parse_slow (pfile, cur, number_p, plen)
+parse_slow (pfile, cur, number_p, plen, initial_ucn)
      cpp_reader *pfile;
      const U_CHAR *cur;
      int number_p;
      unsigned int *plen;
+     int initial_ucn;
 {
   cpp_buffer *buffer = pfile->buffer;
   const U_CHAR *base = buffer->cur - 1;
@@ -489,6 +630,17 @@ parse_slow (pfile, cur, number_p, plen)
   if (number_p == 2)
     obstack_1grow (stack, '.');
 
+  if (initial_ucn)
+    {
+      /* The leading backslash may have been produced by a trigraph. */
+      scan_ucn (pfile, stack);
+      cur = buffer->cur;
+      prevc = 'u';
+      c = *cur++;
+      buffer->cur = cur;
+      goto scan_rest;
+    }
+
   /* Copy the part of the token which is known to be okay.  */
   obstack_grow (stack, base, cur - base);
 
@@ -497,12 +649,25 @@ parse_slow (pfile, cur, number_p, plen)
   prevc = cur[-1];
   c = *cur++;
   buffer->cur = cur;
+ scan_rest:
   for (;;)
     {
       /* Potential escaped newline?  */
       buffer->backup_to = buffer->cur - 1;
       if (c == '?' || c == '\\')
 	c = skip_escaped_newlines (pfile);
+
+      if (c == '\\' && ucn_enabled (pfile))
+        {
+          const U_CHAR *backslash = buffer->backup_to;
+          if (scan_ucn (pfile, stack))
+            {
+              prevc = 'u';
+              c = *buffer->cur++;
+              continue;
+            }
+          buffer->backup_to = backslash;
+        }
 
       if (!is_idchar (c))
 	{
@@ -560,7 +725,7 @@ parse_number (pfile, number, leading_period)
 
   /* Check for slow-path cases.  */
   if (*cur == '?' || *cur == '\\' || *cur == '$')
-    number->text = parse_slow (pfile, cur, 1 + leading_period, &number->len);
+    number->text = parse_slow (pfile, cur, 1 + leading_period, &number->len, 0);
   else
     {
       const U_CHAR *base = pfile->buffer->cur - 1;
@@ -942,7 +1107,20 @@ _cpp_lex_direct (pfile)
       if (c == '?')
 	result->type = CPP_QUERY;
       else if (c == '\\')
-	goto random_char;
+        {
+          if (ucn_enabled (pfile) && buffer->cur < buffer->rlimit)
+            {
+              int next = get_effective_char (pfile);
+              BACKUP ();
+              if (next == 'u' || next == 'U')
+                {
+                  result->type = CPP_NAME;
+                  result->val.ident.node = parse_identifier (pfile, result, 1);
+                  break;
+                }
+            }
+          goto random_char;
+        }
       else
 	goto trigraph;
       break;
@@ -982,13 +1160,13 @@ _cpp_lex_direct (pfile)
     case 'S': case 'T': case 'U': case 'V': case 'W': case 'X':
     case 'Y': case 'Z':
       result->type = CPP_NAME;
-      result->val.node = parse_identifier (pfile);
+      result->val.ident.node = parse_identifier (pfile, result, 0);
 
       /* Convert named operators to their proper types.  */
-      if (result->val.node->flags & NODE_OPERATOR)
+      if (result->val.ident.node->flags & NODE_OPERATOR)
 	{
 	  result->flags |= NAMED_OP;
-	  result->type = result->val.node->value.operator;
+	  result->type = result->val.ident.node->value.operator;
 	}
       break;
 
@@ -1277,7 +1455,11 @@ cpp_token_len (token)
     default:		len = 0;				break;
     case SPELL_NUMBER:
     case SPELL_STRING:	len = token->val.str.len;		break;
-    case SPELL_IDENT:	len = NODE_LEN (token->val.node);	break;
+    case SPELL_IDENT:
+      len = token->val.ident.spelling
+        ? strlen ((const char *) token->val.ident.spelling)
+        : NODE_LEN (token->val.ident.node);
+      break;
     }
   /* 1 for whitespace, 4 for comment delimiters.  */
   return len + 5;
@@ -1319,8 +1501,17 @@ cpp_spell_token (pfile, token, buffer)
 
     spell_ident:
     case SPELL_IDENT:
-      memcpy (buffer, NODE_NAME (token->val.node), NODE_LEN (token->val.node));
-      buffer += NODE_LEN (token->val.node);
+      if (token->val.ident.spelling)
+        {
+          size_t len = strlen ((const char *) token->val.ident.spelling);
+          memcpy (buffer, token->val.ident.spelling, len);
+          buffer += len;
+        }
+      else
+        {
+          memcpy (buffer, NODE_NAME (token->val.ident.node), NODE_LEN (token->val.ident.node));
+          buffer += NODE_LEN (token->val.ident.node);
+        }
       break;
 
     case SPELL_NUMBER:
@@ -1420,7 +1611,10 @@ cpp_output_token (token, fp)
 
     spell_ident:
     case SPELL_IDENT:
-      fwrite (NODE_NAME (token->val.node), 1, NODE_LEN (token->val.node), fp);
+      if (token->val.ident.spelling)
+        fputs ((const char *) token->val.ident.spelling, fp);
+      else
+        fwrite (NODE_NAME (token->val.ident.node), 1, NODE_LEN (token->val.ident.node), fp);
     break;
 
     case SPELL_NUMBER:
@@ -1470,7 +1664,7 @@ _cpp_equiv_tokens (a, b)
       case SPELL_NONE:
 	return (a->type != CPP_MACRO_ARG || a->val.arg_no == b->val.arg_no);
       case SPELL_IDENT:
-	return a->val.node == b->val.node;
+	return a->val.ident.node == b->val.ident.node;
       case SPELL_NUMBER:
       case SPELL_STRING:
 	return (a->val.str.len == b->val.str.len
@@ -1654,7 +1848,11 @@ maybe_read_ucs (pfile, pstr, limit, pc)
 #else
  /* True extended characters are OK.  */
   if (code >= 0xa0
+#ifdef __PDP10_H__
+      && code <= 0x10ffff
+#else
       && !(code & 0x80000000)
+#endif
       && !(code >= 0xD800 && code <= 0xDFFF))
     ;
   /* The standard permits $, @ and ` to be specified as UCNs.  We use
@@ -1722,6 +1920,13 @@ cpp_parse_escape (pfile, pstr, limit, mask)
       {
         unsigned int ucs = (unsigned int) c;
         unknown = maybe_read_ucs (pfile, &str, limit, &ucs);
+#ifdef __PDP10_H__
+        /* The native execution character set has single-byte characters.
+           Use the code point where representable and the documented
+           nonzero replacement otherwise; do not silently truncate. */
+        if (!unknown && ucs > mask)
+          ucs = '?';
+#endif
         c = ucs;
       }
       break;

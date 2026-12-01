@@ -532,8 +532,8 @@ recognized_function (fname, line, kind, have_arg_list)
     missing_extern_C_count++;
 #endif
 
-  fn = lookup_std_proto ((const char *) NODE_NAME (fname->val.node),
-			 NODE_LEN (fname->val.node));
+  fn = lookup_std_proto ((const char *) NODE_NAME (fname->val.ident.node),
+			 NODE_LEN (fname->val.ident.node));
 
   /* Remove the function from the list of required function.  */
   if (fn)
