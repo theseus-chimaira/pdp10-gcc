@@ -206,6 +206,22 @@ qualify_type (type, like)
    This is the type for the result of most arithmetic operations
    if the operands have the given two types.  */
 
+/* C99 composite array extent preference.  The unspecified prototype
+   extent is complete, but has no executable bound to contribute. */
+static int
+c_array_extent_rank (tree type)
+{
+  tree domain = TYPE_DOMAIN (type);
+  tree bound;
+
+  if (!domain)
+    return 0;
+  bound = TYPE_MAX_VALUE (domain);
+  if (!bound || TREE_CODE (bound) == INTEGER_CST)
+    return 3;
+  return contains_placeholder_p (bound) ? 1 : 2;
+}
+
 tree
 common_type (t1, t2)
      tree t1, t2;
@@ -331,6 +347,27 @@ common_type (t1, t2)
     case ARRAY_TYPE:
       {
 	tree elt = common_type (TREE_TYPE (t1), TREE_TYPE (t2));
+        if (flag_isoc99)
+          {
+            tree domain = TYPE_DOMAIN (c_array_extent_rank (t2)
+                                       > c_array_extent_rank (t1) ? t2 : t1);
+            tree result;
+            if (elt == TREE_TYPE (t1) && domain == TYPE_DOMAIN (t1))
+              result = t1;
+            else if (elt == TREE_TYPE (t2) && domain == TYPE_DOMAIN (t2))
+              result = t2;
+            else
+              {
+                result = build_array_type (elt, domain);
+                if (domain && TYPE_MAX_VALUE (domain)
+                    && TREE_CODE (TYPE_MAX_VALUE (domain)) != INTEGER_CST)
+                  C_TYPE_VARIABLE_SIZE (result) = 1;
+                else if (TREE_CODE (elt) == ARRAY_TYPE
+                         && C_TYPE_VARIABLE_SIZE (elt))
+                  C_TYPE_VARIABLE_SIZE (result) = 1;
+              }
+            return build_type_attribute_variant (result, attributes);
+          }
 	/* Save space: see if the result is identical to one of the args.  */
 	if (elt == TREE_TYPE (t1) && TYPE_DOMAIN (t1))
 	  return build_type_attribute_variant (t1, attributes);

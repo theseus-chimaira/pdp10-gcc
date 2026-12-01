@@ -1235,6 +1235,7 @@ walk_tree (tp, func, data, htab_)
     {
     case ERROR_MARK:
     case IDENTIFIER_NODE:
+    case PLACEHOLDER_EXPR: /* A symbolic extent has no operand subtrees. */
     case INTEGER_CST:
     case REAL_CST:
     case VECTOR_CST:

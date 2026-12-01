@@ -2392,6 +2392,11 @@ c_build_qualified_type (type, type_quals)
      tree type;
      int type_quals;
 {
+  if (TREE_CODE (type) == ARRAY_TYPE)
+    return build_array_type (c_build_qualified_type (TREE_TYPE (type),
+						     type_quals),
+			     TYPE_DOMAIN (type));
+
   /* A restrict-qualified pointer type must be a pointer to object or
      incomplete type.  Note that the use of POINTER_TYPE_P also allows
      REFERENCE_TYPEs, which is appropriate for C++.  Unfortunately,
@@ -2407,10 +2412,6 @@ c_build_qualified_type (type, type_quals)
       type_quals &= ~TYPE_QUAL_RESTRICT;
     }
 
-  if (TREE_CODE (type) == ARRAY_TYPE)
-    return build_array_type (c_build_qualified_type (TREE_TYPE (type),
-						     type_quals),
-			     TYPE_DOMAIN (type));
   return build_qualified_type (type, type_quals);
 }
 
@@ -2432,11 +2433,15 @@ c_apply_type_quals_to_decl (type_quals, decl)
     }
   if (type_quals & TYPE_QUAL_RESTRICT)
     {
-      if (!TREE_TYPE (decl)
-	  || !POINTER_TYPE_P (TREE_TYPE (decl))
-	  || !C_TYPE_OBJECT_OR_INCOMPLETE_P (TREE_TYPE (TREE_TYPE (decl))))
-	error ("invalid use of `restrict'");
-      else if (flag_strict_aliasing)
+      tree type = TREE_TYPE (decl);
+      /* Qualifiers applied to an array typedef belong to its elements.
+         An array object itself must not acquire a pointer alias set. */
+      while (type && TREE_CODE (type) == ARRAY_TYPE)
+        type = TREE_TYPE (type);
+      if (!type || !POINTER_TYPE_P (type)
+          || !C_TYPE_OBJECT_OR_INCOMPLETE_P (TREE_TYPE (type)))
+        error ("invalid use of `restrict'");
+      else if (flag_strict_aliasing && POINTER_TYPE_P (TREE_TYPE (decl)))
 	/* Indicate we need to make a unique alias set for this pointer.
 	   We can't do it here because it might be pointing to an
 	   incomplete type.  */

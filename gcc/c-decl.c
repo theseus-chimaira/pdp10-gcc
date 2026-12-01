@@ -88,6 +88,9 @@ static tree last_function_parms;
 
 static tree last_function_parm_tags;
 
+/* Lexical references in the parameter declarator of a definition. */
+static int last_function_parm_inline_bad_internal;
+
 /* After parsing the declarator that starts a function definition,
    `start_function' puts here the list of parameter names or chain of decls.
    `store_parm_decls' finds it here.  */
@@ -227,6 +230,12 @@ struct binding_level
 
     /* Serial of the latest variably modified identifier declared here.  */
     unsigned long vm_decl_serial;
+
+    /* A prospective parameter list owns its pending size expressions.
+       Restore its enclosing list on pop, even during error recovery. */
+    tree parm_outer_sizes;
+    char parm_prototype;
+    char parm_inline_bad_internal;
   };
 
 #define NULL_BINDING_LEVEL (struct binding_level *) NULL
@@ -249,7 +258,7 @@ static struct binding_level *global_binding_level;
 
 static struct binding_level clear_binding_level
   = {NULL, NULL, NULL, NULL, NULL, NULL_BINDING_LEVEL, 0, 0, 0, 0, 0, 0,
-     NULL, 0};
+     NULL, 0, NULL_TREE, 0, 0};
 
 /* A serial is assigned only to declarations of variably modified
    identifiers.  Popping a binding level removes its serial from the
@@ -849,6 +858,11 @@ declare_parm_level (definition_flag)
      int definition_flag ATTRIBUTE_UNUSED;
 {
   current_binding_level->parm_flag = 1;
+  if (flag_isoc99)
+    {
+      current_binding_level->parm_prototype = 1;
+      current_binding_level->parm_outer_sizes = get_pending_sizes ();
+    }
 }
 
 /* Nonzero if currently making parm declarations.  */
@@ -1110,6 +1124,11 @@ poplevel (keep, reverse, functionbody)
 
   {
     struct binding_level *level = current_binding_level;
+    if (level->parm_prototype)
+      {
+        get_pending_sizes ();
+        put_pending_sizes (level->parm_outer_sizes);
+      }
     current_binding_level = current_binding_level->level_chain;
 
     level->level_chain = free_binding_level;
@@ -2019,6 +2038,9 @@ duplicate_decls (newdecl, olddecl, different_binding_level)
       C_INLINE_PENDING (newdecl) |= C_INLINE_PENDING (olddecl);
       if (DECL_LANG_SPECIFIC (olddecl))
         {
+          if (!new_is_definition)
+            DECL_LANG_SPECIFIC (newdecl)->pending_sizes
+              = DECL_LANG_SPECIFIC (olddecl)->pending_sizes;
           DECL_LANG_SPECIFIC (newdecl)->base.inline_bad_static
             |= DECL_LANG_SPECIFIC (olddecl)->base.inline_bad_static;
           DECL_LANG_SPECIFIC (newdecl)->base.inline_bad_internal
@@ -2949,6 +2971,7 @@ mark_binding_level (arg)
       ggc_mark_tree (level->blocks);
       ggc_mark_tree (level->this_block);
       ggc_mark_tree (level->parm_order);
+      ggc_mark_tree (level->parm_outer_sizes);
     }
 }
 
@@ -3211,9 +3234,9 @@ shadow_tag_warned (declspecs, warned)
    NULL_TREE.  QUALS are the type qualifiers inside the [] (to be applied
    to the pointer to which a parameter array is converted).  STATIC_P is
    non-zero if "static" is inside the [], zero otherwise.  VLA_UNSPEC_P
-   is non-zero is the array is [*], a VLA of unspecified length which is
-   nevertheless a complete type (not currently implemented by GCC),
-   zero otherwise.  The declarator is constructed as an ARRAY_REF
+   is non-zero if the array is [*], a prototype-only VLA of unspecified
+   extent, zero otherwise.  TREE_LANG_FLAG_0 distinguishes it from an
+   omitted bound.  The declarator is constructed as an ARRAY_REF
    (to be decoded by grokdeclarator), whose operand 0 is what's on the
    left of the [] (filled by in set_array_declarator_type) and operand 1
    is the expression inside; whose TREE_TYPE is the type qualifiers and
@@ -3237,8 +3260,7 @@ build_array_declarator (expr, quals, static_p, vla_unspec_p)
       if (vla_unspec_p)
 	pedwarn ("ISO C89 does not support `[*]' array declarators");
     }
-  if (vla_unspec_p)
-    warning ("GCC does not yet properly implement `[*]' array declarators");
+  TREE_LANG_FLAG_0 (decl) = vla_unspec_p != 0;
   return decl;
 }
 
@@ -3256,7 +3278,8 @@ set_array_declarator_type (decl, type, abstract_p)
      int abstract_p;
 {
   TREE_OPERAND (decl, 0) = type;
-  if (abstract_p && (TREE_TYPE (decl) != NULL_TREE || TREE_STATIC (decl)))
+  if (abstract_p && !current_binding_level->parm_flag
+      && (TREE_TYPE (decl) != NULL_TREE || TREE_STATIC (decl)))
     error ("static or type qualifiers in abstract declarator");
   return decl;
 }
@@ -3753,9 +3776,26 @@ build_compound_literal (type, init)
   /* We do not use start_decl here because we have a type, not a declarator;
      and do not use finish_decl because the decl should be stored inside
      the COMPOUND_LITERAL_EXPR rather than added elsewhere as a DECL_STMT.  */
-  tree decl = build_decl (VAR_DECL, NULL_TREE, type);
+  tree decl;
   tree complit;
   tree stmt;
+  tree t;
+
+  if (type == error_mark_node)
+    return error_mark_node;
+  for (t = type; TREE_CODE (t) == ARRAY_TYPE; t = TREE_TYPE (t))
+    if (TYPE_DOMAIN (t) && TYPE_MAX_VALUE (TYPE_DOMAIN (t))
+        && TREE_CODE (TYPE_MAX_VALUE (TYPE_DOMAIN (t))) != INTEGER_CST)
+      {
+        error ("compound literal has variable-length array type");
+        return error_mark_node;
+      }
+  if (VOID_TYPE_P (type) || TREE_CODE (type) == FUNCTION_TYPE)
+    {
+      error ("compound literal must have object type");
+      return error_mark_node;
+    }
+  decl = build_decl (VAR_DECL, NULL_TREE, type);
   DECL_EXTERNAL (decl) = 0;
   TREE_PUBLIC (decl) = 0;
   TREE_STATIC (decl) = (current_binding_level == global_binding_level);
@@ -3927,6 +3967,7 @@ grokdeclarator (declarator, declspecs, decl_context, initialized)
   tree decl_attr = NULL_TREE;
   tree array_ptr_quals = NULL_TREE;
   int array_parm_static = 0;
+  int array_vla_star = 0;
   tree returned_attrs = NULL_TREE;
 
   if (decl_context == BITFIELD)
@@ -4408,6 +4449,7 @@ grokdeclarator (declarator, declspecs, decl_context, initialized)
 	{
 	  tree itype = NULL_TREE;
 	  tree size = TREE_OPERAND (declarator, 1);
+          int vla_star = TREE_LANG_FLAG_0 (declarator);
 	  /* The index is a signed object `sizetype' bits wide.  */
 	  tree index_type = c_common_signed_type (sizetype);
 
@@ -4440,7 +4482,24 @@ grokdeclarator (declarator, declspecs, decl_context, initialized)
 	     Otherwise, ITYPE remains null.  finish_decl may figure it out
 	     from an initial value.  */
 
-	  if (size)
+          if (vla_star)
+            {
+              /* This complete type has an unspecified runtime extent.
+                 A symbolic bound is never queued for evaluation, unlike
+                 an ordinary SAVE_EXPR.  No fictitious element count is
+                 assigned to the prototype. */
+              if (decl_context != PARM
+                  || !current_binding_level->parm_flag)
+                {
+                  error ("[*] is only valid in a function prototype");
+                  type = error_mark_node;
+                  continue;
+                }
+              array_vla_star = 1;
+              size_varies = 1;
+              itype = build_index_type (build (PLACEHOLDER_EXPR, sizetype));
+            }
+	  else if (size)
 	    {
 	      /* Strip NON_LVALUE_EXPRs since we aren't using as an lvalue.  */
 	      STRIP_TYPE_NOPS (size);
@@ -4469,7 +4528,7 @@ grokdeclarator (declarator, declspecs, decl_context, initialized)
 		     even if it is (eg) a const variable with known value.  */
 		  size_varies = 1;
 
-		  if (pedantic)
+		  if (pedantic && !flag_isoc99)
 		    {
 		      if (TREE_CONSTANT (size))
 			pedwarn ("ISO C89 forbids array `%s' whose size can't be evaluated",
@@ -4876,6 +4935,7 @@ grokdeclarator (declarator, declspecs, decl_context, initialized)
 	type_as_written = type;
 
 	decl = build_decl (PARM_DECL, declarator, type);
+        C_PARM_VLA_STAR (decl) = array_vla_star;
 	if (size_varies)
 	  C_DECL_VARIABLE_SIZE (decl) = 1;
 
@@ -5109,6 +5169,15 @@ grokparms (parms_info, funcdef_flag)
 
   last_function_parms = TREE_PURPOSE (parms_info);
   last_function_parm_tags = TREE_VALUE (parms_info);
+  if (flag_isoc99 && funcdef_flag)
+    {
+      /* Only the defining parameter list has executable bounds.
+         Nested prototypes and mere declarations discard theirs. */
+      tree sizes = TREE_TYPE (parms_info);
+      if (sizes)
+        put_pending_sizes (chainon (sizes, get_pending_sizes ()));
+      last_function_parm_inline_bad_internal = TREE_LANG_FLAG_0 (parms_info);
+    }
 
   if (warn_strict_prototypes && first_parm == 0 && !funcdef_flag
       && !in_system_header)
@@ -5145,6 +5214,8 @@ grokparms (parms_info, funcdef_flag)
 	    {
 	      /* Barf if the parameter itself has an incomplete type.  */
 	      tree type = TREE_VALUE (typelt);
+              if (funcdef_flag && C_PARM_VLA_STAR (parm))
+                error_with_decl (parm, "[*] is only valid in a function prototype, not a definition");
 	      if (type == error_mark_node)
 		continue;
 	      if (!COMPLETE_TYPE_P (type))
@@ -5186,6 +5257,41 @@ grokparms (parms_info, funcdef_flag)
 
       return first_parm;
     }
+}
+
+/* Replace variable array extents in a prototype's type signature
+   with unspecified extents.  The actual parameter declarations keep
+   the original bound trees for entry evaluation and indexing.
+   Function types nested in this type have already been normalized. */
+static tree
+c_prototype_type (tree type)
+{
+  tree inner, result, domain;
+
+  if (TREE_CODE (type) == POINTER_TYPE)
+    {
+      inner = c_prototype_type (TREE_TYPE (type));
+      if (inner == TREE_TYPE (type))
+        return type;
+      result = build_qualified_type (build_pointer_type (inner),
+                                     TYPE_QUALS (type));
+      return build_type_attribute_variant (result, TYPE_ATTRIBUTES (type));
+    }
+  if (TREE_CODE (type) != ARRAY_TYPE)
+    return type;
+
+  inner = c_prototype_type (TREE_TYPE (type));
+  domain = TYPE_DOMAIN (type);
+  if (domain && TYPE_MAX_VALUE (domain)
+      && TREE_CODE (TYPE_MAX_VALUE (domain)) != INTEGER_CST
+      && !contains_placeholder_p (TYPE_MAX_VALUE (domain)))
+    domain = build_index_type (build (PLACEHOLDER_EXPR, sizetype));
+
+  if (inner == TREE_TYPE (type) && domain == TYPE_DOMAIN (type))
+    return type;
+  result = build_array_type (inner, domain);
+  C_TYPE_VARIABLE_SIZE (result) = C_TYPE_VARIABLE_SIZE (type);
+  return build_type_attribute_variant (result, TYPE_ATTRIBUTES (type));
 }
 
 /* Return a tree_list node with info on a parameter list just parsed.
@@ -5279,7 +5385,9 @@ get_parm_info (void_at_end)
 	    && TYPE_PRECISION (type) < TYPE_PRECISION (integer_type_node))
 	  DECL_ARG_TYPE (decl) = integer_type_node;
 
-	types = tree_cons (NULL_TREE, TREE_TYPE (decl), types);
+	types = tree_cons (NULL_TREE,
+                           flag_isoc99 ? c_prototype_type (TREE_TYPE (decl))
+                                       : TREE_TYPE (decl), types);
 	if (VOID_TYPE_P (TREE_VALUE (types)) && ! erred
 	    && DECL_NAME (decl) == 0)
 	  {
@@ -5289,10 +5397,16 @@ get_parm_info (void_at_end)
       }
 
   if (void_at_end)
-    return tree_cons (new_parms, tags,
-		      nreverse (tree_cons (NULL_TREE, void_type_node, types)));
-
-  return tree_cons (new_parms, tags, nreverse (types));
+    types = tree_cons (NULL_TREE, void_type_node, types);
+  t = tree_cons (new_parms, tags, nreverse (types));
+  if (flag_isoc99)
+    {
+      /* Private parser list: TREE_TYPE holds the reverse-order pending
+         bounds, not a C type.  It is consumed only by grokparms. */
+      TREE_TYPE (t) = get_pending_sizes ();
+      TREE_LANG_FLAG_0 (t) = current_binding_level->parm_inline_bad_internal;
+    }
+  return t;
 }
 
 /* At end of parameter list, warn about any struct, union or enum tags
@@ -6081,6 +6195,7 @@ start_function (declspecs, declarator, attributes)
   /* Don't expand any sizes in the return type of the function.  */
   immediate_size_expand = 0;
 
+  last_function_parm_inline_bad_internal = 0;
   decl1 = grokdeclarator (declarator, declspecs, FUNCDEF, 1);
 
   /* If the declarator is not suitable for a function definition,
@@ -6271,10 +6386,12 @@ start_function (declspecs, declarator, attributes)
     {
       C_INLINE_PENDING (current_function_decl) = 1;
       DECL_EXTERNAL (current_function_decl) = 1;
+      DECL_LANG_SPECIFIC (current_function_decl)->base.inline_bad_internal
+        |= last_function_parm_inline_bad_internal;
     }
 
   pushlevel (0);
-  declare_parm_level (1);
+  current_binding_level->parm_flag = 1;
   current_binding_level->subblocks_tag_transparent = 1;
 
   make_decl_rtl (current_function_decl, NULL);
@@ -6542,6 +6659,8 @@ store_parm_decls ()
 	    nonparms = chainon (nonparms, parm);
 	  else
 	    {
+              if (C_PARM_VLA_STAR (parm))
+                error_with_decl (parm, "[*] is only valid in a function prototype, not a definition");
 	      /* Complain about args with incomplete types.  */
 	      if (!COMPLETE_TYPE_P (TREE_TYPE (parm)))
 		{
@@ -6828,7 +6947,12 @@ finish_function (nested, can_defer_p)
          file-scope declarations are known.  Reuse the existing
          deferred-function queue; no separate source or RTL copy. */
       if (flag_isoc99 && C_INLINE_PENDING (fndecl))
-        defer_fn (fndecl);
+        {
+          /* Keep entry sizes with the deferred body, rather than letting
+             the next function or declaration consume them. */
+          DECL_LANG_SPECIFIC (fndecl)->pending_sizes = get_pending_sizes ();
+          defer_fn (fndecl);
+        }
       else
         c_expand_body (fndecl, nested, can_defer_p);
 
@@ -6845,12 +6969,24 @@ finish_function (nested, can_defer_p)
 void
 c_inline_note_reference (tree ref)
 {
-  if (flag_isoc99 && current_function_decl
-      && C_INLINE_PENDING (current_function_decl)
-      && (TREE_CODE (ref) == VAR_DECL || TREE_CODE (ref) == FUNCTION_DECL)
-      && !TREE_PUBLIC (ref) && !DECL_CONTEXT (ref)
-      && (TREE_STATIC (ref) || TREE_CODE (ref) == FUNCTION_DECL))
+  struct binding_level *level;
+
+  if (!flag_isoc99
+      || (TREE_CODE (ref) != VAR_DECL && TREE_CODE (ref) != FUNCTION_DECL)
+      || TREE_PUBLIC (ref) || DECL_CONTEXT (ref)
+      || (!TREE_STATIC (ref) && TREE_CODE (ref) != FUNCTION_DECL))
+    return;
+
+  if (current_function_decl && C_INLINE_PENDING (current_function_decl))
     DECL_LANG_SPECIFIC (current_function_decl)->base.inline_bad_internal = 1;
+
+  /* Prototype parsing precedes start_function.  Retain the lexical
+     reference in the prospective list, and consume it only if that
+     list becomes the defining parameter list. */
+  for (level = current_binding_level; level != global_binding_level;
+       level = level->level_chain)
+    if (level->parm_prototype)
+      level->parm_inline_bad_internal = 1;
 }
 
 void
@@ -7134,6 +7270,13 @@ c_expand_body (fndecl, nested_p, can_defer_p)
   if (c_function_varargs)
     mark_varargs ();
 
+  /* Restore the deferred definition's own entry bounds.  The normal
+     expand_function_start evaluates them after assigning parameters. */
+  if (!nested_p && DECL_LANG_SPECIFIC (fndecl)->pending_sizes)
+    {
+      put_pending_sizes (DECL_LANG_SPECIFIC (fndecl)->pending_sizes);
+      DECL_LANG_SPECIFIC (fndecl)->pending_sizes = NULL_TREE;
+    }
   /* Set up parameters and prepare for return, for the function.  */
   expand_function_start (fndecl, 0);
 

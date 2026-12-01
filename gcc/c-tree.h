@@ -118,6 +118,10 @@ struct lang_type
 #define C_TYPE_VARIABLE_SIZE(TYPE) TYPE_LANG_FLAG_1 (TYPE)
 #define C_DECL_VARIABLE_SIZE(TYPE) DECL_LANG_FLAG_0 (TYPE)
 
+/* Explicit [*] in a parameter declarator, before array adjustment.
+   The parameter list may later become a function definition. */
+#define C_PARM_VLA_STAR(NODE) DECL_LANG_FLAG_5 (PARM_DECL_CHECK (NODE))
+
 #if 0 /* Not used.  */
 /* Record whether a decl for a function or function pointer has
    already been mentioned (in a warning) because it was called

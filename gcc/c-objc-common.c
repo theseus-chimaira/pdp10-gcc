@@ -170,17 +170,16 @@ c_cannot_inline_tree_fn (fnp)
 	}
     }
 
-  if (DECL_CONTEXT (fn))
+  /* Pending entry sizes are not part of the tree-inliner's statement
+     representation.  The existing restriction also applies to an ISO
+     inline definition whose emission decision has been deferred. */
+  if (DECL_LANG_SPECIFIC (fn) && DECL_LANG_SPECIFIC (fn)->pending_sizes)
     {
-      /* If a nested function has pending sizes, we may have already
-         saved them.  */
-      if (DECL_LANG_SPECIFIC (fn)->pending_sizes)
-	{
-	  DECL_UNINLINABLE (fn) = 1;
-	  return 1;
-	}
+      DECL_UNINLINABLE (fn) = 1;
+      return 1;
     }
-  else
+
+  if (!DECL_CONTEXT (fn))
     {
       /* We rely on the fact that this function is called upfront,
 	 just before we start expanding a function.  If FN is active
