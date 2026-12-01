@@ -115,11 +115,14 @@ upstream historical maintenance notes rather than work specific to this fork.
   Keep immutable upstream observations separate from native-width
   adaptations. See the 2026-12-01 v10 ledger entry and pdp10-doc.
 
-- [ ] Reconcile newer GCC observations and shared C99 coverage against
-  the installed compiler using focused selections. Do not equate
-  historical queue closure with complete C99 or matrix conformance.
-  Mixed GCC/KCC UCN linkage, raw Unicode source input, extended-section
-  execution and unmeasured memory/performance remain unverified.
+- [x] Reconcile the dated 2026-12-01 C99 and GCC failure manifests:
+  1317 distinct matrix keys, 1273 prior installed acceptances matched
+  by current source hash, 44 remaining array-address failures repaired
+  and verified. See gccerrors.md v11 and the reconciliation manifest.
+- [ ] Establish additional focused correctness coverage where evidence
+  is missing. Historical queue closure is not complete C99 or matrix
+  conformance. Mixed GCC/KCC UCN linkage, raw Unicode source input,
+  extended-section execution and memory/performance remain unverified.
 
 - [x] Repair and verify native PDP-6 GCC 36-bit signed/unsigned
   SF and D-format conversions. Canonical normalized 27-bit SF,

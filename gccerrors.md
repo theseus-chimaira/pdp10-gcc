@@ -1,5 +1,40 @@
 # PDP-10 GCC error ledger
 
+## 2026-12-01 - native array row stride installed (v11)
+
+Compiler 41fad5df, testkit 31431a1c. Constant MD_ARRAY_OFFSET
+must not add scalar native-byte word-tail padding to a laid-out
+array-valued element. In the shared address/array/function fixture
+a three-char row received nine extra bits of padding. Direct
+stores disagreed with pointer-to-row addressing. Retain the array
+extent without changing scalar or record padding policies.
+
+Original fixture: 36 run_fail, eight timeout -> 44 pass.
+New gcc-c99-native-row-stride-v1.c: 44 run_fail -> 44 pass.
+All 88 pass staged and installed; emitted assembly matches.
+428 adjacent guards pass before and after with identical assembly.
+Measured target image deltas -5..0 words, guard images unchanged,
+all measured BSS unchanged. Inventory and ownership audits pass.
+
+Reconcile distinct GCC matrix failures in the dated 20261201 C99
+candidate/after/status and GCC staged failure manifests with
+test/machine/compiler/profile/kind columns: 1317 keys. Earlier
+installed successes match the current source hash for 1273.
+The remaining 44 are the address/array/function fixture, now
+verified on the installed compiler. This is cumulative acceptance,
+not a new simultaneous replay of all 1317 keys or a full sweep.
+Separate-TU failures retain their separate acceptance records.
+The new 44-cell regression is outside the reconciled population.
+
+Installed cc1 SHA256:
+dca9a70f8b3b2f80e140792c17f62f23e27fcf2d9af64568c88d01c858265b17.
+Evidence: pdp10-testkit/manifests/PDP10-GCC-C99-NATIVE-ROW-STRIDE-20261201-v1.tsv,
+PDP10-GCC-FAILURE-RECONCILIATION-20261201-v1.tsv.
+Raw evidence: $HOME/tmp/gcc-residual-v1.9URC66.
+Extended-section execution, arbitrary nonnative row layouts,
+peak RAM, execution speed and complete C99 conformance remain
+unverified.
+
 ## 2026-12-01 - UCN identifiers installed, original queue closed (v10)
 
 Compiler bb56d4a7, testkit ddc1833b. Canonical lowercase BMP
