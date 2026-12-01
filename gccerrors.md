@@ -31,6 +31,17 @@ Exact manifests in pdp10-testkit/manifests:
 Raw evidence, build log and previous compiler backup:
 $HOME/tmp/gcc-install-40b3b1f1-v1.S4gDc7.
 
+### Concurrent DAS repair (not installed)
+
+After the installed replay, testkit origin/main advanced to 1e4818d5.
+Its independent staged DAS 0be5de8 replay passed all 44 GCC identifier
+cells, with identical GCC assembly artifacts before/after. The installed
+DAS was not replaced in this GCC task. The staged DAS native resident
+size gates remain open, so do not mark the installed identifier failures
+resolved until that repair is accepted and installed. Track this as a
+DAS dependency, not new GCC source work. See the DAS repair entry and
+PDP10-C99-DAS-LONG-IDENTIFIERS-20261201-v1.tsv in pdp10-testkit.
+
 ## 2026-12-01 - consolidated active repair queue (v1)
 
 GCC work is active again. Use focused source/profile replays only; do
