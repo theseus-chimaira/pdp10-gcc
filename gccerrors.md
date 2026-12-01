@@ -1,5 +1,37 @@
 # PDP-10 GCC error ledger
 
+## 2026-12-01 - stack narrow-array address repair installed (v5)
+
+Compiler 1a5f5a25; testkit 1fc06c65. The separately reproduced
+stackvar-pointers.c crash is repaired: 36/36 unchanged cells
+complete their existing compile-only oracle. GDB identified the
+invalid nested XEXP on SUBREG(REG). The underlying native array
+field addressing also required coordinated layout, address and
+initializer corrections, rather than a null check or temporary copy.
+
+Two new runtime regressions cover native 6/7/8-bit array members,
+scalar/member pointer identity, word crossings, dynamic subscripts,
+adjacent fields, static initialization and relocated pointer fields.
+44 former ICEs and 44 former runtime failures now pass. All 124
+target cells pass again after installation with identical assembly.
+All 596 adjacent guards retain their prior successful statuses
+(524 runtime pass, 72 compile_only); 560 assemblies unchanged.
+The 36 changed runtime-struct-subword images shrink by 17..22 words.
+New relocation regression image delta 0..+1 words; measured BSS
+unchanged. Affected record layouts may change; rebuild affected
+translation units together. No extended-section, peak RAM,
+timing or general binary compatibility acceptance.
+
+Installed cc1 SHA256:
+f91b03d1da362510988b7ee9d6d141e791b12c37e5d4d39c37c4c077f299c5d1.
+Replay: pdp10-testkit/manifests/PDP10-GCC-STACK-NARROW-ARRAY-20261201-v1.tsv.
+Evidence: $HOME/tmp/gcc-stack-aggregate-v1.sYqsF7.
+No full testkit sweep. Original 679-outcome baseline remains
+52 repaired and 627 queued; the stack cohort is separate.
+DAS 0be5de8 has since been independently installed; replay the
+44 GCC identifier cells against the installed pair before updating
+that baseline. Then proceed with C99 inline linkage.
+
 ## 2026-12-01 - B11 stdio and stack address repair installed (v4)
 
 Compiler c79fac2f; testkit e8d9feba. All eight B11 outcomes
