@@ -1,5 +1,50 @@
 # PDP-10 GCC error ledger
 
+## 2026-12-01 - ISO C99 inline linkage installed (v6)
+
+Compiler d17ef680, testkit b854e0f7. ISO C99/GNU99 inline-only
+definitions now use file-scope declaration provenance independent
+of optimizer inline flags. Pending definitions retain their
+existing function trees until end of file; any ordinary or extern
+file-scope declaration promotes the definition to external emission.
+Block-scope extern declarations do not promote it. GNU89 policy
+is unchanged. Body references and static local object constraints
+are recorded before folding and diagnosed after final classification.
+Nonfunction inline specifiers including empty tags are diagnosed.
+
+Targeted matrix: 77 pass, 55 link_fail, 264 unexpected_compile_success
+before; 396/396 pass staged and installed. 44/44 separate-TU profiles
+pass staged and installed (0/44 before), including actual missing
+and duplicate provider rejection. All 112 exact emission and
+diagnostic probes pass staged and installed. 24 GNU89 assembly pairs
+are identical. 269 adjacent cells: 225 pass -> pass, all assembly
+identical; same 44 compile_fail in newer c99-constraint-valid-types-v1.c
+(invalid restrict and C89 VLA diagnostics under strict C99).
+All measured paired image and BSS sizes unchanged.
+
+Installed cc1 SHA256:
+e5aebf0f5cc0e88c52d0aac22ad181af474a473f224f535d020635680477352b.
+All staged/installed target and multi-unit assembly pairs match.
+
+DAS 0be5de8 was installed independently. Fresh GCC identifier
+replay: 44/44 pass, all assembly identical to the original failure
+baseline. No DAS modifications in this task.
+Original 679-outcome baseline: 327 recovered, 352 remain queued:
+132 VLA, 44 preprocessing integer limits, 88 remaining constraint
+rejections (_Bool bitfield width and [*] in function definition),
+44 stdint.h and 44 UCN identifier. Other original failures not
+replayed. Outside that baseline 132 additional inline failures
+recovered; the 44 newer valid-types guard failures remain separate.
+
+Evidence: pdp10-testkit/manifests/
+PDP10-GCC-C99-INLINE-20261201-v1.tsv,
+PDP10-GCC-C99-INLINE-LINKAGE-20261201-v1.tsv,
+PDP10-GCC-DAS-INSTALLED-IDENTIFIERS-20261201-v1.tsv.
+Raw evidence: $HOME/tmp/gcc-inline-repair-v1.AgoNxs.
+No full sweep, complete C99 conformance or peak RAM claim.
+Parameter-declarator reference constraints remain unverified.
+Next: strict VLA/restrict, including the newer valid-types fixture.
+
 ## 2026-12-01 - stack narrow-array address repair installed (v5)
 
 Compiler 1a5f5a25; testkit 1fc06c65. The separately reproduced
