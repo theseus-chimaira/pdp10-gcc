@@ -4047,6 +4047,78 @@ is_valid_printf_arglist (arglist)
   return ! diagnostic_occurred;
 }
 
+/* Inspect an immutable narrow format literal in target characters.
+   The optimizer may only remove the format argument when evaluating
+   it has no side effects.  Require a complete NUL-terminated literal.  */
+static tree
+printf_format_literal (tree arg, int *length, int *unit)
+{
+  tree str = arg;
+  int i;
+
+  if (TREE_SIDE_EFFECTS (arg))
+    return NULL_TREE;
+  STRIP_NOPS (str);
+  if (TREE_CODE (str) != ADDR_EXPR)
+    return NULL_TREE;
+  str = TREE_OPERAND (str, 0);
+  if (TREE_CODE (str) != STRING_CST || !TREE_READONLY (str))
+    return NULL_TREE;
+  *unit = 1;
+#ifdef __PDP10_H__
+  if (PDP10_STRING_WIDE_P (str))
+    return NULL_TREE;
+  *unit = PDP10_STRING_HOST_UNIT (str);
+#endif
+  *length = TREE_STRING_LENGTH (str) / *unit - 1;
+  if (*length < 0)
+    return NULL_TREE;
+  /* Retain the existing format checker's embedded-NUL policy.  */
+  for (i = 0; i < *length; ++i)
+    {
+#ifdef __PDP10_H__
+      if (!pdp10_string_element (str, i))
+#else
+      if (!TREE_STRING_POINTER (str)[i])
+#endif
+        return NULL_TREE;
+    }
+  if (memcmp (TREE_STRING_POINTER (str) + *length * *unit,
+              "\0\0", *unit) != 0)
+    return NULL_TREE;
+  return str;
+}
+
+static unsigned int
+printf_format_char (tree str, int i)
+{
+#ifdef __PDP10_H__
+  return pdp10_string_element (str, i);
+#else
+  return (unsigned char) TREE_STRING_POINTER (str)[i];
+#endif
+}
+
+static int
+printf_format_equal (tree str, int length, const char *pattern)
+{
+  int i;
+  for (i = 0; i < length && pattern[i]; ++i)
+    if (printf_format_char (str, i) != (unsigned char) pattern[i])
+      return 0;
+  return i == length && !pattern[i];
+}
+
+static int
+printf_format_has_percent (tree str, int length)
+{
+  int i;
+  for (i = 0; i < length; ++i)
+    if (printf_format_char (str, i) == '%')
+      return 1;
+  return 0;
+}
+
 /* If the arguments passed to printf are suitable for optimizations,
    we attempt to transform the call.  */
 static rtx
@@ -4063,6 +4135,7 @@ c_expand_builtin_printf (arglist, target, tmode, modifier, ignore, unlocked)
   tree fn_puts = unlocked ?
     built_in_decls[BUILT_IN_PUTS_UNLOCKED] : built_in_decls[BUILT_IN_PUTS];
   tree fn, format_arg, stripped_string;
+  int length, unit;
 
   /* If the return value is used, or the replacement _DECL isn't
      initialized, don't do the transformation.  */
@@ -4079,44 +4152,44 @@ c_expand_builtin_printf (arglist, target, tmode, modifier, ignore, unlocked)
     return 0;
   
   format_arg = TREE_VALUE (arglist);
-  stripped_string = format_arg;
-  STRIP_NOPS (stripped_string);
-  if (stripped_string && TREE_CODE (stripped_string) == ADDR_EXPR)
-    stripped_string = TREE_OPERAND (stripped_string, 0);
-
-  /* If the format specifier isn't a STRING_CST, punt.  */
-  if (TREE_CODE (stripped_string) != STRING_CST)
+  stripped_string = printf_format_literal (format_arg, &length, &unit);
+  if (!stripped_string)
     return 0;
   
   /* OK!  We can attempt optimization.  */
 
   /* If the format specifier was "%s\n", call __builtin_puts(arg2).  */
-  if (strcmp (TREE_STRING_POINTER (stripped_string), "%s\n") == 0)
+  if (printf_format_equal (stripped_string, length, "%s\n"))
     {
+      if (!TREE_CHAIN (arglist) || TREE_CHAIN (TREE_CHAIN (arglist)))
+        return 0;
       arglist = TREE_CHAIN (arglist);
       fn = fn_puts;
     }
   /* If the format specifier was "%c", call __builtin_putchar (arg2).  */
-  else if (strcmp (TREE_STRING_POINTER (stripped_string), "%c") == 0)
+  else if (printf_format_equal (stripped_string, length, "%c"))
     {
+      if (!TREE_CHAIN (arglist) || TREE_CHAIN (TREE_CHAIN (arglist)))
+        return 0;
       arglist = TREE_CHAIN (arglist);
       fn = fn_putchar;
     }
   else
     {
       /* We can't handle anything else with % args or %% ... yet.  */
-      if (strchr (TREE_STRING_POINTER (stripped_string), '%'))
+      if (printf_format_has_percent (stripped_string, length)
+          || TREE_CHAIN (arglist))
 	return 0;
       
       /* If the resulting constant string has a length of 1, call
          putchar.  Note, TREE_STRING_LENGTH includes the terminating
          NULL in its count.  */
-      if (TREE_STRING_LENGTH (stripped_string) == 2)
+      if (length == 1)
         {
 	  /* Given printf("c"), (where c is any one character,)
              convert "c"[0] to an int and pass that to the replacement
              function.  */
-	  arglist = build_int_2 (TREE_STRING_POINTER (stripped_string)[0], 0);
+	  arglist = build_int_2 (printf_format_char (stripped_string, 0), 0);
 	  arglist = build_tree_list (NULL_TREE, arglist);
 	  
 	  fn = fn_putchar;
@@ -4125,18 +4198,21 @@ c_expand_builtin_printf (arglist, target, tmode, modifier, ignore, unlocked)
          __builtin_puts("string").  Ensure "string" has at least one
          character besides the trailing \n.  Note, TREE_STRING_LENGTH
          includes the terminating NULL in its count.  */
-      else if (TREE_STRING_LENGTH (stripped_string) > 2
-	       && TREE_STRING_POINTER (stripped_string)
-	       [TREE_STRING_LENGTH (stripped_string) - 2] == '\n')
+      else if (length > 1
+               && printf_format_char (stripped_string, length - 1) == '\n')
         {
 	  /* Create a NULL-terminated string that's one char shorter
 	     than the original, stripping off the trailing '\n'.  */
-	  const int newlen = TREE_STRING_LENGTH (stripped_string) - 1;
-	  char *newstr = (char *) alloca (newlen);
-	  memcpy (newstr, TREE_STRING_POINTER (stripped_string), newlen - 1);
-	  newstr[newlen - 1] = 0;
-	  
-	  arglist = combine_strings (build_string (newlen, newstr));
+          const int newlen = length * unit;
+          char *newstr = (char *) alloca (newlen);
+          memcpy (newstr, TREE_STRING_POINTER (stripped_string),
+                  newlen - unit);
+          memset (newstr + newlen - unit, 0, unit);
+          arglist = build_string (newlen, newstr);
+#ifdef __PDP10_H__
+          PDP10_STRING_CST_9BIT_P (arglist) = unit == 2;
+#endif
+          arglist = combine_strings (arglist);
 	  arglist = build_tree_list (NULL_TREE, arglist);
 	  fn = fn_puts;
 	}
@@ -4167,6 +4243,7 @@ c_expand_builtin_fprintf (arglist, target, tmode, modifier, ignore, unlocked)
   tree fn_fputs = unlocked ?
     built_in_decls[BUILT_IN_FPUTS_UNLOCKED] : built_in_decls[BUILT_IN_FPUTS];
   tree fn, format_arg, stripped_string;
+  int length, unit;
 
   /* If the return value is used, or the replacement _DECL isn't
      initialized, don't do the transformation.  */
@@ -4186,30 +4263,35 @@ c_expand_builtin_fprintf (arglist, target, tmode, modifier, ignore, unlocked)
     return 0;
   
   format_arg = TREE_VALUE (TREE_CHAIN (arglist));
-  stripped_string = format_arg;
-  STRIP_NOPS (stripped_string);
-  if (stripped_string && TREE_CODE (stripped_string) == ADDR_EXPR)
-    stripped_string = TREE_OPERAND (stripped_string, 0);
-
-  /* If the format specifier isn't a STRING_CST, punt.  */
-  if (TREE_CODE (stripped_string) != STRING_CST)
+  stripped_string = printf_format_literal (format_arg, &length, &unit);
+  if (!stripped_string)
     return 0;
   
   /* OK!  We can attempt optimization.  */
 
   /* If the format specifier was "%s", call __builtin_fputs(arg3, arg1).  */
-  if (strcmp (TREE_STRING_POINTER (stripped_string), "%s") == 0)
+  if (printf_format_equal (stripped_string, length, "%s"))
     {
-      tree newarglist = build_tree_list (NULL_TREE, TREE_VALUE (arglist));
+      tree newarglist;
+      tree value = TREE_CHAIN (TREE_CHAIN (arglist));
+
+      if (!value || TREE_CHAIN (value))
+        return 0;
+      newarglist = build_tree_list (NULL_TREE, TREE_VALUE (arglist));
       arglist = tree_cons (NULL_TREE,
 			   TREE_VALUE (TREE_CHAIN (TREE_CHAIN (arglist))),
 			   newarglist);
       fn = fn_fputs;
     }
   /* If the format specifier was "%c", call __builtin_fputc (arg3, arg1).  */
-  else if (strcmp (TREE_STRING_POINTER (stripped_string), "%c") == 0)
+  else if (printf_format_equal (stripped_string, length, "%c"))
     {
-      tree newarglist = build_tree_list (NULL_TREE, TREE_VALUE (arglist));
+      tree newarglist;
+      tree value = TREE_CHAIN (TREE_CHAIN (arglist));
+
+      if (!value || TREE_CHAIN (value))
+        return 0;
+      newarglist = build_tree_list (NULL_TREE, TREE_VALUE (arglist));
       arglist = tree_cons (NULL_TREE,
 			   TREE_VALUE (TREE_CHAIN (TREE_CHAIN (arglist))),
 			   newarglist);
@@ -4218,7 +4300,8 @@ c_expand_builtin_fprintf (arglist, target, tmode, modifier, ignore, unlocked)
   else
     {
       /* We can't handle anything else with % args or %% ... yet.  */
-      if (strchr (TREE_STRING_POINTER (stripped_string), '%'))
+      if (printf_format_has_percent (stripped_string, length)
+          || TREE_CHAIN (TREE_CHAIN (arglist)))
 	return 0;
       
       /* When "string" doesn't contain %, replace all cases of

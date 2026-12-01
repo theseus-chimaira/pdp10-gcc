@@ -7695,6 +7695,25 @@
      (set (match_dup 1)
 	  (plus:SI (match_dup 1) (const_int -1)))])])
 
+;; MOVEI AC1,OFFSET(17); MOVE AC2,AC1 -> MOVEI AC2,OFFSET(17)
+;; AC1 is dead.  Both the original and the replacement compute an
+;; effective address, not the complete pushdown pointer word.
+(define_peephole2
+  [(set (match_operand:SI 1 "register_operand" "")
+        (unspec:SI [(match_operand:SI 2 "address_operand" "")]
+                   UNSPEC_ADDRESS))
+   (set (match_operand:SI 0 "register_operand" "")
+        (match_dup 1))]
+  "!TARGET_EXTENDED
+   && (rtx_equal_p (operands[2], stack_pointer_rtx)
+       || (GET_CODE (operands[2]) == PLUS
+           && rtx_equal_p (XEXP (operands[2], 0), stack_pointer_rtx)))
+   && peep2_reg_dead_p (2, operands[1])"
+  [(set (match_dup 0)
+        (unspec:SI [(match_dup 2)] UNSPEC_ADDRESS))])
+
+;; In extended addressing mode the older SP arithmetic patterns
+;; operate on the full address.  Retain their existing folds.
 ;; XMOVEI AC1,OFFSET(17)
 ;; MOVE AC2,AC1			->	MOVE AC2,OFFSET(17)
 ;; AC1 is dead
@@ -7705,7 +7724,7 @@
    (set (match_operand:SI 0 "register_operand" "")
         (match_dup 1))]
   ;"dead_or_set_p (insn, operands[1])"
-  "find_regno_note (next_real_insn (insn), REG_DEAD, REGNO (operands[1]))"
+  "TARGET_EXTENDED && find_regno_note (next_real_insn (insn), REG_DEAD, REGNO (operands[1]))"
   ;"peep2_reg_dead_p (1, operands[1]);"
   [(set (match_dup 0)
         (plus:SI (reg:SI SP_REGNUM) (match_dup 2)))])
@@ -7718,7 +7737,7 @@
    (set (match_dup 0)
 	(plus:SI (match_dup 0)
 		 (match_operand:SI 1 "const_int_operand" "")))]
-  ""
+  "TARGET_EXTENDED"
   [(set (match_dup 0)
 	(plus:SI (reg:SI SP_REGNUM) (match_dup 1)))])
 
@@ -7731,7 +7750,7 @@
    (set (match_dup 0)
 	(plus:SI (match_dup 0)
 		 (match_operand:SI 2 "const_int_operand" "")))]
-  ""
+  "TARGET_EXTENDED"
   [(set (match_dup 0)
 	(plus:SI (reg:SI SP_REGNUM) (match_dup 3)))]
   "operands[3] = gen_int_mode (INTVAL (operands[1]) + INTVAL (operands[2]),

@@ -28,6 +28,7 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 #include "tm_p.h"
 #include "obstack.h"
 #include "insn-config.h"
+#include "insn-flags.h"
 #include "flags.h"
 #include "function.h"
 #include "expr.h"
@@ -679,6 +680,52 @@ pdp10_fixup_subreg (rtx first)
 }
 
 
+/* In local addressing mode AC17 contains a pushdown count in its
+   left half.  The PDP-10 stack-address move patterns emit MOVEI, not
+   MOVE or ADDI, so their RTL must describe an effective address rather
+   than the complete register value.  Reload creates these moves when
+   eliminating the frame pointer and when reloading stack addresses.
+   Normalize them before the hard-register CSE and copy propagation
+   passes; the generated instruction and its size remain unchanged.  */
+static void
+pdp10_fixup_stack_addresses (rtx first)
+{
+  rtx insn;
+
+  if (TARGET_EXTENDED)
+    return;
+
+  for (insn = first; insn; insn = NEXT_INSN (insn))
+    {
+      rtx set = single_set (insn);
+      rtx src, dest, note;
+
+      if (!set || GET_CODE (PATTERN (insn)) != SET)
+        continue;
+      src = SET_SRC (set);
+      dest = SET_DEST (set);
+      if (!REG_P (dest) || GET_MODE (dest) != Pmode
+          || REGNO (dest) == STACK_POINTER_REGNUM)
+        continue;
+      if (!rtx_equal_p (src, stack_pointer_rtx)
+          && !(GET_CODE (src) == PLUS
+               && rtx_equal_p (XEXP (src, 0), stack_pointer_rtx)
+               && GET_CODE (XEXP (src, 1)) == CONST_INT))
+        continue;
+
+      /* Use the existing explicit effective-address RTL, which cannot
+         be replaced with a raw SP copy by subsequent optimizers.  */
+      PATTERN (insn) = gen_MOVEI (dest, src);
+      INSN_CODE (insn) = -1;
+      /* Elimination has also substituted SP into equality notes.
+         These no longer express the actual value of this instruction.  */
+      while ((note = find_reg_note (insn, REG_EQUAL, NULL_RTX)) != NULL_RTX)
+        remove_note (insn, note);
+      while ((note = find_reg_note (insn, REG_EQUIV, NULL_RTX)) != NULL_RTX)
+        remove_note (insn, note);
+    }
+}
+
 /* Global variables used by reload and its subroutines.  */
 
 /* Set during calculate_needs if an insn needs register elimination.  */
@@ -1256,6 +1303,7 @@ reload (first, global)
   /* PDP-10: change (set (subreg (zero_extract ...)) ...) to
      (set (zero_extract ...) ...).  */
   pdp10_fixup_subreg (first);
+  pdp10_fixup_stack_addresses (first);
 
   /* We must set reload_completed now since the cleanup_subreg_operands call
      below will re-recognize each insn and reload may have generated insns

@@ -4065,9 +4065,18 @@ expand_builtin_fputs (arglist, ignore, unlocked)
 
   /* Get the length of the string passed to fputs.  If the length
      can't be determined, punt.  */
+#ifdef __PDP10_H__
+  {
+    struct pdp10_builtin_string_data data;
+    if (!pdp10_builtin_cstring (TREE_VALUE (arglist), &data))
+      return 0;
+    len = size_int (data.len);
+  }
+#else
   if (!(len = c_strlen (TREE_VALUE (arglist)))
       || TREE_CODE (len) != INTEGER_CST)
     return 0;
+#endif
 
   switch (compare_tree_int (len, 1))
     {
@@ -4081,16 +4090,26 @@ expand_builtin_fputs (arglist, ignore, unlocked)
       }
     case 0: /* length is 1, call fputc.  */
       {
-	const char *p = c_getstr (TREE_VALUE (arglist));
-
-	if (p != NULL)
-	  {
+#ifdef __PDP10_H__
+        struct pdp10_builtin_string_data data;
+        int ch;
+        if (pdp10_builtin_cstring (TREE_VALUE (arglist), &data)
+            && data.len == 1)
+          {
+            ch = pdp10_builtin_string_char (&data, 0);
+#else
+        const char *p = c_getstr (TREE_VALUE (arglist));
+        int ch;
+        if (p != NULL)
+          {
+            ch = (unsigned char) p[0];
+#endif
 	    /* New argument list transforming fputs(string, stream) to
 	       fputc(string[0], stream).  */
 	    arglist =
 	      build_tree_list (NULL_TREE, TREE_VALUE (TREE_CHAIN (arglist)));
 	    arglist =
-	      tree_cons (NULL_TREE, build_int_2 (p[0], 0), arglist);
+	      tree_cons (NULL_TREE, build_int_2 (ch, 0), arglist);
 	    fn = fn_fputc;
 	    break;
 	  }

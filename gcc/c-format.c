@@ -895,19 +895,43 @@ typedef struct
   int number_other;
 } format_check_results;
 
+/* Format strings can contain packed target characters.  Keep the
+   cursor in host storage units and decode one logical character at a
+   time.  The format grammar itself is ASCII.  */
+static unsigned int
+format_element (const char *p, int unit)
+{
+  const unsigned char *u = (const unsigned char *) p;
+  return unit == 2 ? (u[0] << 8) | u[1] : u[0];
+}
+
+/* Never let a host strchr or ctype operation truncate a target
+   character to eight bits and mistake it for a format metacharacter.  */
+static int
+format_digit (unsigned int c)
+{
+  return c >= '0' && c <= '9';
+}
+
+static int
+format_member (const char *set, unsigned int c)
+{
+  return c <= 255 && strchr (set, c) != NULL;
+}
+
 static void check_format_info	PARAMS ((int *, function_format_info *, tree));
 static void check_format_info_recurse PARAMS ((int *, format_check_results *,
 					       function_format_info *, tree,
 					       tree, unsigned HOST_WIDE_INT));
 static void check_format_info_main PARAMS ((int *, format_check_results *,
 					    function_format_info *,
-					    const char *, int, tree,
+					    const char *, int, int, tree,
 					    unsigned HOST_WIDE_INT));
 static void status_warning PARAMS ((int *, const char *, ...))
      ATTRIBUTE_PRINTF_2;
 
 static void init_dollar_format_checking		PARAMS ((int, tree));
-static int maybe_read_dollar_number		PARAMS ((int *, const char **, int,
+static int maybe_read_dollar_number		PARAMS ((int *, const char **, int, int,
 							 tree, tree *,
 							 const format_kind_info *));
 static void finish_dollar_format_checking	PARAMS ((int *, format_check_results *, int));
@@ -1103,10 +1127,11 @@ init_dollar_format_checking (first_arg_num, params)
    a $ format is found, *FORMAT is updated to point just after it.  */
 
 static int
-maybe_read_dollar_number (status, format, dollar_needed, params, param_ptr,
+maybe_read_dollar_number (status, format, unit, dollar_needed, params, param_ptr,
 			  fki)
      int *status;
      const char **format;
+     int unit;
      int dollar_needed;
      tree params;
      tree *param_ptr;
@@ -1115,7 +1140,7 @@ maybe_read_dollar_number (status, format, dollar_needed, params, param_ptr,
   int argnum;
   int overflow_flag;
   const char *fcp = *format;
-  if (! ISDIGIT (*fcp))
+  if (! format_digit (format_element (fcp, unit)))
     {
       if (dollar_needed)
 	{
@@ -1127,16 +1152,16 @@ maybe_read_dollar_number (status, format, dollar_needed, params, param_ptr,
     }
   argnum = 0;
   overflow_flag = 0;
-  while (ISDIGIT (*fcp))
+  while (format_digit (format_element (fcp, unit)))
     {
       int nargnum;
-      nargnum = 10 * argnum + (*fcp - '0');
+      nargnum = 10 * argnum + (format_element (fcp, unit) - '0');
       if (nargnum < 0 || nargnum / 10 != argnum)
 	overflow_flag = 1;
       argnum = nargnum;
-      fcp++;
+      fcp += unit;
     }
-  if (*fcp != '$')
+  if (format_element (fcp, unit) != '$')
     {
       if (dollar_needed)
 	{
@@ -1146,7 +1171,7 @@ maybe_read_dollar_number (status, format, dollar_needed, params, param_ptr,
       else
 	return 0;
     }
-  *format = fcp + 1;
+  *format = fcp + unit;
   if (pedantic && !dollar_format_warned)
     {
       status_warning (status,
@@ -1389,6 +1414,7 @@ check_format_info_recurse (status, res, info, format_tree, params, arg_num)
   int format_length;
   HOST_WIDE_INT offset;
   const char *format_chars;
+  int unit = 1;
   tree array_size = 0;
   tree array_init;
 
@@ -1551,7 +1577,15 @@ check_format_info_recurse (status, res, info, format_tree, params, arg_num)
       return;
     }
   format_chars = TREE_STRING_POINTER (format_tree);
-  format_length = TREE_STRING_LENGTH (format_tree);
+#ifdef __PDP10_H__
+  if (PDP10_STRING_WIDE_P (format_tree))
+    {
+      res->number_wide++;
+      return;
+    }
+  unit = PDP10_STRING_HOST_UNIT (format_tree);
+#endif
+  format_length = TREE_STRING_LENGTH (format_tree) / unit;
   if (array_size != 0)
     {
       /* Variable length arrays can't be initialized.  */
@@ -1573,7 +1607,7 @@ check_format_info_recurse (status, res, info, format_tree, params, arg_num)
 	  res->number_non_literal++;
 	  return;
 	}
-      format_chars += offset;
+      format_chars += offset * unit;
       format_length -= offset;
     }
   if (format_length < 1)
@@ -1586,7 +1620,7 @@ check_format_info_recurse (status, res, info, format_tree, params, arg_num)
       res->number_empty++;
       return;
     }
-  if (format_chars[--format_length] != 0)
+  if (format_element (format_chars + --format_length * unit, unit) != 0)
     {
       res->number_unterminated++;
       return;
@@ -1604,7 +1638,7 @@ check_format_info_recurse (status, res, info, format_tree, params, arg_num)
      will decrement it if it finds there are extra arguments, but this way
      need not adjust it for every return.  */
   res->number_other++;
-  check_format_info_main (status, res, info, format_chars, format_length,
+  check_format_info_main (status, res, info, format_chars, format_length, unit,
 			  params, arg_num);
 }
 
@@ -1617,13 +1651,14 @@ check_format_info_recurse (status, res, info, format_tree, params, arg_num)
    argument in the list of arguments.  */
 
 static void
-check_format_info_main (status, res, info, format_chars, format_length,
+check_format_info_main (status, res, info, format_chars, format_length, unit,
 			params, arg_num)
      int *status;
      format_check_results *res;
      function_format_info *info;
      const char *format_chars;
      int format_length;
+     int unit;
      tree params;
      unsigned HOST_WIDE_INT arg_num;
 {
@@ -1663,9 +1698,9 @@ check_format_info_main (status, res, info, format_chars, format_length,
       const format_char_info *fci = NULL;
       char flag_chars[256];
       int aflag = 0;
-      if (*format_chars == 0)
+      if (format_element (format_chars, unit) == 0)
 	{
-	  if (format_chars - orig_format_chars != format_length)
+	  if ((format_chars - orig_format_chars) / unit != format_length)
 	    status_warning (status, "embedded `\\0' in format");
 	  if (info->first_arg_num != 0 && params != 0
 	      && has_operand_number <= 0)
@@ -1677,16 +1712,20 @@ check_format_info_main (status, res, info, format_chars, format_length,
 	    finish_dollar_format_checking (status, res, fki->flags & (int) FMT_FLAG_DOLLAR_GAP_POINTER_OK);
 	  return;
 	}
-      if (*format_chars++ != '%')
-	continue;
-      if (*format_chars == 0)
+      if (format_element (format_chars, unit) != '%')
+        {
+          format_chars += unit;
+          continue;
+        }
+      format_chars += unit;
+      if (format_element (format_chars, unit) == 0)
 	{
 	  status_warning (status, "spurious trailing `%%' in format");
 	  continue;
 	}
-      if (*format_chars == '%')
+      if (format_element (format_chars, unit) == '%')
 	{
-	  ++format_chars;
+	  format_chars += unit;
 	  continue;
 	}
       flag_chars[0] = 0;
@@ -1698,7 +1737,7 @@ check_format_info_main (status, res, info, format_chars, format_length,
 	     is not used here, we can't immediately conclude this is a
 	     format without them, since it could be printf %m or scanf %*.  */
 	  int opnum;
-	  opnum = maybe_read_dollar_number (status, &format_chars, 0,
+	  opnum = maybe_read_dollar_number (status, &format_chars, unit, 0,
 					    first_fillin_param,
 					    &main_arg_params, fki);
 	  if (opnum == -1)
@@ -1713,44 +1752,44 @@ check_format_info_main (status, res, info, format_chars, format_length,
       /* Read any format flags, but do not yet validate them beyond removing
 	 duplicates, since in general validation depends on the rest of
 	 the format.  */
-      while (*format_chars != 0
-	     && strchr (fki->flag_chars, *format_chars) != 0)
+      while (format_element (format_chars, unit) != 0
+	     && format_member (fki->flag_chars, format_element (format_chars, unit)))
 	{
 	  const format_flag_spec *s = get_flag_spec (flag_specs,
-						     *format_chars, NULL);
-	  if (strchr (flag_chars, *format_chars) != 0)
+						     format_element (format_chars, unit), NULL);
+	  if (format_member (flag_chars, format_element (format_chars, unit)))
 	    {
 	      status_warning (status, "repeated %s in format", _(s->name));
 	    }
 	  else
 	    {
 	      i = strlen (flag_chars);
-	      flag_chars[i++] = *format_chars;
+	      flag_chars[i++] = format_element (format_chars, unit);
 	      flag_chars[i] = 0;
 	    }
 	  if (s->skip_next_char)
 	    {
-	      ++format_chars;
-	      if (*format_chars == 0)
+	      format_chars += unit;
+	      if (format_element (format_chars, unit) == 0)
 		{
 		  status_warning (status, "missing fill character at end of strfmon format");
 		  return;
 		}
 	    }
-	  ++format_chars;
+	  format_chars += unit;
 	}
 
       /* Read any format width, possibly * or *m$.  */
       if (fki->width_char != 0)
 	{
-	  if (fki->width_type != NULL && *format_chars == '*')
+	  if (fki->width_type != NULL && format_element (format_chars, unit) == '*')
 	    {
 	      i = strlen (flag_chars);
 	      flag_chars[i++] = fki->width_char;
 	      flag_chars[i] = 0;
 	      /* "...a field width...may be indicated by an asterisk.
 		 In this case, an int argument supplies the field width..."  */
-	      ++format_chars;
+	      format_chars += unit;
 	      if (params == 0)
 		{
 		  status_warning (status, "too few arguments for format");
@@ -1759,7 +1798,7 @@ check_format_info_main (status, res, info, format_chars, format_length,
 	      if (has_operand_number != 0)
 		{
 		  int opnum;
-		  opnum = maybe_read_dollar_number (status, &format_chars,
+		  opnum = maybe_read_dollar_number (status, &format_chars, unit,
 						    has_operand_number == 1,
 						    first_fillin_param,
 						    &params, fki);
@@ -1804,12 +1843,12 @@ check_format_info_main (status, res, info, format_chars, format_length,
 		 we complain if appropriate.  */
 	      int non_zero_width_char = FALSE;
 	      int found_width = FALSE;
-	      while (ISDIGIT (*format_chars))
+	      while (format_digit (format_element (format_chars, unit)))
 		{
 		  found_width = TRUE;
-		  if (*format_chars != '0')
+		  if (format_element (format_chars, unit) != '0')
 		    non_zero_width_char = TRUE;
-		  ++format_chars;
+		  format_chars += unit;
 		}
 	      if (found_width && !non_zero_width_char &&
 		  (fki->flags & (int) FMT_FLAG_ZERO_WIDTH_BAD))
@@ -1825,35 +1864,35 @@ check_format_info_main (status, res, info, format_chars, format_length,
 	}
 
       /* Read any format left precision (must be a number, not *).  */
-      if (fki->left_precision_char != 0 && *format_chars == '#')
+      if (fki->left_precision_char != 0 && format_element (format_chars, unit) == '#')
 	{
-	  ++format_chars;
+	  format_chars += unit;
 	  i = strlen (flag_chars);
 	  flag_chars[i++] = fki->left_precision_char;
 	  flag_chars[i] = 0;
-	  if (!ISDIGIT (*format_chars))
+	  if (!format_digit (format_element (format_chars, unit)))
 	    status_warning (status, "empty left precision in %s format",
 			    fki->name);
-	  while (ISDIGIT (*format_chars))
-	    ++format_chars;
+	  while (format_digit (format_element (format_chars, unit)))
+	    format_chars += unit;
 	}
 
       /* Read any format precision, possibly * or *m$.  */
-      if (fki->precision_char != 0 && *format_chars == '.')
+      if (fki->precision_char != 0 && format_element (format_chars, unit) == '.')
 	{
-	  ++format_chars;
+	  format_chars += unit;
 	  i = strlen (flag_chars);
 	  flag_chars[i++] = fki->precision_char;
 	  flag_chars[i] = 0;
-	  if (fki->precision_type != NULL && *format_chars == '*')
+	  if (fki->precision_type != NULL && format_element (format_chars, unit) == '*')
 	    {
 	      /* "...a...precision...may be indicated by an asterisk.
 		 In this case, an int argument supplies the...precision."  */
-	      ++format_chars;
+	      format_chars += unit;
 	      if (has_operand_number != 0)
 		{
 		  int opnum;
-		  opnum = maybe_read_dollar_number (status, &format_chars,
+		  opnum = maybe_read_dollar_number (status, &format_chars, unit,
 						    has_operand_number == 1,
 						    first_fillin_param,
 						    &params, fki);
@@ -1900,11 +1939,11 @@ check_format_info_main (status, res, info, format_chars, format_length,
 	  else
 	    {
 	      if (!(fki->flags & (int) FMT_FLAG_EMPTY_PREC_OK)
-		  && !ISDIGIT (*format_chars))
+		  && !format_digit (format_element (format_chars, unit)))
 		status_warning (status, "empty precision in %s format",
 				fki->name);
-	      while (ISDIGIT (*format_chars))
-		++format_chars;
+	      while (format_digit (format_element (format_chars, unit)))
+		format_chars += unit;
 	    }
 	}
 
@@ -1915,14 +1954,14 @@ check_format_info_main (status, res, info, format_chars, format_length,
       length_chars_std = STD_C89;
       if (fli)
 	{
-	  while (fli->name != 0 && fli->name[0] != *format_chars)
+	  while (fli->name != 0 && fli->name[0] != format_element (format_chars, unit))
 	    fli++;
 	  if (fli->name != 0)
 	    {
-	      format_chars++;
-	      if (fli->double_name != 0 && fli->name[0] == *format_chars)
+	      format_chars += unit;
+	      if (fli->double_name != 0 && fli->name[0] == format_element (format_chars, unit))
 		{
-		  format_chars++;
+		  format_chars += unit;
 		  length_chars = fli->double_name;
 		  length_chars_val = fli->double_index;
 		  length_chars_std = fli->double_std;
@@ -1950,43 +1989,43 @@ check_format_info_main (status, res, info, format_chars, format_length,
       /* Read any modifier (strftime E/O).  */
       if (fki->modifier_chars != NULL)
 	{
-	  while (*format_chars != 0
-		 && strchr (fki->modifier_chars, *format_chars) != 0)
+	  while (format_element (format_chars, unit) != 0
+		 && format_member (fki->modifier_chars, format_element (format_chars, unit)))
 	    {
-	      if (strchr (flag_chars, *format_chars) != 0)
+	      if (format_member (flag_chars, format_element (format_chars, unit)))
 		{
 		  const format_flag_spec *s = get_flag_spec (flag_specs,
-							     *format_chars, NULL);
+							     format_element (format_chars, unit), NULL);
 		  status_warning (status, "repeated %s in format", _(s->name));
 		}
 	      else
 		{
 		  i = strlen (flag_chars);
-		  flag_chars[i++] = *format_chars;
+		  flag_chars[i++] = format_element (format_chars, unit);
 		  flag_chars[i] = 0;
 		}
-	      ++format_chars;
+	      format_chars += unit;
 	    }
 	}
 
       /* Handle the scanf allocation kludge.  */
       if (fki->flags & (int) FMT_FLAG_SCANF_A_KLUDGE)
 	{
-	  if (*format_chars == 'a' && !flag_isoc99)
+	  if (format_element (format_chars, unit) == 'a' && !flag_isoc99)
 	    {
-	      if (format_chars[1] == 's' || format_chars[1] == 'S'
-		  || format_chars[1] == '[')
+	      if (format_element (format_chars + unit, unit) == 's' || format_element (format_chars + unit, unit) == 'S'
+		  || format_element (format_chars + unit, unit) == '[')
 		{
 		  /* `a' is used as a flag.  */
 		  i = strlen (flag_chars);
 		  flag_chars[i++] = 'a';
 		  flag_chars[i] = 0;
-		  format_chars++;
+		  format_chars += unit;
 		}
 	    }
 	}
 
-      format_char = *format_chars;
+      format_char = format_element (format_chars, unit);
       if (format_char == 0
 	  || (!(fki->flags & (int) FMT_FLAG_FANCY_PERCENT_OK)
 	      && format_char == '%'))
@@ -1994,14 +2033,14 @@ check_format_info_main (status, res, info, format_chars, format_length,
 	  status_warning (status, "conversion lacks type at end of format");
 	  continue;
 	}
-      format_chars++;
+      format_chars += unit;
       fci = fki->conversion_specs;
       while (fci->format_chars != 0
-	     && strchr (fci->format_chars, format_char) == 0)
+	     && !format_member (fci->format_chars, format_char))
 	  ++fci;
       if (fci->format_chars == 0)
 	{
-          if (ISGRAPH(format_char))
+          if (format_char <= 255 && ISGRAPH (format_char))
 	    status_warning (status, "unknown conversion type character `%c' in format",
 		     format_char);
 	  else
@@ -2121,15 +2160,15 @@ check_format_info_main (status, res, info, format_chars, format_length,
       if (strchr (fci->flags2, '[') != 0)
 	{
 	  /* Skip over scan set, in case it happens to have '%' in it.  */
-	  if (*format_chars == '^')
-	    ++format_chars;
+	  if (format_element (format_chars, unit) == '^')
+	    format_chars += unit;
 	  /* Find closing bracket; if one is hit immediately, then
 	     it's part of the scan set rather than a terminator.  */
-	  if (*format_chars == ']')
-	    ++format_chars;
-	  while (*format_chars && *format_chars != ']')
-	    ++format_chars;
-	  if (*format_chars != ']')
+	  if (format_element (format_chars, unit) == ']')
+	    format_chars += unit;
+	  while (format_element (format_chars, unit) && format_element (format_chars, unit) != ']')
+	    format_chars += unit;
+	  if (format_element (format_chars, unit) != ']')
 	    /* The end of the format string was reached.  */
 	    status_warning (status, "no closing `]' for `%%[' format");
 	}
