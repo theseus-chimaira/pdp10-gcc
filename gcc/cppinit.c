@@ -491,6 +491,11 @@ cpp_create_reader (lang)
   CPP_OPTION (pfile, discard_comments_in_macro_exp) = 1;
   CPP_OPTION (pfile, show_column) = 1;
   CPP_OPTION (pfile, tabstop) = 8;
+#ifdef __PDP10_H__
+  CPP_OPTION (pfile, precision) = 71;
+#else
+  CPP_OPTION (pfile, precision) = HOST_BITS_PER_WIDEST_INT;
+#endif
   CPP_OPTION (pfile, operator_names) = 1;
   CPP_OPTION (pfile, warn_endif_labels) = 1;
 #if DEFAULT_SIGNED_CHAR

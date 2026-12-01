@@ -4444,6 +4444,11 @@ const char *
 c_common_init (filename)
      const char *filename;
 {
+#ifdef __PDP10_H__
+  /* The target override has resolved the raw/normalized integer mode.
+     This must also be set for preprocessing-only invocations. */
+  cpp_get_options (parse_in)->precision = TARGET_71BIT ? 71 : 72;
+#endif
   /* NULL is passed up to toplev.c and we exit quickly.  */
   if (flag_preprocess_only)
     {

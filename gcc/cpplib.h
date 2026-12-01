@@ -211,6 +211,9 @@ struct cpp_options
   /* Characters between tab stops.  */
   unsigned int tabstop;
 
+  /* Precision of intmax_t/uintmax_t in preprocessing expressions.  */
+  unsigned int precision;
+
   /* Pending options - -D, -U, -A, -I, -ixxx.  */
   struct cpp_pending *pending;
 

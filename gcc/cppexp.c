@@ -23,17 +23,328 @@ Boston, MA 02111-1307, USA.  */
 #include "cpplib.h"
 #include "cpphash.h"
 
-/* Yield nonzero if adding two numbers with A's and B's signs can yield a
-   number with SUM's sign, where A, B, and SUM are all C integers.  */
-#define possible_sum_sign(a, b, sum) ((((a) ^ (b)) | ~ ((a) ^ (sum))) < 0)
+/* Preprocessing integers have the target's intmax_t/uintmax_t precision,
+   not the precision of the machine running cpplib.  Store their value
+   modulo 2^precision in two unsigned host words.  No signed host
+   arithmetic or shifts by a full host word are required.  */
+typedef unsigned HOST_WIDEST_INT num_word;
+typedef struct cpp_num
+{
+  num_word low, high;
+} cpp_num;
+
+#define NUM_BITS HOST_BITS_PER_WIDEST_INT
+
+static cpp_num
+num_word_value (num_word low)
+{
+  cpp_num n;
+  n.low = low;
+  n.high = 0;
+  return n;
+}
+
+static int
+num_nonzero (cpp_num a)
+{
+  return a.low != 0 || a.high != 0;
+}
+
+static int
+num_ucmp (cpp_num a, cpp_num b)
+{
+  if (a.high != b.high)
+    return a.high < b.high ? -1 : 1;
+  if (a.low != b.low)
+    return a.low < b.low ? -1 : 1;
+  return 0;
+}
+
+static cpp_num
+num_and (cpp_num a, cpp_num b)
+{
+  a.low &= b.low;
+  a.high &= b.high;
+  return a;
+}
+
+static cpp_num
+num_or (cpp_num a, cpp_num b)
+{
+  a.low |= b.low;
+  a.high |= b.high;
+  return a;
+}
+
+static cpp_num
+num_xor (cpp_num a, cpp_num b)
+{
+  a.low ^= b.low;
+  a.high ^= b.high;
+  return a;
+}
+
+/* Untruncated two-word operations.  Callers normalize at the target
+   precision boundary.  The unsigned carry and borrow are well defined. */
+static cpp_num
+num_add (cpp_num a, cpp_num b)
+{
+  cpp_num r;
+  r.low = a.low + b.low;
+  r.high = a.high + b.high + (r.low < a.low);
+  return r;
+}
+
+static cpp_num
+num_sub (cpp_num a, cpp_num b)
+{
+  cpp_num r;
+  r.low = a.low - b.low;
+  r.high = a.high - b.high - (a.low < b.low);
+  return r;
+}
+
+static cpp_num
+num_lshift (cpp_num a, unsigned int n)
+{
+  cpp_num r;
+  if (n == 0)
+    return a;
+  if (n >= 2 * NUM_BITS)
+    return num_word_value (0);
+  if (n >= NUM_BITS)
+    {
+      r.high = a.low << (n - NUM_BITS);
+      r.low = 0;
+    }
+  else
+    {
+      r.high = (a.high << n) | (a.low >> (NUM_BITS - n));
+      r.low = a.low << n;
+    }
+  return r;
+}
+
+static cpp_num
+num_rshift (cpp_num a, unsigned int n)
+{
+  cpp_num r;
+  if (n == 0)
+    return a;
+  if (n >= 2 * NUM_BITS)
+    return num_word_value (0);
+  if (n >= NUM_BITS)
+    {
+      r.low = a.high >> (n - NUM_BITS);
+      r.high = 0;
+    }
+  else
+    {
+      r.low = (a.low >> n) | (a.high << (NUM_BITS - n));
+      r.high = a.high >> n;
+    }
+  return r;
+}
+
+static cpp_num
+num_mask (unsigned int precision)
+{
+  cpp_num n;
+  n.low = n.high = (num_word) -1;
+  return num_rshift (n, 2 * NUM_BITS - precision);
+}
+
+static cpp_num
+num_trim (cpp_num a, unsigned int precision)
+{
+  return num_and (a, num_mask (precision));
+}
+
+static int
+num_negative (cpp_num a, unsigned int precision)
+{
+  return num_nonzero (num_rshift (a, precision - 1));
+}
+
+static cpp_num
+num_negate (cpp_num a, unsigned int precision)
+{
+  return num_trim (num_sub (num_word_value (0), a), precision);
+}
+
+static cpp_num
+num_from_char (HOST_WIDE_INT c, int unsignedp, unsigned int precision)
+{
+  cpp_num n;
+  n.low = (num_word) c;
+  n.high = !unsignedp && c < 0 ? (num_word) -1 : 0;
+  return num_trim (n, precision);
+}
+
+static int
+num_cmp (cpp_num a, cpp_num b, int unsignedp, unsigned int precision)
+{
+  if (!unsignedp)
+    {
+      int na = num_negative (a, precision);
+      int nb = num_negative (b, precision);
+      if (na != nb)
+        return na ? -1 : 1;
+    }
+  return num_ucmp (a, b);
+}
+
+static cpp_num
+num_arshift (cpp_num a, unsigned int n, int unsignedp,
+             unsigned int precision)
+{
+  int negative = !unsignedp && num_negative (a, precision);
+  cpp_num r = num_rshift (a, n);
+  if (negative)
+    {
+      cpp_num mask = num_mask (precision);
+      r = num_or (r, num_xor (mask, num_rshift (mask, n)));
+    }
+  return r;
+}
+
+/* Unsigned division by a nonzero divisor.  Align the divisor with the
+   dividend without ever shifting it past the high end of a word pair.
+   Small values use the host's ordinary division. */
+static cpp_num
+num_divmod (cpp_num a, cpp_num b, cpp_num *remainder)
+{
+  cpp_num q = num_word_value (0);
+  unsigned int shift = 0;
+
+  if (b.high == 0 && a.high == 0)
+    {
+      q.low = a.low / b.low;
+      *remainder = num_word_value (a.low % b.low);
+      return q;
+    }
+  if (num_ucmp (a, b) >= 0)
+    {
+      cpp_num half = num_rshift (a, 1);
+      while (num_ucmp (b, half) <= 0)
+        {
+          b = num_lshift (b, 1);
+          ++shift;
+        }
+      for (;;)
+        {
+          q = num_lshift (q, 1);
+          if (num_ucmp (a, b) >= 0)
+            {
+              a = num_sub (a, b);
+              q.low |= 1;
+            }
+          if (shift == 0)
+            break;
+          --shift;
+          b = num_rshift (b, 1);
+        }
+    }
+  *remainder = a;
+  return q;
+}
+
+/* Multiply modulo the two-word host representation.  The ordinary
+   small-number path avoids a bit loop for most preprocessing inputs. */
+static cpp_num
+num_mul (cpp_num a, cpp_num b)
+{
+  cpp_num r = num_word_value (0);
+  if (a.high == 0 && b.high == 0
+      && (b.low == 0 || a.low <= (num_word) -1 / b.low))
+    return num_word_value (a.low * b.low);
+  while (num_nonzero (b))
+    {
+      if (b.low & 1)
+        r = num_add (r, a);
+      b = num_rshift (b, 1);
+      a = num_lshift (a, 1);
+    }
+  return r;
+}
+
+static cpp_num
+num_signed_limit (unsigned int precision, int negative)
+{
+  cpp_num sign = num_lshift (num_word_value (1), precision - 1);
+  return negative ? sign : num_sub (sign, num_word_value (1));
+}
 
 static void integer_overflow PARAMS ((cpp_reader *));
-static HOST_WIDEST_INT left_shift PARAMS ((cpp_reader *, HOST_WIDEST_INT,
-					   unsigned int,
-					   unsigned HOST_WIDEST_INT));
-static HOST_WIDEST_INT right_shift PARAMS ((cpp_reader *, HOST_WIDEST_INT,
-					    unsigned int,
-					    unsigned HOST_WIDEST_INT));
+
+static cpp_num
+num_product (cpp_reader *pfile, cpp_num a, cpp_num b, int unsignedp,
+             int skip_evaluation)
+{
+  unsigned int precision = CPP_OPTION (pfile, precision);
+  if (!unsignedp && !skip_evaluation && num_nonzero (a)
+      && num_nonzero (b))
+    {
+      int na = num_negative (a, precision);
+      int nb = num_negative (b, precision);
+      cpp_num x = na ? num_negate (a, precision) : a;
+      cpp_num y = nb ? num_negate (b, precision) : b;
+      cpp_num remainder;
+      cpp_num limit = num_divmod (num_signed_limit (precision, na != nb),
+                                  y, &remainder);
+      if (num_ucmp (x, limit) > 0)
+        integer_overflow (pfile);
+    }
+  return num_trim (num_mul (a, b), precision);
+}
+
+static cpp_num
+num_quotient (cpp_reader *pfile, cpp_num a, cpp_num b, int unsignedp,
+              int modulo)
+{
+  unsigned int precision = CPP_OPTION (pfile, precision);
+  int na = !unsignedp && num_negative (a, precision);
+  int nb = !unsignedp && num_negative (b, precision);
+  cpp_num remainder, quotient;
+
+  if (na)
+    a = num_negate (a, precision);
+  if (nb)
+    b = num_negate (b, precision);
+  quotient = num_divmod (a, b, &remainder);
+  if (!unsignedp && na == nb && num_negative (quotient, precision))
+    integer_overflow (pfile);
+  if (modulo)
+    return na ? num_negate (remainder, precision) : remainder;
+  return na != nb ? num_negate (quotient, precision) : quotient;
+}
+
+/* Retain the traditional negative-count reverse-shift extension.
+   Counts outside the target width never reach a host shift operator. */
+static cpp_num
+num_shift (cpp_reader *pfile, cpp_num a, cpp_num count, int unsignedp,
+           int count_unsignedp, int left, int skip_evaluation)
+{
+  unsigned int precision = CPP_OPTION (pfile, precision);
+  unsigned int n;
+  cpp_num r;
+
+  if (!count_unsignedp && num_negative (count, precision))
+    {
+      left = !left;
+      count = num_negate (count, precision);
+    }
+  n = count.high || count.low >= precision ? precision : count.low;
+  if (!left)
+    return num_arshift (a, n, unsignedp, precision);
+  r = num_trim (num_lshift (a, n), precision);
+  if (!unsignedp && !skip_evaluation
+      && (n == precision ? num_nonzero (a)
+          : num_ucmp (num_arshift (r, n, 0, precision), a) != 0))
+    integer_overflow (pfile);
+  return r;
+}
+
 static struct op parse_number PARAMS ((cpp_reader *, const cpp_token *));
 static struct op parse_defined PARAMS ((cpp_reader *));
 static struct op lex PARAMS ((cpp_reader *, int));
@@ -45,7 +356,7 @@ struct op
   U_CHAR prio;         /* Priority of op.  */
   U_CHAR flags;
   U_CHAR unsignedp;    /* True if value should be treated as unsigned.  */
-  HOST_WIDEST_INT value; /* The value logically "right" of op.  */
+  cpp_num value;       /* The value logically "right" of op.  */
 };
 
 /* There is no "error" token, but we can't get comments in #if, so we can
@@ -95,7 +406,10 @@ parse_number (pfile, tok)
   const U_CHAR *end = start + tok->val.str.len;
   const U_CHAR *p = start;
   int c = 0, i, nsuff;
-  unsigned HOST_WIDEST_INT n = 0, nd, MAX_over_base;
+  cpp_num n = num_word_value (0);
+  cpp_num max = num_mask (CPP_OPTION (pfile, precision));
+  cpp_num threshold, remainder;
+  int threshold_ready = 0;
   int base = 10;
   int overflow = 0;
   int digit, largest_digit = 0;
@@ -117,10 +431,6 @@ parse_number (pfile, tok)
 	}
     }
 
-  /* Some buggy compilers (e.g. MPW C) seem to need both casts.  */
-  MAX_over_base = (((unsigned HOST_WIDEST_INT) -1)
-		   / ((unsigned HOST_WIDEST_INT) base));
-
   for(; p < end; p++)
     {
       c = *p;
@@ -133,9 +443,28 @@ parse_number (pfile, tok)
 
       if (largest_digit < digit)
 	largest_digit = digit;
-      nd = n * base + digit;
-      overflow |= MAX_over_base < n || nd < n;
-      n = nd;
+      /* Fast path while the value fits in one host word.  For larger
+         values check the exact target limit before multiply and add. */
+      if (!n.high && n.low <= ((num_word) -1 - digit) / base)
+        {
+          n.low = n.low * base + digit;
+          overflow |= num_ucmp (n, max) > 0;
+        }
+      else
+        {
+          int cmp;
+          if (!threshold_ready)
+            {
+              threshold = num_divmod (max, num_word_value (base),
+                                      &remainder);
+              threshold_ready = 1;
+            }
+          cmp = num_ucmp (n, threshold);
+          overflow |= cmp > 0 || (cmp == 0 && digit > remainder.low);
+          n = num_add (num_mul (n, num_word_value (base)),
+                       num_word_value (digit));
+        }
+      n = num_and (n, max);
     }
 
   if (p < end)
@@ -185,7 +514,7 @@ parse_number (pfile, tok)
     cpp_error (pfile, DL_PEDWARN, "integer constant out of range");
 
   /* If too big to be signed, consider it unsigned.  */
-  else if ((HOST_WIDEST_INT) n < 0 && ! op.unsignedp)
+  else if (num_negative (n, CPP_OPTION (pfile, precision)) && !op.unsignedp)
     {
       if (base == 10)
 	cpp_error (pfile, DL_WARNING,
@@ -260,7 +589,7 @@ parse_defined (pfile)
 	cpp_error (pfile, DL_WARNING,
 		   "this use of \"defined\" may not be portable");
 
-      op.value = node->type == NT_MACRO;
+      op.value = num_word_value (node->type == NT_MACRO);
       op.unsignedp = 0;
       op.op = CPP_NUMBER;
 
@@ -300,7 +629,9 @@ lex (pfile, skip_evaluation)
 	else
 	  op.unsignedp = WCHAR_UNSIGNED;
 	op.op = CPP_NUMBER;
-	op.value = cpp_interpret_charconst (pfile, token, 1, &chars_seen);
+	op.value = num_from_char (cpp_interpret_charconst (pfile, token, 1,
+                                                          &chars_seen),
+                                  op.unsignedp, CPP_OPTION (pfile, precision));
 	return op;
       }
 
@@ -323,7 +654,7 @@ lex (pfile, skip_evaluation)
 	{
 	  op.op = CPP_NUMBER;
 	  op.unsignedp = 0;
-	  op.value = (token->val.node == pfile->spec_nodes.n_true);
+	  op.value = num_word_value (token->val.node == pfile->spec_nodes.n_true);
 
 	  /* Warn about use of true or false in #if when pedantic
 	     and stdbool.h has not been included.  */
@@ -338,7 +669,7 @@ lex (pfile, skip_evaluation)
 	{
 	  op.op = CPP_NUMBER;
 	  op.unsignedp = 0;
-	  op.value = 0;
+	  op.value = num_word_value (0);
 
 	  if (CPP_OPTION (pfile, warn_undef) && !skip_evaluation)
 	    cpp_error (pfile, DL_WARNING, "\"%s\" is not defined",
@@ -354,7 +685,7 @@ lex (pfile, skip_evaluation)
 	if (_cpp_test_assertion (pfile, &temp))
 	  op.op = CPP_ERROR;
 	op.unsignedp = 0;
-	op.value = temp;
+	op.value = num_word_value (temp);
 	return op;
       }
 
@@ -386,49 +717,6 @@ integer_overflow (pfile)
 	       "integer overflow in preprocessor expression");
 }
 
-/* Handle shifting A left by B bits.  UNSIGNEDP is non-zero if A is
-   unsigned.  */
-static HOST_WIDEST_INT
-left_shift (pfile, a, unsignedp, b)
-     cpp_reader *pfile;
-     HOST_WIDEST_INT a;
-     unsigned int unsignedp;
-     unsigned HOST_WIDEST_INT b;
-{
-  if (b >= HOST_BITS_PER_WIDEST_INT)
-    {
-      if (! unsignedp && a != 0)
-	integer_overflow (pfile);
-      return 0;
-    }
-  else if (unsignedp)
-    return (unsigned HOST_WIDEST_INT) a << b;
-  else
-    {
-      HOST_WIDEST_INT l = a << b;
-      if (l >> b != a)
-	integer_overflow (pfile);
-      return l;
-    }
-}
-
-/* Handle shifting A right by B bits.  UNSIGNEDP is non-zero if A is
-   unsigned.  */
-static HOST_WIDEST_INT
-right_shift (pfile, a, unsignedp, b)
-     cpp_reader *pfile ATTRIBUTE_UNUSED;
-     HOST_WIDEST_INT a;
-     unsigned int unsignedp;
-     unsigned HOST_WIDEST_INT b;
-{
-  if (b >= HOST_BITS_PER_WIDEST_INT)
-    return unsignedp ? 0 : a >> (HOST_BITS_PER_WIDEST_INT - 1);
-  else if (unsignedp)
-    return (unsigned HOST_WIDEST_INT) a >> b;
-  else
-    return a >> b;
-}
-
 /* Operator precedence and flags table.
 
 After an operator is returned from the lexer, if it has priority less
@@ -530,30 +818,22 @@ op_to_prio[] =
 
 #define COMPARE(OP) \
   top->unsignedp = 0; \
-  top->value = (unsigned1 | unsigned2) \
-  ? (unsigned HOST_WIDEST_INT) v1 OP (unsigned HOST_WIDEST_INT) v2 \
-  : (v1 OP v2)
-#define EQUALITY(OP) \
-  top->value = v1 OP v2; \
-  top->unsignedp = 0;
-#define BITWISE(OP) \
-  top->value = v1 OP v2; \
-  top->unsignedp = unsigned1 | unsigned2;
+  top->value = num_word_value (num_cmp (v1, v2, unsigned1 | unsigned2, \
+                                        precision) OP 0)
+#define BITWISE(FN) \
+  top->value = FN (v1, v2); \
+  top->unsignedp = unsigned1 | unsigned2
 #define MINMAX(OP) \
-  top->value = (v1 OP v2) ? v1 : v2; \
-  top->unsignedp = unsigned1 | unsigned2;
-#define UNARY(OP) \
-  top->value = OP v2; \
-  top->unsignedp = unsigned2; \
-  top->flags |= HAVE_VALUE;
-#define SHIFT(PSH, MSH) \
-  if (skip_evaluation)  \
-    break;		\
+  top->unsignedp = unsigned1 | unsigned2; \
+  top->value = num_cmp (v1, v2, top->unsignedp, precision) OP 0 ? v1 : v2
+#define UNARY(VALUE, UNSIGNED) \
+  top->value = (VALUE); \
+  top->unsignedp = (UNSIGNED); \
+  top->flags |= HAVE_VALUE
+#define SHIFT(LEFT) \
   top->unsignedp = unsigned1; \
-  if (v2 < 0 && ! unsigned2)  \
-    top->value = MSH (pfile, v1, unsigned1, -v2); \
-  else \
-    top->value = PSH (pfile, v1, unsigned1, v2);
+  top->value = num_shift (pfile, v1, v2, unsigned1, unsigned2, LEFT, \
+                          skip_evaluation)
 
 /* Parse and evaluate a C expression, reading from PFILE.
    Returns the truth value of the expression.  */
@@ -579,6 +859,7 @@ _cpp_parse_expr (pfile)
   int skip_evaluation = 0;
   int result;
   unsigned int lex_count, saw_leading_not;
+  unsigned int precision = CPP_OPTION (pfile, precision);
 
   /* Set up detection of #if ! defined().  */
   pfile->mi_ind_cmacro = 0;
@@ -591,6 +872,11 @@ _cpp_parse_expr (pfile)
   top->prio = EXTRACT_PRIO(CLOSE_PAREN_PRIO);
   /* Avoid missing right operand checks.  */
   top->flags = NO_R_OPERAND;
+  top->value = num_word_value (0);
+  top->unsignedp = 0;
+  stack->value = num_word_value (0);
+  stack->unsignedp = 0;
+  stack->flags = 0;
 
   for (;;)
     {
@@ -640,7 +926,7 @@ _cpp_parse_expr (pfile)
       /* Check for reductions.  Then push the operator.  */
       while (prio <= top->prio)
 	{
-	  HOST_WIDEST_INT v1, v2;
+	  cpp_num v1, v2;
 	  unsigned int unsigned1, unsigned2;
 	  
 	  /* Most operators that can appear on the stack require a
@@ -666,109 +952,89 @@ _cpp_parse_expr (pfile)
 			 op_as_text (pfile, top[1].op));
 	      goto syntax_error;
 
-	    case CPP_NOT:	 UNARY(!);	break;
-	    case CPP_COMPL:	 UNARY(~);	break;
-	    case CPP_LESS:  	 COMPARE(<);	break;
-	    case CPP_GREATER:	 COMPARE(>);	break;
-	    case CPP_LESS_EQ:	 COMPARE(<=);	break;
-	    case CPP_GREATER_EQ: COMPARE(>=);	break;
-	    case CPP_EQ_EQ:	 EQUALITY(==);	break;
-	    case CPP_NOT_EQ:	 EQUALITY(!=);	break;
-	    case CPP_AND:	 BITWISE(&);	break;
-	    case CPP_XOR:	 BITWISE(^);	break;
-	    case CPP_OR:	 BITWISE(|);	break;
-	    case CPP_LSHIFT:	 SHIFT(left_shift, right_shift); break;
-	    case CPP_RSHIFT:	 SHIFT(right_shift, left_shift); break;
-	    case CPP_MIN:	 MINMAX(<);	break;
-	    case CPP_MAX:	 MINMAX(>);	break;
+            case CPP_NOT:        UNARY (num_word_value (!num_nonzero (v2)), 0); break;
+            case CPP_COMPL:      UNARY (num_xor (v2, num_mask (precision)), unsigned2); break;
+            case CPP_LESS:       COMPARE (<); break;
+            case CPP_GREATER:    COMPARE (>); break;
+            case CPP_LESS_EQ:    COMPARE (<=); break;
+            case CPP_GREATER_EQ: COMPARE (>=); break;
+            case CPP_EQ_EQ:      COMPARE (==); break;
+            case CPP_NOT_EQ:     COMPARE (!=); break;
+            case CPP_AND:        BITWISE (num_and); break;
+            case CPP_XOR:        BITWISE (num_xor); break;
+            case CPP_OR:         BITWISE (num_or); break;
+            case CPP_LSHIFT:     SHIFT (1); break;
+            case CPP_RSHIFT:     SHIFT (0); break;
+            case CPP_MIN:        MINMAX (<); break;
+            case CPP_MAX:        MINMAX (>); break;
 
-	    case CPP_PLUS:
-	      if (!(top->flags & HAVE_VALUE))
-		{
-		  /* Can't use UNARY(+) because K+R C did not have unary
-		     plus.  Can't use UNARY() because some compilers object
-		     to the empty argument.  */
-		  top->value = v2;
-		  top->unsignedp = unsigned2;
-		  top->flags |= HAVE_VALUE;
-
-		  if (CPP_WTRADITIONAL (pfile))
-		    cpp_error (pfile, DL_WARNING,
-			"traditional C rejects the unary plus operator");
-		}
-	      else
-		{
-		  top->value = v1 + v2;
-		  top->unsignedp = unsigned1 | unsigned2;
-		  if (! top->unsignedp && ! skip_evaluation
-		      && ! possible_sum_sign (v1, v2, top->value))
-		    integer_overflow (pfile);
-		}
-	      break;
-	    case CPP_MINUS:
-	      if (!(top->flags & HAVE_VALUE))
-		{
-		  UNARY(-);
-		  if (!skip_evaluation && (top->value & v2) < 0 && !unsigned2)
-		    integer_overflow (pfile);
-		}
-	      else
-		{ /* Binary '-' */
-		  top->value = v1 - v2;
-		  top->unsignedp = unsigned1 | unsigned2;
-		  if (! top->unsignedp && ! skip_evaluation
-		      && ! possible_sum_sign (top->value, v2, v1))
-		    integer_overflow (pfile);
-		}
-	      break;
-	    case CPP_MULT:
-	      top->unsignedp = unsigned1 | unsigned2;
-	      if (top->unsignedp)
-		top->value = (unsigned HOST_WIDEST_INT) v1 * v2;
-	      else if (!skip_evaluation)
-		{
-		  top->value = v1 * v2;
-		  if (v1 && (top->value / v1 != v2
-		             || (top->value & v1 & v2) < 0))
-		    integer_overflow (pfile);
-		}
-	      break;
-	    case CPP_DIV:
-	    case CPP_MOD:
-	      if (skip_evaluation)
-		break;
-	      if (v2 == 0)
-		SYNTAX_ERROR ("division by zero in #if");
-	      top->unsignedp = unsigned1 | unsigned2;
-	      if (top[1].op == CPP_DIV)
-		{
-		  if (top->unsignedp)
-		    top->value = (unsigned HOST_WIDEST_INT) v1 / v2;
-		  else
-		    {
-		      top->value = v1 / v2;
-		      if ((top->value & v1 & v2) < 0)
-			integer_overflow (pfile);
-		    }
-		}
-	      else
-		{
-		  if (top->unsignedp)
-		    top->value = (unsigned HOST_WIDEST_INT) v1 % v2;
-		  else
-		    top->value = v1 % v2;
-		}
-	      break;
+            case CPP_PLUS:
+              if (!(top->flags & HAVE_VALUE))
+                {
+                  UNARY (v2, unsigned2);
+                  if (CPP_WTRADITIONAL (pfile))
+                    cpp_error (pfile, DL_WARNING,
+                               "traditional C rejects the unary plus operator");
+                }
+              else
+                {
+                  top->value = num_trim (num_add (v1, v2), precision);
+                  top->unsignedp = unsigned1 | unsigned2;
+                  if (!top->unsignedp && !skip_evaluation
+                      && num_negative (v1, precision) == num_negative (v2, precision)
+                      && num_negative (v1, precision) != num_negative (top->value, precision))
+                    integer_overflow (pfile);
+                }
+              break;
+            case CPP_MINUS:
+              if (!(top->flags & HAVE_VALUE))
+                {
+                  UNARY (num_negate (v2, precision), unsigned2);
+                  if (!skip_evaluation && !unsigned2
+                      && num_negative (v2, precision)
+                      && num_negative (top->value, precision))
+                    integer_overflow (pfile);
+                }
+              else
+                {
+                  top->value = num_trim (num_sub (v1, v2), precision);
+                  top->unsignedp = unsigned1 | unsigned2;
+                  if (!top->unsignedp && !skip_evaluation
+                      && num_negative (v1, precision) != num_negative (v2, precision)
+                      && num_negative (v1, precision) != num_negative (top->value, precision))
+                    integer_overflow (pfile);
+                }
+              break;
+            case CPP_MULT:
+              top->unsignedp = unsigned1 | unsigned2;
+              top->value = num_product (pfile, v1, v2, top->unsignedp,
+                                        skip_evaluation);
+              break;
+            case CPP_DIV:
+            case CPP_MOD:
+              /* Even an unevaluated operand contributes its signedness
+                 to a conditional expression. */
+              top->unsignedp = unsigned1 | unsigned2;
+              if (skip_evaluation)
+                top->value = num_word_value (0);
+              else
+                {
+                  if (!num_nonzero (v2))
+                    SYNTAX_ERROR ("division by zero in #if");
+                  top->value = num_quotient (pfile, v1, v2, top->unsignedp,
+                                             top[1].op == CPP_MOD);
+                }
+              break;
 
 	    case CPP_OR_OR:
-	      top->value = v1 || v2;
+	      top->value = num_word_value (num_nonzero (v1) || num_nonzero (v2));
 	      top->unsignedp = 0;
-	      if (v1) skip_evaluation--;
+	      if (num_nonzero (v1)) skip_evaluation--;
 	      break;
 	    case CPP_AND_AND:
-	      top->value = v1 && v2;
+	      top->value = num_word_value (num_nonzero (v1) && num_nonzero (v2));
 	      top->unsignedp = 0;
-	      if (!v1) skip_evaluation--;
+	      if (!num_nonzero (v1)) skip_evaluation--;
 	      break;
 	    case CPP_COMMA:
 	      if (CPP_PEDANTIC (pfile))
@@ -783,8 +1049,8 @@ _cpp_parse_expr (pfile)
 	      if (top[0].op != CPP_QUERY)
 		SYNTAX_ERROR ("syntax error ':' without preceding '?'");
 	      top--;
-	      if (top->value) skip_evaluation--;
-	      top->value = top->value ? v1 : v2;
+	      if (num_nonzero (top->value)) skip_evaluation--;
+	      top->value = num_nonzero (top->value) ? v1 : v2;
 	      top->unsignedp = unsigned1 | unsigned2;
 	      break;
 	    case CPP_OPEN_PAREN:
@@ -805,11 +1071,11 @@ _cpp_parse_expr (pfile)
       if (flags & SHORT_CIRCUIT)
 	switch (op.op)
 	  {
-	  case CPP_OR_OR:    if (top->value) skip_evaluation++; break;
+	  case CPP_OR_OR:    if (num_nonzero (top->value)) skip_evaluation++; break;
 	  case CPP_AND_AND:
-	  case CPP_QUERY:    if (!top->value) skip_evaluation++; break;
+	  case CPP_QUERY:    if (!num_nonzero (top->value)) skip_evaluation++; break;
 	  case CPP_COLON:
-	    if (top[-1].value) /* Was '?' condition true?  */
+	    if (num_nonzero (top[-1].value)) /* Was '?' condition true?  */
 	      skip_evaluation++;
 	    else
 	      skip_evaluation--;
@@ -854,6 +1120,8 @@ _cpp_parse_expr (pfile)
       top->flags = flags;
       top->prio = prio & ~EXTRACT_PRIO(RIGHT_ASSOC);
       top->op = op.op;
+      top->value = num_word_value (0);
+      top->unsignedp = 0;
     }
 
  done:
@@ -863,7 +1131,7 @@ _cpp_parse_expr (pfile)
   if (pfile->mi_ind_cmacro && !(saw_leading_not && lex_count == 3))
     pfile->mi_ind_cmacro = 0;
 
-  result = (top[1].value != 0);
+  result = num_nonzero (top[1].value);
 
   if (top != stack)
     {

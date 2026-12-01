@@ -153,7 +153,7 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 %{mregparm=6:-D__REGPARM__=6} \
 %{mregparm=7:-D__REGPARM__=7} \
 %{!mregparm*:-D__REGPARM__=4} \
-%{mlong-long-72bit:-D__LONG_LONG_72BIT__=1} \
+%{mlong-long-72bit:-mlong-long-72bit -D__LONG_LONG_72BIT__=1} \
 %{!mlong-long-72bit:-D__LONG_LONG_71BIT__=1} \
 %{mgfloat:-D__PDP10_GFLOAT__=1} \
 %{mits:-D__PDP10_ITS__=1 -DTARGET_ITS=1} \
