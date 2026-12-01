@@ -1,5 +1,42 @@
 # PDP-10 GCC error ledger
 
+## 2026-12-01 - extended acceptance and full-sweep freeze (v13)
+
+GCC fb6aba46, integrated DAIMOS host tools c0fd9d07 and testkit
+d4cd2e13. Restore host-only DOBJ2/P10X1 fixed-address linking
+in DAIMOS/tools/host from the documented contract. Historical
+standalone source unavailable. Legacy DOBJ1/DOBJ3, DXR and XIP
+paths retained; no native tool or guest change.
+
+Extended exact16 replay exposed a caller-save word/byte unit
+error. setup_save_areas now addresses adjacent save slots in
+PDP-10 words. Paired DMOVEM remains enabled. All 20 exact16
+profiles pass on both SIMH and KLH10.
+
+Clean build and installation accepted: 27/27 suites staged and
+installed, including 19 GCC global suites. Installed replay:
+105 SIMH and 105 KLH10 extended observations, 32 local wide
+observations. All 244 local guard cells retain their outcomes
+(208 pass, 36 compile_only) and identical assembly before,
+staged and installed. All 148 measured image/BSS pairs unchanged.
+Reference local DXR byte-identical. Full matrix admission dry run:
+92,611 cells, 44 profiles, no admission errors. Inventory and
+ownership audits pass. Historical 1317-key reconciliation unchanged.
+
+Installed cc1 SHA256:
+54cda05f465c43224590f6b68f8f593c02ef020bb7aed7f0d4f01a9c88b87e46
+Installed dlink SHA256:
+b62f6c40121099c8c53882409abab07e7e7b43f0d9527e8ddfdd76a2e56690d4
+
+Evidence: pdp10-testkit/manifests/
+PDP10-GCC-P10X-ACCEPTANCE-20261201-v1.tsv,
+PDP10-GCC-CALLER-SAVE-GUARDS-20261201-v1.tsv,
+PDP10-GCC-SWEEP-FREEZE-20261201-v1.tsv.
+Raw evidence and rollback: $HOME/tmp/p10x-recovery-v1.hvULZw.
+Freeze accepted; fresh full GCC sweep is next, not yet executed.
+No complete conformance, unrestricted extended runtime, raw Unicode
+input, huge-model, peak-memory or execution-speed claim.
+
 ## 2026-12-01 - mixed C99 linkage verified (v12)
 
 Installed compiler unchanged at 41fad5df. Testkit 2473fd51:

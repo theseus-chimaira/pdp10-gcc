@@ -122,14 +122,16 @@ upstream historical maintenance notes rather than work specific to this fork.
 - [x] Verify mixed GCC/KCC C99 UCN, long ASCII and external inline
   linkage: 352 mixed profiles and 176 exact negative link controls.
   All 86 shared C99 v9 sources have historical GCC pass evidence.
-- [ ] Recover the host-only extended P10X link capability before
-  further extended C execution work. Installed GCC/DAS static-pointer
-  objects and KL10B ISA/paging tests pass; installed dlink rejects
-  --extended. Preserve existing local DXR and DAIMOS behavior.
-- [ ] Establish additional focused correctness coverage where evidence
-  is missing. Historical queue closure is not complete C99 or matrix
-  conformance. Raw Unicode source input, extended C execution and
-  memory/performance remain unverified.
+- [x] Restore host-only DOBJ2/P10X1 linking in the integrated DAIMOS
+  host tools; retain local DXR and existing DOBJ1/DOBJ3/XIP behavior.
+- [x] Complete existing extended-suite acceptance, repair caller-save
+  word offsets, clean-build and install GCC; freeze compiler, tools,
+  libraries and matrix inputs. All 27 suites pass staged and installed.
+- [ ] Run a fresh full GCC matrix sweep (92,611 cells, 44 profiles)
+  from the frozen inputs; record all outcomes before further changes.
+  Full-matrix admission and inventory/ownership audits already pass.
+  General raw Unicode input, huge model, broader extended runtime,
+  hosted-library expansion and optimization remain deferred.
 
 - [x] Repair and verify native PDP-6 GCC 36-bit signed/unsigned
   SF and D-format conversions. Canonical normalized 27-bit SF,
