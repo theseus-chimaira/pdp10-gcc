@@ -1,5 +1,36 @@
 # PDP-10 GCC error ledger
 
+## 2026-12-01 - target-width preprocessing integers installed (v8)
+
+Compiler 85f08b37, testkit 0ce8dbe0. cpplib now evaluates
+preprocessing integers in a pair of unsigned host words, normalized
+to target intmax/uintmax precision (71 native, 72 explicit raw).
+Literal range checks, arithmetic, shifts, signed/unsigned comparison
+and conversions avoid host signed overflow. Logical negation produces
+a signed result; skipped operands retain their type. The driver
+forwards the raw integer mode through separate preprocessing.
+
+Original limits fixture and new wide-integer regression:
+88 compile_fail -> 88 pass staged and installed. Emitted assemblies
+match staged/installed. The independent Python oracle checks 66436
+truth values, 56 diagnostics and two integrated/separate driver
+assembly parity pairs on both builds; baseline fails. All 528
+adjacent guards pass both before and after with identical assembly
+and unchanged measured linked image/BSS sizes. Previous pragma
+checker and inventory/ownership audits pass.
+
+Installed driver, CPP driver and cc1 are identical to the accepted
+candidate. Installed cc1 SHA256:
+0101a6a6680120686125dade39dc457d291d0bdc3e31a39509f878b531e23cf9.
+Evidence: pdp10-testkit/manifests/PDP10-GCC-CPP-INTEGER-20261201-v1.tsv.
+Raw evidence: $HOME/tmp/gcc-cpp-integer-v1.FocFjU.
+
+Original 679-outcome baseline: 547 recovered, 132 remain queued:
+44 _Bool bitfield constraints, 44 stdint.h and 44 UCN identifiers.
+New 44-cell regression is separate. Next: _Bool bitfield constraints.
+No full sweep, raw-72-bit guest execution, complete C99 conformance,
+peak RAM or speed claim.
+
 ## 2026-12-01 - strict VLA and restrict repair installed (v7)
 
 Compiler 0176875f, testkit 28b10d77. Correct strict C99 VLA
