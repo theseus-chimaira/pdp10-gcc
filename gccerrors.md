@@ -1,5 +1,39 @@
 # PDP-10 GCC error ledger
 
+## 2026-12-01 - Boolean constraints and native stdint.h installed (v9)
+
+Compiler 5ea1090d, testkit 9321c326. Strict C99 rejects Boolean
+fields wider than one bit; GNU99 retains its historical storage
+width extension outside pedantic mode. Wider-than-storage fields
+are rejected in C99/GNU99. Legal layout and runtime are unchanged.
+Compiler-owned stdint.h is installed by the bare-target USER_H
+mechanism and supplies native least/fast/max/pointer integer types
+and their limits and constant macros, without false exact-width
+8/16/32/64 typedefs. Native 71-bit and raw 72-bit header limits are
+verified; size_t/ptrdiff_t limits use the actual GCC long types.
+
+220 targeted cells: 88 pass, 88 compile_fail, 44
+unexpected_compile_success before; all 220 pass staged and installed.
+All emitted target assemblies match staged/installed; 88 previously
+passing Boolean assemblies remain identical to baseline.
+110 host diagnostic/header probes pass staged and installed.
+468 adjacent guards pass both before and after (424 positive
+assembly-identical, 44 negative). Measured image/BSS sizes unchanged.
+Inventory and script ownership audits pass.
+
+Installed cc1 SHA256:
+f4cea055351739d64432ed322b506b451af4553cf37cf5ad46328faadb77c754.
+Installed stdint.h SHA256:
+8b3e486d524ed79cd1f4635d95cb3b140dbe5b5ef297f144f4423889a8573bd6.
+Evidence: pdp10-testkit/manifests/PDP10-GCC-BOOL-STDINT-20261201-v1.tsv.
+Raw evidence: $HOME/tmp/gcc-bool-stdint-v1.LxHYhR.
+
+Original 679-outcome baseline: 635 recovered, 44 queued
+(UCN identifiers). The new header-contract 44 recoveries are outside
+that baseline. Next: UCN identifiers, including newer shared
+identifier identity and linkage fixtures. No full sweep, raw-72-bit
+guest execution, complete C99 conformance, peak RAM or speed claim.
+
 ## 2026-12-01 - target-width preprocessing integers installed (v8)
 
 Compiler 85f08b37, testkit 0ce8dbe0. cpplib now evaluates
