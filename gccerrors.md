@@ -1,5 +1,41 @@
 # PDP-10 GCC error ledger
 
+## 2026-12-01 - strict VLA and restrict repair installed (v7)
+
+Compiler 0176875f, testkit 28b10d77. Correct strict C99 VLA
+dialect gating, array typedef restrict qualification, prototype-only
+[*] extent representation, composite array extent preference and
+parameter-bound ownership. Pending entry sizes belong to their
+prospective parameter list, with execution only for the definition.
+Deferred ISO inline providers retain their entry sizes. Internal-linkage
+references in parameter declarators are recorded before folding.
+Reject invalid VLA compound literals before temporary object creation;
+invalid local [*] recovery and symbolic tree traversal are corrected.
+
+792 selected cells: 484 pass, 220 compile_fail, 44 compiler_ice and
+44 unexpected_compile_success before; all 792 pass staged and installed.
+All emitted target assemblies match staged/installed. 118 exact type
+and diagnostic probes pass on both builds. Existing VLA switch
+checker 608/608 and inline checker 112/112 pass staged. Adjacent
+guards: all 484 pass before/after, 352 positive assemblies identical
+and 132 negative cases rejected. Measured linked image/BSS unchanged
+in guards; no comparable successful target runtime images before.
+Inventory and script ownership clean.
+
+Installed cc1 SHA256:
+343cf9467b727efa8b05fcc32e0cf53cdb46353984a7a9abfa3eb0adbb4db19a.
+Evidence: pdp10-testkit/manifests/PDP10-GCC-C99-VLA-20261201-v1.tsv.
+Raw evidence: $HOME/tmp/gcc-vla-repair-v1.sssrJS.
+
+Original 679-outcome baseline: 503 recovered, 176 remain queued:
+44 preprocessing integer limits, 44 _Bool bitfield constraints,
+44 stdint.h and 44 UCN identifiers. The 44 legal restricted-type
+failures, 44 multidimensional VLA compound-literal ICEs and 44 new
+entry regression failures are separate additional recoveries.
+Next: preprocessing integer limits. No other original failures
+freshly replayed; no full testkit sweep, general C99 conformance,
+GNU nested-function VLA, extended-section, peak RAM or speed claim.
+
 ## 2026-12-01 - ISO C99 inline linkage installed (v6)
 
 Compiler d17ef680, testkit b854e0f7. ISO C99/GNU99 inline-only
