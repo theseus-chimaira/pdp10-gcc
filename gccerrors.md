@@ -1,5 +1,48 @@
 # PDP-10 GCC error ledger
 
+## 2026-12-01 - B11 stdio and stack address repair installed (v4)
+
+Compiler c79fac2f; testkit e8d9feba. All eight B11 outcomes
+recovered, closing the original historical 2280-cell repair cohort.
+The format checker parses 9-bit target characters with a storage
+stride and does not truncate high-bit characters to host syntax.
+Printf/fprintf literal folds preserve representation, arity, argument
+effects, return values and writable-string policy; fputs uses the
+bounded target C-string reader. Reload canonicalizes local stack
+effective addresses into UNSPEC_ADDRESS before hard-register
+propagation, preventing raw AC17 comparisons.
+
+12 historical stdio and 44 new regression cells pass staged and
+installed, with exact console transcripts. The host diagnostics
+and fold guards pass. All 560 previously passing adjacent cells
+pass again; 445 assembly-identical, 115 changed. The same 36
+existing stackvar-pointers.c compiler ICEs reproduce on both builds.
+Guard image size deltas 0..+3 words; all measured BSS unchanged.
+
+Installed cc1 SHA256 (identical to tested staged binary):
+93e090f90ecbcaabe550940e63f7c7adf1f7f577a8cd4ca73e8f9f73c0a0436a.
+Replay: pdp10-testkit/manifests/PDP10-GCC-B11-STDIO-20261201-v1.tsv.
+Raw evidence: $HOME/tmp/gcc-b11-repair-v1.COSbwU.
+
+Original 679-outcome installed failure baseline: 52 repaired,
+627 still queued (583 GCC, 44 staged DAS dependency).
+Other original failures not freshly replayed.
+
+### P0 - separately reproduced stack aggregate address ICE
+
+36 active guard cells in
+tests/semantic/regression/stackvar-pointers.c fail identically on
+both pre-B11 and repaired compilers. This is an existing additional
+failure cohort, not included in the original 679-outcome baseline.
+The source is a compile-only addressing/layout fixture, despite its
+current matrix classification as semantic. Do not mask the crash by
+changing the test classification or removing profiles.
+GDB stops in pdp10_expand_ADDR_EXP at pdp10.c:18737, while compiling
+stack_struct_char7. The nested XEXP access on a SUBREG's operand
+requires inspection of its actual RTL code and addressable storage.
+Evidence: stackvar-gdb-v1.log and exact 36 guard rows in replay.
+Next fix this crash, then return to ISO C99 inline linkage.
+
 ## 2026-12-01 - _Pragma repair installed (v3)
 
 Compiler a8a4f830, testkit 919d9d0f. The original 44 macro-expanded
