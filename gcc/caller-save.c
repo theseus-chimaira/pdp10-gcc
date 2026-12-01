@@ -336,7 +336,14 @@ setup_save_areas ()
 	  regno_save_mem[i + k][1]
 	    = adjust_address_nv (regno_save_mem[i][j],
 				 regno_save_mode[i + k][1],
-				 k * UNITS_PER_WORD);
+#ifdef __PDP10_H__
+                                 /* PDP-10 RTL addresses and adjust_address_nv
+                                    offsets are in words, not C bytes. */
+                                 k
+#else
+				 k * UNITS_PER_WORD
+#endif
+                                 );
       }
 
   /* Now loop again and set the alias set of any save areas we made to
