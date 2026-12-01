@@ -107,15 +107,19 @@ upstream historical maintenance notes rather than work specific to this fork.
   register or library helper is required. See
   `docs/P10-UNSIGNED-SI-DIVMOD-20261124-v17.md`.
 
-- [ ] Resolve the active correctness queue in gccerrors.md. The historical
-  2280-cell GCC repair cohort has eight reproduced B11 stdio builtin
-  failures remaining after recorded compiler and oracle repairs.
-  The shared strict C99 baseline adds 627 matrix and 44 separate-TU
-  failure observations on the same installed binary. Prioritize
-  compiler ICE and assembler defects; use focused profile replays,
-  not a full testkit sweep. The _Pragma ICE is repaired and installed
-  (44 historical cells recovered, plus 44 additional shared cells). Keep immutable upstream source observations
-  separate from native-width regression adaptations.
+- [x] Resolve the original 679-outcome correctness cohort in gccerrors.md:
+  eight remaining B11 stdio cases, 627 shared strict C99 matrix cases
+  and 44 separate-TU failures. All original outcomes recovered by
+  successive focused installed replays, including the independent DAS
+  repair. No full testkit sweep or simultaneous final 679-cell replay.
+  Keep immutable upstream observations separate from native-width
+  adaptations. See the 2026-12-01 v10 ledger entry and pdp10-doc.
+
+- [ ] Reconcile newer GCC observations and shared C99 coverage against
+  the installed compiler using focused selections. Do not equate
+  historical queue closure with complete C99 or matrix conformance.
+  Mixed GCC/KCC UCN linkage, raw Unicode source input, extended-section
+  execution and unmeasured memory/performance remain unverified.
 
 - [x] Repair and verify native PDP-6 GCC 36-bit signed/unsigned
   SF and D-format conversions. Canonical normalized 27-bit SF,

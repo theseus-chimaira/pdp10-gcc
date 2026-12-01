@@ -1,5 +1,42 @@
 # PDP-10 GCC error ledger
 
+## 2026-12-01 - UCN identifiers installed, original queue closed (v10)
+
+Compiler bb56d4a7, testkit ddc1833b. Canonical lowercase BMP
+escape keys validated against C99 Annex D distinguish identifier
+identity from source spelling. Alternate raw token spellings
+reuse existing token payload space. External assembler labels
+use the reversible KCC $$U encoding; private names use unique
+declaration serials. Reject overlong external keys and reserved
+assembler prefixes. Narrow unrepresentable execution characters
+map to '?'; invalid literal UCNs above U+10FFFF are rejected.
+UCN function-name literals retain execution characters.
+
+616 targeted cells: 440 pass, 88 compile_fail, 44 compiler_ice
+and 44 policy_fail before; all 616 pass staged and installed.
+All 132 previously passing positive assemblies remain identical.
+Separate-TU GCC linkage 0/44 before, 44/44 staged and installed;
+132 staged/installed assembly pairs match. All 37 exact lexical,
+diagnostic and driver probes pass staged and installed.
+308 adjacent guards pass both before and after with identical
+assembly. Measured paired image and BSS sizes unchanged.
+Pragma round-trip, inventory and ownership audits pass.
+
+Installed cc1 SHA256:
+69d524ad99160a24186450af55293e860ac3af46369d84d50b982bed9c865ce7.
+Evidence: pdp10-testkit/manifests/PDP10-GCC-C99-UCN-20261201-v1.tsv,
+PDP10-GCC-C99-UCN-LINKAGE-20261201-v1.tsv.
+Raw evidence: $HOME/tmp/gcc-ucn-v1.BCh9fk.
+
+Original 679-outcome installed failure baseline: 679 recovered,
+zero remain in that specific historical cohort. Cumulative
+targeted acceptance, not one simultaneous replay of all 679 on
+this binary. Additional 132 matrix and 44 separate-TU recoveries
+in this repair are outside that baseline. Newer tests and defects
+remain independent. No full sweep, raw Unicode source input,
+mixed GCC/KCC UCN linkage, complete C99 conformance, peak RAM
+or speed claim.
+
 ## 2026-12-01 - Boolean constraints and native stdint.h installed (v9)
 
 Compiler 5ea1090d, testkit 9321c326. Strict C99 rejects Boolean
