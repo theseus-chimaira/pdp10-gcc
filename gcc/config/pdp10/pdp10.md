@@ -3192,6 +3192,22 @@
    muli %0,%2
    mul %0,[%2]")
 
+;; Unsigned 36 x 36 -> normalized 71-bit product.  Generic widening
+;; correction assumes a 36-bit low limb, but native MUL has only 35.
+;; Write a = a0 + A*2^35, b = b0 + B*2^35.  Multiply the nonnegative
+;; payloads, then add A*b0 + B*a to the high word (the latter includes
+;; the high-high contribution).  This also avoids signed MUL overflow
+;; and its processor-dependent minimum-value corner case.
+(define_insn "umulsidi3"
+  [(set (match_operand:DI 0 "register_operand" "=&r")
+        (mult:DI
+         (zero_extend:DI (match_operand:SI 1 "register_operand" "%r"))
+         (zero_extend:DI (match_operand:SI 2 "register_operand" "r"))))
+   (clobber (match_scratch:SI 3 "=&r"))]
+  "TARGET_71BIT"
+  "move %0,%1\;tlz %0,0400000\;move %3,%2\;tlz %3,0400000\;mul %0,%3\;tlne %1,0400000\;add %0,%3\;tlne %2,0400000\;add %0,%1\;tlne %0,0400000\;tlo %Z0,0400000"
+  [(set_attr "length" "11")])
+
 (define_insn "MUL"
   [(set (match_operand:DI 0 "register_operand" "=r,r,r")
 	(unspec:DI
@@ -4415,6 +4431,9 @@
     };
     int n;
 
+    /* At count 35 the old high sign is still a value bit in the
+       result's high word.  Only counts >= 36 can skip packing the
+       low payload and use a single physical LSHC. */
     if (get_attr_length (insn) == 1)
       {
         operands[2] = GEN_INT (INTVAL (operands[2]) - 1);
@@ -4440,7 +4459,7 @@
   [(set (attr "length")
 	(if_then_else (and (match_operand 2 "const_int_operand" "")
 			   (ge (symbol_ref "-INTVAL (operands[2])")
-			       (const_int 35)))
+			       (const_int 36)))
 		      (const_int 1)
 		      (const_int 3)))])
 
@@ -6837,7 +6856,7 @@
 
 (define_insn "*CAI_reg"
   [(set (pc)
-	(if_then_else (match_operator 0 "comparison_operator"
+	(if_then_else (match_operator 0 "pdp10_comparison_operator"
 		       [(and:SI (match_operand:SI 1 "register_operand" "x")
 				(const_int RIGHT_HALF))
 		        (match_operand:SI 2 "register_operand" "r")])
@@ -6845,15 +6864,21 @@
 		      (pc)))]
   ""
   {
-    pdp10_remove_unnecessary_label (insn, operands[3]);
+    rtx ops[4];
+    memcpy (ops, operands, sizeof ops);
+    /* CAI compares the accumulator against the effective address.
+       RTL places the masked index first, so exchange the relation. */
+    ops[0] = gen_rtx_fmt_ee (swap_condition (GET_CODE (ops[0])),
+                            VOIDmode, NULL_RTX, NULL_RTX);
+    pdp10_remove_unnecessary_label (insn, ops[3]);
     if (get_attr_length (insn) == 1)
-      return "cai%0 %2,(%1)";
-    else
       {
-	/* Reverse the skip condition and output a JRST.  */
-	output_asm_insn ("cai%R0 %2,(%1)", operands);
-	return pdp10_output_jrst (operands[3]);
+        output_asm_insn ("cai%0 %2,(%1)", ops);
+        return "";
       }
+    /* Negate the exchanged relation for skip-over-JRST. */
+    output_asm_insn ("cai%R0 %2,(%1)", ops);
+    return pdp10_output_jrst (ops[3]);
   }
   [(set (attr "length")
 	(if_then_else (eq (minus (match_dup 3) (pc)) (const_int 1))
@@ -6862,7 +6887,7 @@
    (set_attr "skip" "yes")])
 (define_insn "*CAI_const_plus_reg"
   [(set (pc)
-	(if_then_else (match_operator 0 "comparison_operator"
+	(if_then_else (match_operator 0 "pdp10_comparison_operator"
 		       [(and:SI (plus:SI
 				 (match_operand:SI 1 "register_operand" "x")
 				 (match_operand:SI 2 "const_int_operand" "I"))
@@ -6872,15 +6897,19 @@
 		      (pc)))]
   "pdp10_const_ok_for_letter_p (INTVAL (operands[2]), 'I')"
   {
-    pdp10_remove_unnecessary_label (insn, operands[4]);
+    rtx ops[5];
+    memcpy (ops, operands, sizeof ops);
+    /* The displacement does not change the CAI operand ordering. */
+    ops[0] = gen_rtx_fmt_ee (swap_condition (GET_CODE (ops[0])),
+                            VOIDmode, NULL_RTX, NULL_RTX);
+    pdp10_remove_unnecessary_label (insn, ops[4]);
     if (get_attr_length (insn) == 1)
-      return "cai%0 %3,%2(%1)";
-    else
       {
-	/* Reverse the skip condition and output a JRST.  */
-	output_asm_insn ("cai%R0 %3,%2(%1)", operands);
-	return pdp10_output_jrst (operands[4]);
+        output_asm_insn ("cai%0 %3,%2(%1)", ops);
+        return "";
       }
+    output_asm_insn ("cai%R0 %3,%2(%1)", ops);
+    return pdp10_output_jrst (ops[4]);
   }
   [(set (attr "length")
 	(if_then_else (eq (minus (match_dup 4) (pc)) (const_int 1))

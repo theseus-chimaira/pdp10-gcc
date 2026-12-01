@@ -843,6 +843,14 @@ gen_lowpart_common (mode, x)
 
   offset = subreg_lowpart_offset (mode, GET_MODE (x));
 
+  /* In native 71-bit mode, zero-extending a 36-bit word moves its
+     high bit into the high word and clears the low sign copy.  A
+     physical low-word reference cannot be replaced by the original
+     operand.  Leave it to the caller to materialize the extension. */
+  if (TARGET_71BIT && mode == SImode && GET_MODE (x) == DImode
+      && GET_CODE (x) == ZERO_EXTEND && GET_MODE (XEXP (x, 0)) == SImode)
+    return 0;
+
   if ((GET_CODE (x) == ZERO_EXTEND || GET_CODE (x) == SIGN_EXTEND)
       && (GET_MODE_CLASS (mode) == MODE_INT
 	  || GET_MODE_CLASS (mode) == MODE_PARTIAL_INT))

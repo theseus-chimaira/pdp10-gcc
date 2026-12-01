@@ -273,7 +273,9 @@ c_strlen (src)
      character.  Both the offset and the result are in target chars.
      A host strlen would stop at the leading zero of an ASCII char.  */
 #ifdef __PDP10_H__
-  host_unit = PDP10_STRING_CST_9BIT_P (src) ? 2 : 1;
+  if (PDP10_STRING_WIDE_P (src) || !TREE_READONLY (src))
+    return 0;
+  host_unit = PDP10_STRING_HOST_UNIT (src);
   max = pdp10_builtin_string_length (src) - 1;
 #else
   max = TREE_STRING_LENGTH (src) - 1;
@@ -362,7 +364,7 @@ c_getstr (src)
      PDP-10 9-bit STRING_CST is not one: host strcmp, strchr, etc.
      would compare the storage bytes rather than target characters.
      Leave such folds to target-aware readers or the actual libc.  */
-  if (PDP10_STRING_CST_9BIT_P (src))
+  if (PDP10_STRING_HOST_UNIT (src) != 1 || !TREE_READONLY (src))
     return 0;
 #endif
 
@@ -425,12 +427,7 @@ static unsigned HOST_WIDE_INT
 pdp10_builtin_string_length (str)
      tree str;
 {
-  unsigned HOST_WIDE_INT len = TREE_STRING_LENGTH (str);
-
-  if (PDP10_STRING_CST_9BIT_P (str))
-    len /= 2;
-
-  return len;
+  return PDP10_STRING_ELEMENTS (str);
 }
 
 /* Initialize DATA for reading logical target bytes from SRC, which must be
@@ -449,8 +446,10 @@ pdp10_builtin_string_data_init (src, data)
   unsigned HOST_WIDE_INT len;
   int unit;
 
+  if (TREE_SIDE_EFFECTS (src))
+    return 0;
   str = string_constant (src, &offset_node);
-  if (str == 0)
+  if (str == 0 || PDP10_STRING_WIDE_P (str) || !TREE_READONLY (str))
     return 0;
 
   if (offset_node == 0)
@@ -464,7 +463,7 @@ pdp10_builtin_string_data_init (src, data)
   if (offset > len)
     return 0;
 
-  unit = PDP10_STRING_CST_9BIT_P (str) ? 2 : 1;
+  unit = PDP10_STRING_HOST_UNIT (str);
   data->ptr = (const unsigned char *) TREE_STRING_POINTER (str) + offset * unit;
   data->len = len - offset;
   data->host_unit = unit;
@@ -482,6 +481,209 @@ pdp10_builtin_string_char (data, offset)
   if (data->host_unit == 2)
     return (p[0] << 8) | p[1];
   return p[0];
+}
+
+/* A bounded, NUL-terminated view of a narrow target literal.  The
+   data reader above also serves memcpy, for which embedded zero
+   characters are ordinary data and the full object extent matters.
+   Here len excludes the first target NUL, not the first host octet. */
+static int
+pdp10_builtin_cstring (src, data)
+     tree src;
+     struct pdp10_builtin_string_data *data;
+{
+  unsigned HOST_WIDE_INT i;
+  if (!pdp10_builtin_string_data_init (src, data))
+    return 0;
+  for (i = 0; i < data->len; ++i)
+    if (!pdp10_builtin_string_char (data, i))
+      {
+        data->len = i;
+        return 1;
+      }
+  return 0;
+}
+
+static int
+pdp10_builtin_empty_string (src)
+     tree src;
+{
+  struct pdp10_builtin_string_data data;
+  return pdp10_builtin_cstring (src, &data) && data.len == 0;
+}
+
+/* Return the sign of a bounded unsigned target-character comparison.
+   Both input views contain a terminator at len. */
+static int
+pdp10_builtin_string_compare (a, b, count)
+     const struct pdp10_builtin_string_data *a, *b;
+     unsigned HOST_WIDE_INT count;
+{
+  unsigned HOST_WIDE_INT i;
+  for (i = 0; i < count; ++i)
+    {
+      int x = pdp10_builtin_string_char (a, i);
+      int y = pdp10_builtin_string_char (b, i);
+      if (x != y)
+        return x < y ? -1 : 1;
+      if (!x)
+        break;
+    }
+  return 0;
+}
+
+/* Find a target character; do not truncate it to the host char width.
+   Reverse searches include the terminating NUL. */
+static HOST_WIDE_INT
+pdp10_builtin_string_find (data, ch, reverse)
+     const struct pdp10_builtin_string_data *data;
+     int ch, reverse;
+{
+  HOST_WIDE_INT i, match = -1;
+  for (i = 0; i <= (HOST_WIDE_INT) data->len; ++i)
+    if (pdp10_builtin_string_char (data, i) == ch)
+      {
+        match = i;
+        if (!reverse)
+          break;
+      }
+  return match;
+}
+
+/* Return an offset in target character units, never host octets. */
+static rtx
+pdp10_builtin_string_result (src, offset, target, mode)
+     tree src;
+     HOST_WIDE_INT offset;
+     rtx target;
+     enum machine_mode mode;
+{
+  if (offset < 0)
+    return const0_rtx;
+  return expand_expr (fold (build (PLUS_EXPR, TREE_TYPE (src),
+                                  src, ssize_int (offset))),
+                      target, mode, EXPAND_NORMAL);
+}
+
+/* Fold search and span builtins using logical target characters.
+   A failed proof emits no RTL; a successful fold evaluates each
+   discarded nonconstant operand exactly once. */
+static rtx
+pdp10_builtin_string_search (code, arglist, target, mode)
+     enum built_in_function code;
+     tree arglist;
+     rtx target;
+     enum machine_mode mode;
+{
+  tree s1, s2, fn;
+  struct pdp10_builtin_string_data a, b;
+  int known_a, known_b, ch;
+  unsigned HOST_WIDE_INT i, j;
+  HOST_WIDE_INT result;
+
+  if (code == BUILT_IN_STRCHR || code == BUILT_IN_STRRCHR)
+    {
+      if (!validate_arglist (arglist, POINTER_TYPE, INTEGER_TYPE, VOID_TYPE))
+        return 0;
+      s1 = TREE_VALUE (arglist);
+      s2 = TREE_VALUE (TREE_CHAIN (arglist));
+      if (TREE_CODE (s2) != INTEGER_CST)
+        return 0;
+      ch = TREE_INT_CST_LOW (s2) & (((unsigned HOST_WIDE_INT) 1
+                                     << CHAR_TYPE_SIZE) - 1);
+      if (pdp10_builtin_cstring (s1, &a))
+        return pdp10_builtin_string_result
+          (s1, pdp10_builtin_string_find (&a, ch, code == BUILT_IN_STRRCHR),
+           target, mode);
+      if (code == BUILT_IN_STRRCHR && ch == 0)
+        {
+          fn = built_in_decls[BUILT_IN_STRCHR];
+          if (fn)
+            return expand_expr (build_function_call_expr (fn, arglist),
+                                target, mode, EXPAND_NORMAL);
+        }
+      return 0;
+    }
+
+  if (!validate_arglist (arglist, POINTER_TYPE, POINTER_TYPE, VOID_TYPE))
+    return 0;
+  s1 = TREE_VALUE (arglist);
+  s2 = TREE_VALUE (TREE_CHAIN (arglist));
+  known_a = pdp10_builtin_cstring (s1, &a);
+  known_b = pdp10_builtin_cstring (s2, &b);
+
+  if (known_a && known_b)
+    {
+      if (code == BUILT_IN_STRSTR)
+        {
+          result = -1;
+          if (b.len <= a.len)
+            for (i = 0; i <= a.len - b.len; ++i)
+              {
+                for (j = 0; j < b.len; ++j)
+                  if (pdp10_builtin_string_char (&a, i+j)
+                      != pdp10_builtin_string_char (&b, j))
+                    break;
+                if (j == b.len)
+                  {
+                    result = i;
+                    break;
+                  }
+              }
+          return pdp10_builtin_string_result (s1, result, target, mode);
+        }
+
+      /* Membership testing is shared by strpbrk, strspn and strcspn.
+         Stop before the target NUL, even if the set is empty. */
+      for (i = 0; i < a.len; ++i)
+        {
+          ch = pdp10_builtin_string_char (&a, i);
+          result = pdp10_builtin_string_find (&b, ch, 0);
+          if ((result >= 0) != (code == BUILT_IN_STRSPN))
+            break;
+        }
+      if (code == BUILT_IN_STRPBRK)
+        return pdp10_builtin_string_result (s1, i == a.len ? -1 : (HOST_WIDE_INT) i,
+                                             target, mode);
+      return expand_expr (size_int (i), target, mode, EXPAND_NORMAL);
+    }
+
+  if (code == BUILT_IN_STRSPN || code == BUILT_IN_STRCSPN)
+    {
+      if ((known_a && a.len == 0)
+          || (code == BUILT_IN_STRSPN && known_b && b.len == 0))
+        {
+          expand_expr (s1, const0_rtx, VOIDmode, EXPAND_NORMAL);
+          expand_expr (s2, const0_rtx, VOIDmode, EXPAND_NORMAL);
+          return const0_rtx;
+        }
+      if (code == BUILT_IN_STRCSPN && known_b && b.len == 0)
+        {
+          fn = built_in_decls[BUILT_IN_STRLEN];
+          if (fn)
+            return expand_expr (build_function_call_expr
+                                (fn, build_tree_list (NULL_TREE, s1)),
+                                target, mode, EXPAND_NORMAL);
+        }
+      return 0;
+    }
+
+  if (!known_b)
+    return 0;
+  if (b.len == 0)
+    {
+      if (code == BUILT_IN_STRSTR)
+        return expand_expr (s1, target, mode, EXPAND_NORMAL);
+      expand_expr (s1, const0_rtx, VOIDmode, EXPAND_NORMAL);
+      return const0_rtx;
+    }
+  if (b.len != 1 || !(fn = built_in_decls[BUILT_IN_STRCHR]))
+    return 0;
+  arglist = tree_cons (NULL_TREE, s1,
+                       build_tree_list (NULL_TREE,
+                                        build_int_2 (pdp10_builtin_string_char (&b, 0), 0)));
+  return expand_expr (build_function_call_expr (fn, arglist),
+                      target, mode, EXPAND_NORMAL);
 }
 
 /* Callback routine for store_by_pieces.  This is the PDP-10 variant of
@@ -1879,6 +2081,9 @@ expand_builtin_strstr (arglist, target, mode)
      rtx target;
      enum machine_mode mode;
 {
+#ifdef __PDP10_H__
+  return pdp10_builtin_string_search (BUILT_IN_STRSTR, arglist, target, mode);
+#else
   if (!validate_arglist (arglist, POINTER_TYPE, POINTER_TYPE, VOID_TYPE))
     return 0;
   else
@@ -1923,6 +2128,7 @@ expand_builtin_strstr (arglist, target, mode)
       return expand_expr (build_function_call_expr (fn, arglist),
 			  target, mode, EXPAND_NORMAL);
     }
+#endif
 }
 
 /* Expand a call to the strchr builtin.  Return 0 if we failed the
@@ -1935,6 +2141,9 @@ expand_builtin_strchr (arglist, target, mode)
      rtx target;
      enum machine_mode mode;
 {
+#ifdef __PDP10_H__
+  return pdp10_builtin_string_search (BUILT_IN_STRCHR, arglist, target, mode);
+#else
   if (!validate_arglist (arglist, POINTER_TYPE, INTEGER_TYPE, VOID_TYPE))
     return 0;
   else
@@ -1969,6 +2178,7 @@ expand_builtin_strchr (arglist, target, mode)
 	 this.  */
       return 0;
     }
+#endif
 }
 
 /* Expand a call to the strrchr builtin.  Return 0 if we failed the
@@ -1981,6 +2191,9 @@ expand_builtin_strrchr (arglist, target, mode)
      rtx target;
      enum machine_mode mode;
 {
+#ifdef __PDP10_H__
+  return pdp10_builtin_string_search (BUILT_IN_STRRCHR, arglist, target, mode);
+#else
   if (!validate_arglist (arglist, POINTER_TYPE, INTEGER_TYPE, VOID_TYPE))
     return 0;
   else
@@ -2023,6 +2236,7 @@ expand_builtin_strrchr (arglist, target, mode)
       return expand_expr (build_function_call_expr (fn, arglist),
 			  target, mode, EXPAND_NORMAL);
     }
+#endif
 }
 
 /* Expand a call to the strpbrk builtin.  Return 0 if we failed the
@@ -2035,6 +2249,9 @@ expand_builtin_strpbrk (arglist, target, mode)
      rtx target;
      enum machine_mode mode;
 {
+#ifdef __PDP10_H__
+  return pdp10_builtin_string_search (BUILT_IN_STRPBRK, arglist, target, mode);
+#else
   if (!validate_arglist (arglist, POINTER_TYPE, POINTER_TYPE, VOID_TYPE))
     return 0;
   else
@@ -2085,6 +2302,7 @@ expand_builtin_strpbrk (arglist, target, mode)
       return expand_expr (build_function_call_expr (fn, arglist),
 			  target, mode, EXPAND_NORMAL);
     }
+#endif
 }
 
 /* Callback routine for store_by_pieces.  Read GET_MODE_BITSIZE (MODE)
@@ -2801,6 +3019,18 @@ expand_builtin_strcmp (exp, target, mode)
   arg1 = TREE_VALUE (arglist);
   arg2 = TREE_VALUE (TREE_CHAIN (arglist));
 
+#ifdef __PDP10_H__
+  {
+    struct pdp10_builtin_string_data a, b;
+    if (pdp10_builtin_cstring (arg1, &a)
+        && pdp10_builtin_cstring (arg2, &b))
+      {
+        int cmp = pdp10_builtin_string_compare (&a, &b, MIN (a.len, b.len) + 1);
+        return cmp < 0 ? constm1_rtx : cmp > 0 ? const1_rtx : const0_rtx;
+      }
+  }
+#endif
+
   p1 = c_getstr (arg1);
   p2 = c_getstr (arg2);
 
@@ -2812,7 +3042,11 @@ expand_builtin_strcmp (exp, target, mode)
 
   /* If either arg is "", return an expression corresponding to
      (*(const unsigned char*)arg1 - (const unsigned char*)arg2).  */
-  if ((p1 && *p1 == '\0') || (p2 && *p2 == '\0'))
+  if ((p1 && *p1 == '\0') || (p2 && *p2 == '\0')
+#ifdef __PDP10_H__
+      || pdp10_builtin_empty_string (arg1) || pdp10_builtin_empty_string (arg2)
+#endif
+      )
     {
       tree cst_uchar_node = build_type_variant (unsigned_char_type_node, 1, 0);
       tree cst_uchar_ptr_node = build_pointer_type (cst_uchar_node);
@@ -2906,6 +3140,19 @@ expand_builtin_strncmp (exp, target, mode)
     return const0_rtx;
   }
 
+#ifdef __PDP10_H__
+  {
+    struct pdp10_builtin_string_data a, b;
+    if (host_integerp (arg3, 1)
+        && pdp10_builtin_cstring (arg1, &a)
+        && pdp10_builtin_cstring (arg2, &b))
+      {
+        int cmp = pdp10_builtin_string_compare (&a, &b, tree_low_cst (arg3, 1));
+        return cmp < 0 ? constm1_rtx : cmp > 0 ? const1_rtx : const0_rtx;
+      }
+  }
+#endif
+
   p1 = c_getstr (arg1);
   p2 = c_getstr (arg2);
 
@@ -2921,7 +3168,12 @@ expand_builtin_strncmp (exp, target, mode)
   if (host_integerp (arg3, 1)
       && (tree_low_cst (arg3, 1) == 1
 	  || (tree_low_cst (arg3, 1) > 1
-	      && ((p1 && *p1 == '\0') || (p2 && *p2 == '\0')))))
+	      && ((p1 && *p1 == '\0') || (p2 && *p2 == '\0')
+#ifdef __PDP10_H__
+                  || pdp10_builtin_empty_string (arg1)
+                  || pdp10_builtin_empty_string (arg2)
+#endif
+                  ))))
     {
       tree cst_uchar_node = build_type_variant (unsigned_char_type_node, 1, 0);
       tree cst_uchar_ptr_node = build_pointer_type (cst_uchar_node);
@@ -2994,8 +3246,12 @@ expand_builtin_strcat (arglist, target, mode)
       const char *p = c_getstr (src);
 
       /* If the string length is zero, return the dst parameter.  */
-      if (p && *p == '\0')
-	return expand_expr (dst, target, mode, EXPAND_NORMAL);
+      if ((p && *p == '\0')
+#ifdef __PDP10_H__
+          || pdp10_builtin_empty_string (src)
+#endif
+          )
+        return expand_expr (dst, target, mode, EXPAND_NORMAL);
 
       return 0;
     }
@@ -3020,10 +3276,18 @@ expand_builtin_strncat (arglist, target, mode)
 	src = TREE_VALUE (TREE_CHAIN (arglist)),
 	len = TREE_VALUE (TREE_CHAIN (TREE_CHAIN (arglist)));
       const char *p = c_getstr (src);
+#ifdef __PDP10_H__
+      struct pdp10_builtin_string_data data;
+      int known = pdp10_builtin_cstring (src, &data);
+#endif
 
       /* If the requested length is zero, or the src parameter string
           length is zero, return the dst parameter.  */
-      if (integer_zerop (len) || (p && *p == '\0'))
+      if (integer_zerop (len) || (p && *p == '\0')
+#ifdef __PDP10_H__
+          || (known && data.len == 0)
+#endif
+          )
         {
 	  /* Evaluate and ignore the src and len parameters in case
 	     they have side-effects.  */
@@ -3034,8 +3298,13 @@ expand_builtin_strncat (arglist, target, mode)
 
       /* If the requested len is greater than or equal to the string
          length, call strcat.  */
-      if (TREE_CODE (len) == INTEGER_CST && p
-	  && compare_tree_int (len, strlen (p)) >= 0)
+      if (TREE_CODE (len) == INTEGER_CST
+#ifdef __PDP10_H__
+          && known && compare_tree_int (len, data.len) >= 0
+#else
+          && p && compare_tree_int (len, strlen (p)) >= 0
+#endif
+          )
         {
 	  tree newarglist
 	    = tree_cons (NULL_TREE, dst, build_tree_list (NULL_TREE, src));
@@ -3063,6 +3332,9 @@ expand_builtin_strspn (arglist, target, mode)
      rtx target;
      enum machine_mode mode;
 {
+#ifdef __PDP10_H__
+  return pdp10_builtin_string_search (BUILT_IN_STRSPN, arglist, target, mode);
+#else
   if (!validate_arglist (arglist, POINTER_TYPE, POINTER_TYPE, VOID_TYPE))
     return 0;
   else
@@ -3088,6 +3360,7 @@ expand_builtin_strspn (arglist, target, mode)
 	}
       return 0;
     }
+#endif
 }
 
 /* Expand expression EXP, which is a call to the strcspn builtin.
@@ -3100,6 +3373,9 @@ expand_builtin_strcspn (arglist, target, mode)
      rtx target;
      enum machine_mode mode;
 {
+#ifdef __PDP10_H__
+  return pdp10_builtin_string_search (BUILT_IN_STRCSPN, arglist, target, mode);
+#else
   if (!validate_arglist (arglist, POINTER_TYPE, POINTER_TYPE, VOID_TYPE))
     return 0;
   else
@@ -3139,6 +3415,7 @@ expand_builtin_strcspn (arglist, target, mode)
 	}
       return 0;
     }
+#endif
 }
 
 /* Expand a call to __builtin_saveregs, generating the result in TARGET,
@@ -3562,6 +3839,15 @@ expand_builtin_va_arg (valist, type)
 #endif
 
   result = gen_rtx_MEM (TYPE_MODE (type), addr);
+#ifdef __PDP10_H__
+  /* Native variadic slots are word-aligned, including BLKmode values
+     whose declared C alignment is smaller.  Small subword arguments
+     retain their ordinary padding rules. */
+  if (TYPE_MODE (type) == BLKmode
+      && (int_size_in_bytes (type) < 0
+          || int_size_in_bytes (type) % UNITS_PER_WORD == 0))
+    set_mem_align (result, BITS_PER_WORD);
+#endif
   set_mem_alias_set (result, get_varargs_alias_set ());
 
   return result;

@@ -1036,7 +1036,8 @@ default_conversion (exp)
       return convert (type, exp);
     }
 
-  if (TREE_CODE (exp) == COMPONENT_REF
+  if (TREE_CODE (orig_exp) == COMPONENT_REF
+      && TREE_CODE (exp) == COMPONENT_REF
       && DECL_C_BIT_FIELD (TREE_OPERAND (exp, 1))
       /* If it's thinner than an int, promote it like a
 	 c_promoting_integer_type_p, otherwise leave it alone.  */
@@ -4035,6 +4036,13 @@ build_c_cast (type, expr)
 
   if (type == TYPE_MAIN_VARIANT (TREE_TYPE (value)))
     {
+      /* Even a same-type cast of a bit-field produces a scalar value,
+	 not a bit-field designator.  Keep that distinction until the
+	 next integer promotion has selected the arithmetic type.  */
+      if (TREE_CODE (value) == COMPONENT_REF
+	  && DECL_C_BIT_FIELD (TREE_OPERAND (value, 1)))
+	value = non_lvalue (value);
+
       if (pedantic)
 	{
 	  if (TREE_CODE (type) == RECORD_TYPE
@@ -5101,12 +5109,7 @@ static HOST_WIDE_INT
 pdp10_string_cst_logical_length (str)
      tree str;
 {
-  HOST_WIDE_INT len = TREE_STRING_LENGTH (str);
-
-  if (PDP10_STRING_CST_9BIT_P (str))
-    len /= 2;
-
-  return len;
+  return PDP10_STRING_ELEMENTS (str);
 }
 
 /* Complete an unsized character array from a STRING_CST using the logical
@@ -5291,7 +5294,8 @@ digest_init (type, init, require_constant)
       tree typ1 = TYPE_MAIN_VARIANT (TREE_TYPE (type));
       if (inside_init && TREE_CODE (inside_init) == STRING_CST
           && TREE_CODE (typ1) == INTEGER_TYPE
-          && TYPE_PRECISION (typ1) == 6)
+          && TYPE_PRECISION (typ1) == 6
+          && !PDP10_STRING_WIDE_P (inside_init))
         inside_init = pdp10_char6_string_v1 (inside_init);
 
       if ((typ1 == char_type_node
@@ -5312,20 +5316,14 @@ digest_init (type, init, require_constant)
 	      return inside_init;
 	    }
 
-	  if ((TYPE_MAIN_VARIANT (TREE_TYPE (TREE_TYPE (inside_init)))
-	       != char_type_node)
-	      && TYPE_PRECISION (typ1) == TYPE_PRECISION (char_type_node)
-	      /* PDP-10: Account for other PDP-10 char types.  */
-	      && TYPE_PRECISION (TREE_TYPE (TREE_TYPE (inside_init))) > 9)
+          if (PDP10_STRING_WIDE_P (inside_init)
+              && TYPE_PRECISION (typ1) <= 9)
 	    {
 	      error_init ("char-array initialized from wide string");
 	      return error_mark_node;
 	    }
-	  if ((TYPE_MAIN_VARIANT (TREE_TYPE (TREE_TYPE (inside_init)))
-	       == char_type_node)
-	      && TYPE_PRECISION (typ1) != TYPE_PRECISION (char_type_node)
-	      /* PDP-10: Account for other PDP-10 char types.  */
-	      && TYPE_PRECISION (typ1) > 9)
+          if (!PDP10_STRING_WIDE_P (inside_init)
+              && TYPE_PRECISION (typ1) > 9)
 	    {
 	      error_init ("int-array initialized from non-wide string");
 	      return error_mark_node;
@@ -5343,15 +5341,17 @@ digest_init (type, init, require_constant)
 		 that is counted in the length of the constant.  */
 	      && 0 > compare_tree_int (TYPE_SIZE_UNIT (type),
 #ifdef __PDP10_H__
-				       pdp10_string_cst_logical_length (inside_init)
+                                       PDP10_STRING_TARGET_UNITS (inside_init)
+                                       - (PDP10_STRING_WIDE_P (inside_init)
+                                          ? UNITS_PER_WORD : 1)))
 #else
-				       TREE_STRING_LENGTH (inside_init)
-#endif
-				       - ((TYPE_PRECISION (typ1)
+                                       TREE_STRING_LENGTH (inside_init)
+                                       - ((TYPE_PRECISION (typ1)
 					   != TYPE_PRECISION (char_type_node))
 					  ? (TYPE_PRECISION (wchar_type_node)
 					     / BITS_PER_UNIT)
 					  : 1)))
+#endif
 	    pedwarn_init ("initializer-string for array of chars is too long");
 
 	  return inside_init;
@@ -6667,13 +6667,41 @@ set_nonincremental_init_from_string (str)
      tree str;
 {
   tree value, purpose, type;
+#ifndef __PDP10_H__
   HOST_WIDE_INT val[2];
   const char *p, *end;
   int byte, wchar_bytes, charwidth, bitpos;
+#endif
 
   if (TREE_CODE (constructor_type) != ARRAY_TYPE)
     abort ();
 
+#ifdef __PDP10_H__
+  type = TREE_TYPE (constructor_type);
+  {
+    HOST_WIDE_INT k, len = PDP10_STRING_ELEMENTS (str);
+    int width = TYPE_PRECISION (type);
+    for (k = 0, purpose = bitsize_zero_node;
+         k < len && !tree_int_cst_lt (constructor_max_index, purpose);
+         ++k, purpose = size_binop (PLUS_EXPR, purpose, bitsize_one_node))
+      {
+        unsigned HOST_WIDE_INT c = pdp10_string_element (str, k);
+        unsigned HOST_WIDE_INT mask
+          = ((unsigned HOST_WIDE_INT) 1 << width) - 1;
+        HOST_WIDE_INT high = 0;
+        c &= mask;
+        if (!TREE_UNSIGNED (type) && (c & (mask ^ (mask >> 1))))
+          {
+            c |= ~mask;
+            high = -1;
+          }
+        value = build_int_2 (c, high);
+        TREE_TYPE (value) = type;
+        add_pending_init (purpose, value);
+      }
+    return;
+  }
+#else
   if (TYPE_PRECISION (TREE_TYPE (TREE_TYPE (str)))
       == TYPE_PRECISION (char_type_node))
     wchar_bytes = 1;
@@ -6741,6 +6769,7 @@ set_nonincremental_init_from_string (str)
     }
 
   constructor_incremental = 0;
+#endif
 }
 
 /* Return value of FIELD in pending initializer or zero if the field was
@@ -7741,6 +7770,9 @@ c_expand_return (retval)
 struct c_switch {
   /* The SWITCH_STMT being built.  */
   tree switch_stmt;
+  /* The declaration frontier and function at entry to this switch.  */
+  unsigned long vm_scope;
+  tree function;
   /* A splay-tree mapping the low element of a case range to the high
      element, or NULL_TREE if there is no high element.  Used to
      determine whether or not a new case label duplicates an old case
@@ -7798,6 +7830,8 @@ c_start_case (exp)
   /* Add this new SWITCH_STMT to the stack.  */
   cs = (struct c_switch *) xmalloc (sizeof (*cs));
   cs->switch_stmt = build_stmt (SWITCH_STMT, exp, NULL_TREE, orig_type);
+  cs->vm_scope = c_vm_scope_snapshot ();
+  cs->function = current_function_decl;
   cs->cases = splay_tree_new (case_compare, NULL, NULL);
   cs->next = switch_stack;
   switch_stack = cs;
@@ -7814,8 +7848,13 @@ do_case (low_value, high_value)
 {
   tree label = NULL_TREE;
 
-  if (switch_stack)
+  if (switch_stack && switch_stack->function == current_function_decl)
     {
+      if (c_vm_scope_entered (switch_stack->vm_scope))
+        {
+          error ("switch jumps into scope of identifier with variably modified type");
+          return NULL_TREE;
+        }
       label = c_add_case_label (switch_stack->cases, 
 				SWITCH_COND (switch_stack->switch_stmt), 
 				low_value, high_value);

@@ -107,11 +107,14 @@ upstream historical maintenance notes rather than work specific to this fork.
   register or library helper is required. See
   `docs/P10-UNSIGNED-SI-DIVMOD-20261124-v17.md`.
 
-- [ ] Triage the remaining GCC runtime failures by shared generated
-  instruction signature, starting with byte-pointer subtraction and
-  subword load/store/struct-layout failures. Keep runtime failures
-  distinct from compile, link and timeout outcomes in the checkpoint
-  inventory; do not mark an incomplete full sweep as green.
+- [ ] Resolve the active correctness queue in gccerrors.md. The historical
+  2280-cell GCC repair cohort has eight reproduced B11 stdio builtin
+  failures remaining after recorded compiler and oracle repairs.
+  The shared strict C99 baseline adds 627 matrix and 44 separate-TU
+  failure observations on the same installed binary. Prioritize
+  compiler ICE and assembler defects; use focused profile replays,
+  not a full testkit sweep. Keep immutable upstream source observations
+  separate from native-width regression adaptations.
 
 - [x] Repair and verify native PDP-6 GCC 36-bit signed/unsigned
   SF and D-format conversions. Canonical normalized 27-bit SF,
@@ -211,6 +214,11 @@ upstream historical maintenance notes rather than work specific to this fork.
 - [ ] Extend GCC stdio to real FILE streams, fprintf, fopen,
   input scanning and remaining hosted interfaces only with an
   actual OS/device backend, never declarations or dummy stubs.
+- [x] Provide separately linkable finite D-format floor and pow
+  with errno in libp10math-v1.a. All eight original GCC math cells
+  and 44 finite-math regression cells pass. This does not claim a
+  full hosted libm or correctly rounded pow. See pdp10-doc/TOOLCHAIN/
+  GCC-FINITE-MATH-20261130-V1.MD.
 - [x] Add a separately linkable DAIMOS console adapter for GCC
   printf, vprintf, putchar and puts backed by dsys_writechar;
   keep the v2 shared buffer formatter freestanding. Generic

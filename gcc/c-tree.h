@@ -141,6 +141,13 @@ struct lang_type
    Using the function draws a pedantic warning in this case.  */
 #define C_DECL_ANTICIPATED(EXP) DECL_LANG_FLAG_3 (EXP)
 
+#ifdef __PDP10_H__
+/* C-only local va_list provenance, recomputed after tree inlining and
+   before RTL expansion.  Never inherited as a calling convention. */
+#define C_PDP10_VA_SCANNED(NODE) DECL_LANG_FLAG_6 (VAR_DECL_CHECK (NODE))
+#define C_PDP10_VA_STACK_ONLY(NODE) DECL_LANG_FLAG_7 (VAR_DECL_CHECK (NODE))
+#endif
+
 /* For FUNCTION_TYPE, a hidden list of types of arguments.  The same as
    TYPE_ARG_TYPES for functions with prototypes, but created for functions
    without prototypes.  */
@@ -169,6 +176,8 @@ extern void gen_aux_info_record                 PARAMS ((tree, int, int, int));
 extern int global_bindings_p			PARAMS ((void));
 extern int kept_level_p				PARAMS ((void));
 extern tree getdecls				PARAMS ((void));
+extern unsigned long c_vm_scope_snapshot        PARAMS ((void));
+extern int c_vm_scope_entered                   PARAMS ((unsigned long));
 extern void pushlevel				PARAMS ((int));
 extern tree poplevel				PARAMS ((int,int, int));
 extern void insert_block			PARAMS ((tree));

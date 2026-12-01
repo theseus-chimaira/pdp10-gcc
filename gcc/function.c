@@ -3203,6 +3203,22 @@ purge_addressof_1 (loc, insn, force, store, ht)
       result &= purge_addressof_1 (&SET_SRC (x), insn, force, 0, ht);
       return result;
     }
+  else if (store && (code == ZERO_EXTRACT || code == SIGN_EXTRACT)
+           && GET_CODE (XEXP (x, 0)) == MEM
+           && GET_CODE (XEXP (XEXP (x, 0), 0)) == ADDRESSOF
+           && GET_MODE (XEXP (x, 0))
+              != GET_MODE (XEXP (XEXP (XEXP (x, 0), 0), 0)))
+    {
+      /* A partial store into a differently sized view of an addressable
+         object must retain its lvalue.  The ordinary read replacement
+         would extract a temporary, and the full-store replacement
+         would overwrite the untouched bits with an undefined value.
+         Resolve the actual storage before inserting the field.  */
+      result = purge_addressof_1 (&XEXP (x, 0), insn, 1, 0, ht);
+      result &= purge_addressof_1 (&XEXP (x, 1), insn, force, 0, ht);
+      result &= purge_addressof_1 (&XEXP (x, 2), insn, force, 0, ht);
+      return result;
+    }
   else if (code == ADDRESSOF)
     {
       rtx sub, insns;
@@ -5594,7 +5610,7 @@ locate_and_pad_parm (passed_mode, type, in_regs, fndecl,
     {
       offset_ptr->constant = 0;
       offset_ptr->var = size_binop (MINUS_EXPR, ssize_int (0),
-				    initial_offset_ptr->var);
+                                    ARGS_SIZE_TREE (*initial_offset_ptr));
     }
   else
     {
@@ -5608,13 +5624,14 @@ locate_and_pad_parm (passed_mode, type, in_regs, fndecl,
   SUB_PARM_SIZE (*offset_ptr, sizetree);
   if (where_pad != downward)
     pad_to_arg_alignment (offset_ptr, boundary, alignment_pad);
-  if (initial_offset_ptr->var)
+  /* The first variable-sized argument makes OFFSET variable even
+     when the incoming size was constant.  Include both components of
+     each size; otherwise the outgoing block is too small (or empty). */
+  if (initial_offset_ptr->var || offset_ptr->var)
     arg_size_ptr->var = size_binop (MINUS_EXPR,
-				    size_binop (MINUS_EXPR,
-						ssize_int (0),
-						initial_offset_ptr->var),
-				    offset_ptr->var);
-
+                                    size_binop (MINUS_EXPR, ssize_int (0),
+                                                 ARGS_SIZE_TREE (*initial_offset_ptr)),
+                                    ARGS_SIZE_TREE (*offset_ptr));
   else
     arg_size_ptr->constant = (-initial_offset_ptr->constant
 			      - offset_ptr->constant);

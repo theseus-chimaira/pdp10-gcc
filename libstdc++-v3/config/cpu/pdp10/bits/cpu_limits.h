@@ -81,7 +81,7 @@
 #define __glibcpp_f36_min_exponent10	-38
 #define __glibcpp_f36_max_exponent	127
 #define __glibcpp_f36_max_exponent10	38
-#define __glibcpp_f72_min		1.469367938527859384e-39
+#define __glibcpp_f72_min		1.469367938527859384961e-39
 #define __glibcpp_f72_max		1.701411834604692317e+38
 #define __glibcpp_f72_digits		62
 #define __glibcpp_f72_digits10		18

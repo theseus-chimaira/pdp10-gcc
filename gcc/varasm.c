@@ -2918,7 +2918,18 @@ compare_constant_1 (exp, p)
 	return 0;
 
       if ((enum machine_mode) *p++ != TYPE_MODE (TREE_TYPE (exp)))
-	return 0;
+        return 0;
+#ifdef __PDP10_H__
+      if (*p++ != PDP10_STRING_HOST_UNIT (exp)
+          || *p++ != TYPE_PRECISION (TREE_TYPE (TREE_TYPE (exp))))
+        return 0;
+      {
+        int object_size = int_size_in_bytes (TREE_TYPE (exp));
+        if (memcmp (&object_size, p, sizeof object_size))
+          return 0;
+        p += sizeof object_size;
+      }
+#endif
 
       strp = (const unsigned char *) TREE_STRING_POINTER (exp);
       len = TREE_STRING_LENGTH (exp);
@@ -3165,6 +3176,15 @@ record_constant_1 (exp)
 	return;
 
       obstack_1grow (&permanent_obstack, TYPE_MODE (TREE_TYPE (exp)));
+#ifdef __PDP10_H__
+      obstack_1grow (&permanent_obstack, PDP10_STRING_HOST_UNIT (exp));
+      obstack_1grow (&permanent_obstack,
+                     TYPE_PRECISION (TREE_TYPE (TREE_TYPE (exp))));
+      {
+        int object_size = int_size_in_bytes (TREE_TYPE (exp));
+        obstack_grow (&permanent_obstack, &object_size, sizeof object_size);
+      }
+#endif
       strp = (const unsigned char *) TREE_STRING_POINTER (exp);
       len = TREE_STRING_LENGTH (exp);
       obstack_grow (&permanent_obstack, (char *) &TREE_STRING_LENGTH (exp),
@@ -3751,11 +3771,14 @@ output_constant_def_contents (exp, reloc, labelno)
   output_constant (exp,
 		   (TREE_CODE (exp) == STRING_CST
 #ifdef __PDP10_H__
-		    ? MAX (pdp10_string_cst_logical_length (exp),
+                    ? (PDP10_STRING_WIDE_P (exp)
+                       ? int_size_in_bytes (TREE_TYPE (exp))
+                       : MAX (PDP10_STRING_TARGET_UNITS (exp),
+                              int_size_in_bytes (TREE_TYPE (exp))))
 #else
-		    ? MAX (TREE_STRING_LENGTH (exp),
+                    ? MAX (TREE_STRING_LENGTH (exp),
+                           int_size_in_bytes (TREE_TYPE (exp)))
 #endif
-			   int_size_in_bytes (TREE_TYPE (exp)))
 		    : int_size_in_bytes (TREE_TYPE (exp))),
 		   align);
 
@@ -4897,12 +4920,7 @@ static HOST_WIDE_INT
 pdp10_string_cst_logical_length (exp)
      tree exp;
 {
-  HOST_WIDE_INT len = TREE_STRING_LENGTH (exp);
-
-  if (PDP10_STRING_CST_9BIT_P (exp))
-    len /= 2;
-
-  return len;
+  return PDP10_STRING_ELEMENTS (exp);
 }
 
 /* Return the PDP-10 byte size of the elements of ARRAY_TYPE.  The generic
@@ -4980,6 +4998,22 @@ pdp10_output_string_initializer (exp, size, align)
   HOST_WIDE_INT len, out, max;
   int old_bits_per_unit;
   int elem_bits, host_unit;
+
+  if (PDP10_STRING_WIDE_P (exp))
+    {
+      HOST_WIDE_INT count = PDP10_STRING_ELEMENTS (exp);
+      if (count > size / UNITS_PER_WORD)
+        count = size / UNITS_PER_WORD;
+      old_bits_per_unit = pdp10_bits_per_unit;
+      pdp10_bits_per_unit = BITS_PER_UNIT;
+      for (out = 0; out < count; ++out)
+        if (!assemble_integer (gen_int_mode (pdp10_string_element (exp, out),
+                                           SImode),
+                               UNITS_PER_WORD, align, 1))
+          abort ();
+      pdp10_bits_per_unit = old_bits_per_unit;
+      return count * UNITS_PER_WORD;
+    }
 
   elem_bits = pdp10_array_string_element_bits (TREE_TYPE (exp));
   if (elem_bits != 6 && elem_bits != 7
@@ -5498,7 +5532,9 @@ output_constructor (exp, size, align)
   int byte = 0;
 #ifdef __PDP10_H__
   HOST_WIDE_INT pdp10_record_bits = 0;
-  int pdp10_declared_layout = pdp10_aligned_native_record_p (type);
+  int pdp10_declared_layout = pdp10_aligned_native_record_p (type)
+    || pdp10_native_scalar_record_p (type);
+  int pdp10_saved_bits_per_unit = pdp10_bits_per_unit;
 #endif
 
   if (HOST_BITS_PER_WIDE_INT < BITS_PER_UNIT)
@@ -5506,6 +5542,10 @@ output_constructor (exp, size, align)
 #ifdef __PDP10_H__
   if (pdp10_output_packed_constructor (exp, size))
     return;
+  /* The enclosing aggregate may be emitting non-native scalar widths.
+     Declared byte offsets always count nine-bit storage units. */
+  if (pdp10_declared_layout)
+    pdp10_bits_per_unit = BITS_PER_UNIT;
 #endif
 
 
@@ -5907,6 +5947,9 @@ output_constructor (exp, size, align)
     pdp10_constructor_zeros (type, size - total_bytes);
 #else
     assemble_zeros (size - total_bytes);
+#endif
+#ifdef __PDP10_H__
+  pdp10_bits_per_unit = pdp10_saved_bits_per_unit;
 #endif
 }
 

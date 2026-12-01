@@ -1308,10 +1308,19 @@ pdp10_first_parm_offset ()
 {
   tree attr = DECL_ATTRIBUTES (current_function_decl);
 
-  if (attr != NULL_TREE && lookup_attribute ("noreturn", attr))
-    return 0;
+  int offset = -1;
 
-  return -1;
+  if (attr != NULL_TREE && lookup_attribute ("noreturn", attr))
+    offset = 0;
+
+  /* A legacy varargs callee homes the unused argument registers above
+     the original return word, then relocates that word.  The virtual
+     incoming pointer must still address the caller's stack argument
+     area, including any named arguments passed wholly on the stack. */
+  if (current_function_varargs && current_function_args_info < pdp10_regparm)
+    offset -= pdp10_regparm - current_function_args_info;
+
+  return offset;
 }
 
 /* Called by the STACK_DYNAMIC_OFFSET macro.  */
@@ -1472,9 +1481,24 @@ pdp10_function_profiler (file, labelno)
 /* Called by the SETUP_INCOMING_VARARGS macro.  */
 int
 pdp10_setup_incoming_varargs (cum, pretend_size)
-     CUMULATIVE_ARGS cum ATTRIBUTE_UNUSED;
+     CUMULATIVE_ARGS cum;
      int pretend_size;
 {
+  /* Only an unprototyped (legacy varargs.h) caller passes unnamed
+     arguments in registers.  Home them in increasing register order,
+     not argument order: a complete multiword register value is already
+     in native memory order.  FIRST_PARM_OFFSET keeps the incoming
+     pointer at the original stack boundary after return relocation. */
+  if (current_function_varargs && cum < pdp10_regparm)
+    {
+      int i;
+      for (i = cum; i < pdp10_regparm; ++i)
+        emit_move_insn
+          (gen_rtx_MEM (SImode,
+                        plus_constant (virtual_incoming_args_rtx, i - cum)),
+           gen_rtx_REG (SImode, i + 1));
+      return (pdp10_regparm - cum) * UNITS_PER_WORD;
+    }
   return pretend_size;
 }
 
@@ -1998,8 +2022,13 @@ pdp10_asm_declare_object_name (stream, name, decl)
   /* If this is a scalar integer variable smaller than a word, justify
      it to the right-most addressable position inside a word.  */
   if (TREE_CODE (decl) == VAR_DECL
-      && TREE_CODE (TREE_TYPE (decl)) == INTEGER_TYPE
-      && (byte_size = TYPE_PRECISION (TREE_TYPE (decl))) < 36)
+      && (TREE_CODE (TREE_TYPE (decl)) == INTEGER_TYPE
+          || TREE_CODE (TREE_TYPE (decl)) == BOOLEAN_TYPE)
+      /* _Bool has one value bit, but occupies a full addressable byte.
+         Use its storage width, not its precision, for this padding. */
+      && (byte_size = (TREE_CODE (TREE_TYPE (decl)) == BOOLEAN_TYPE
+                       ? GET_MODE_BITSIZE (TYPE_MODE (TREE_TYPE (decl)))
+                       : TYPE_PRECISION (TREE_TYPE (decl)))) < 36)
     {
       int pad = 36 - byte_size - 36 % byte_size;
       pdp10_output_byte (stream, const0_rtx, pad);
@@ -5787,33 +5816,105 @@ pdp10_build_va_list_type ()
   return build_pointer_type (integer_type_node);
 }
 
+/* A native word pointer occupies at most the low 30 bits.  A legacy
+   va_list uses the remaining six bits while register slots remain:
+
+     bit 35       : register phase (sign bit)
+     bits 34..33  : remaining register slots minus one (0..3)
+     bits 32..30  : distance from saved AC4 to the next stack boundary
+     bits 29..0   : address of saved AC4 (low 18 bits on local CPUs)
+
+   The canonical ABI has exactly four argument registers.  If N of them
+   are homed, the initial distance is N-1 plus the number of named
+   stack words.  While slots remain, even stack-only arguments consume
+   cumulative register slots, so the distance cannot exceed six.  When
+   all four slots have been accounted for, the value becomes an ordinary
+   descending stack cursor.  ANSI va_start always makes that ordinary
+   cursor.  The one-word representation retains by-value va_copy and
+   permits a legacy list to be passed to an ordinary va_list consumer.
+
+   The caller ABI is unchanged.  Never dereference a tagged pointer;
+   the tag is private to the builtins. */
+#define PDP10_VA_TAG (HWINT (1) << 35)
+#define PDP10_VA_REG_STEP (HWINT (1) << 33)
+#define PDP10_VA_DISTANCE_STEP (HWINT (1) << 30)
+
+static rtx
+pdp10_va_binop (code, a, b)
+     enum rtx_code code;
+     rtx a, b;
+{
+  rtx result = expand_simple_binop (SImode, code, a, b, NULL_RTX, 1,
+                                    OPTAB_DIRECT);
+  if (!result)
+    abort ();
+  return result;
+}
+
+static void
+pdp10_va_assign (valist, value)
+     tree valist;
+     rtx value;
+{
+  tree t = build (MODIFY_EXPR, TREE_TYPE (valist), valist,
+                  make_tree (integer_type_node, value));
+  TREE_SIDE_EFFECTS (t) = 1;
+  expand_expr (t, const0_rtx, VOIDmode, EXPAND_NORMAL);
+}
+
+/* Only the C front end establishes this local, non-escaping proof. */
+static int
+pdp10_va_stack_local_p (valist)
+     tree valist;
+{
+  return c_language == clk_c && TREE_CODE (valist) == VAR_DECL
+    && DECL_CONTEXT (valist) == current_function_decl
+    && C_PDP10_VA_STACK_ONLY (valist);
+}
+
 void
 pdp10_expand_builtin_va_start (stdarg_p, valist, nextarg)
      int stdarg_p;
      tree valist;
      rtx nextarg;
 {
-  int offset = 0;
-  tree t;
+  int n = stdarg_p ? 0 : pdp10_regparm - current_function_args_info;
 
-  if (current_function_varargs)
-    /* When current_function_varargs goes away, remember that stdarg_p
-       is always true.  */
-    ;
-
-  if (!stdarg_p)
-    offset -= 1;
-
-  nextarg = plus_constant (nextarg, offset);
-  t = build (MODIFY_EXPR, TREE_TYPE (valist), valist,
-	     make_tree (integer_type_node, nextarg));
-  TREE_SIDE_EFFECTS (t) = 1;
-
-  expand_expr (t, const0_rtx, VOIDmode, EXPAND_NORMAL);
+  if (n > 0)
+    {
+      HOST_WIDE_INT named_words
+        = -INTVAL (current_function_arg_offset_rtx) / UNITS_PER_WORD;
+      HOST_WIDE_INT distance = n - 1 + named_words;
+      rtx base;
+      if (n > PDP10_DEFAULT_REGPARM || distance < 0 || distance > 7)
+        abort ();
+      base = pdp10_va_binop (PLUS, nextarg,
+                             GEN_INT (distance));
+      base = pdp10_va_binop (AND, base, GEN_INT (ADDRESS_MASK));
+      nextarg = pdp10_va_binop
+        (IOR, base, gen_int_mode (PDP10_VA_TAG
+                                 + (n - 1) * PDP10_VA_REG_STEP
+                                 + distance * PDP10_VA_DISTANCE_STEP,
+                                 SImode));
+    }
+  else
+    {
+      /* The old-style dummy is already included in the stack size.
+         va_arg decrements before reading, so undo exactly that slot. */
+      if (!stdarg_p)
+        nextarg = pdp10_va_binop (PLUS, nextarg, const1_rtx);
+      /* A proven private stack-only cursor is never interpreted as a
+         tagged word by another consumer.  Retain its old code path. */
+      if (!pdp10_va_stack_local_p (valist))
+        nextarg = pdp10_va_binop (AND, nextarg, GEN_INT (ADDRESS_MASK));
+    }
+  pdp10_va_assign (valist, nextarg);
 }
 
-rtx
-pdp10_expand_builtin_va_arg (valist, type)
+/* Existing direct stack lowering, used only when the complete local
+   cursor provenance proves that no register-phase value can reach it. */
+static rtx
+pdp10_expand_stack_va_arg (valist, type)
      tree valist, type;
 {
   tree addr_tree, t, type_size;
@@ -5873,7 +5974,160 @@ pdp10_expand_builtin_va_arg (valist, type)
 
   addr = expand_expr (addr_tree, NULL_RTX, Pmode, EXPAND_NORMAL);
   addr = copy_to_reg (addr);
+  if (!TARGET_EXTENDED && TYPE_MODE (type) == BLKmode)
+    addr = pdp10_va_binop (AND, addr, GEN_INT (ADDRESS_MASK));
 
+  return addr;
+}
+
+/* Expand a va_arg without changing the externally visible argument
+   convention.  The stack path is shared by ANSI lists and exhausted
+   legacy lists.  Within the saved register window only an argument
+   crossing the boundary needs a temporary: the stack contains its
+   leading words and the register area its trailing words. */
+rtx
+pdp10_expand_builtin_va_arg (valist, type)
+     tree valist, type;
+{
+  HOST_WIDE_INT size = int_size_in_bytes (type);
+  HOST_WIDE_INT align = PARM_BOUNDARY / BITS_PER_UNIT;
+  HOST_WIDE_INT rounded_size = size >= 0
+    ? ((size + align - 1) / align) * align : 0;
+  HOST_WIDE_INT nwords = rounded_size / UNITS_PER_WORD;
+  tree type_size = TYPE_SIZE_UNIT (TYPE_MAIN_VARIANT (type));
+  enum machine_mode mode = TYPE_MODE (type);
+  rtx old, words, base, remain, distance, stack, regaddr, next, addr;
+  rtx stack_path = gen_label_rtx ();
+  rtx end = gen_label_rtx ();
+  rtx exhausted = gen_label_rtx ();
+  int stack_only;
+
+  if (pdp10_va_stack_local_p (valist))
+    return pdp10_expand_stack_va_arg (valist, type);
+
+  if (type_size == NULL_TREE || TREE_OVERFLOW (type_size))
+    {
+      error ("va_arg requested an incomplete or invalid type");
+      return const0_rtx;
+    }
+
+  if (size >= 0)
+    words = GEN_INT (nwords);
+  else
+    {
+      tree bytes = convert (sizetype, type_size);
+      tree count = size_binop (TRUNC_DIV_EXPR,
+                               size_binop (PLUS_EXPR, bytes,
+                                           size_int (align - 1)),
+                               size_int (align));
+      words = expand_expr (count, NULL_RTX, SImode, EXPAND_NORMAL);
+      words = force_reg (SImode, words);
+    }
+
+  old = copy_to_reg (expand_expr (valist, NULL_RTX, Pmode, EXPAND_NORMAL));
+  next = gen_reg_rtx (Pmode);
+  addr = gen_reg_rtx (Pmode);
+  stack_only = size < 0 || mode == BLKmode
+    || MUST_PASS_IN_STACK (mode, type);
+
+  emit_cmp_and_jump_insns (old, const0_rtx, GE, NULL_RTX, SImode, 0,
+                           stack_path);
+
+  base = pdp10_va_binop (AND, old, GEN_INT (ADDRESS_MASK));
+  remain = pdp10_va_binop (LSHIFTRT, old, GEN_INT (33));
+  remain = pdp10_va_binop (AND, remain, GEN_INT (3));
+  remain = pdp10_va_binop (PLUS, remain, const1_rtx);
+  distance = pdp10_va_binop (LSHIFTRT, old, GEN_INT (30));
+  distance = pdp10_va_binop (AND, distance, GEN_INT (7));
+  stack = pdp10_va_binop (MINUS, base, distance);
+
+  if (stack_only)
+    {
+      /* BLKmode arguments occupy stack words even before the argument
+         register window is exhausted.  Skip the corresponding register
+         slots and consume the actual stack words. */
+      rtx after = pdp10_va_binop (MINUS, stack, words);
+      emit_move_insn (addr, after);
+      emit_move_insn (next, after);
+      emit_cmp_and_jump_insns (remain, words, LEU, NULL_RTX, SImode, 1,
+                               end);
+      /* At most three words can be consumed without exhaustion. */
+      emit_move_insn (next, pdp10_va_binop
+        (MINUS, old, pdp10_va_binop
+          (ASHIFT, words, GEN_INT (33))));
+      emit_move_insn (next, pdp10_va_binop
+        (PLUS, next, pdp10_va_binop (ASHIFT, words, GEN_INT (30))));
+      emit_jump (end);
+    }
+  else
+    {
+      rtx split = gen_label_rtx ();
+      /* Address of the first remaining register word. */
+      regaddr = pdp10_va_binop (MINUS, base, remain);
+      regaddr = pdp10_va_binop (PLUS, regaddr, const1_rtx);
+
+      if (nwords > 1)
+        emit_cmp_and_jump_insns (remain, words, LTU, NULL_RTX, SImode, 1,
+                                 split);
+
+      emit_move_insn (addr, regaddr);
+      emit_cmp_and_jump_insns (remain, words, EQ, NULL_RTX, SImode, 1,
+                               exhausted);
+      emit_move_insn (next, pdp10_va_binop
+                      (MINUS, old, gen_int_mode
+                       (nwords * PDP10_VA_REG_STEP, SImode)));
+      emit_jump (end);
+
+      emit_label (exhausted);
+      emit_move_insn (next, stack);
+      emit_jump (end);
+
+      if (nwords > 1)
+        {
+          int i, r;
+          rtx tmp;
+          emit_label (split);
+          /* Exactly nwords-remain words are in the caller's stack
+             area.  Copy the leading stack words followed by the
+             saved trailing words into a naturally aligned temporary.
+             The save area is immutable, including across va_copy. */
+          tmp = assign_stack_temp_for_type (mode, rounded_size, 0, type);
+          mark_temp_addr_taken (tmp);
+          for (r = 1; r < nwords && r <= PDP10_DEFAULT_REGPARM; ++r)
+            {
+              rtx other = gen_label_rtx ();
+              rtx start;
+              if (r + 1 < nwords && r < PDP10_DEFAULT_REGPARM)
+                emit_cmp_and_jump_insns (remain, GEN_INT (r), NE, NULL_RTX,
+                                         SImode, 1, other);
+              start = pdp10_va_binop (MINUS, stack, GEN_INT (nwords - r));
+              for (i = 0; i < nwords; ++i)
+                {
+                  rtx src = i < nwords-r
+                    ? plus_constant (start, i)
+                    : plus_constant (base, i - nwords + 1);
+                  rtx dst = plus_constant (XEXP (tmp, 0), i);
+                  emit_move_insn (gen_rtx_MEM (SImode, dst),
+                                  gen_rtx_MEM (SImode, src));
+                }
+              emit_move_insn (addr, XEXP (tmp, 0));
+              emit_move_insn (next, start);
+              emit_jump (end);
+              if (r + 1 < nwords && r < PDP10_DEFAULT_REGPARM)
+                emit_label (other);
+            }
+        }
+    }
+
+  emit_label (stack_path);
+  emit_move_insn (next, pdp10_va_binop (MINUS, old, words));
+  emit_move_insn (addr, next);
+
+  emit_label (end);
+  pdp10_va_assign (valist, next);
+
+  if (pdp10_pad_varargs_down_p (size))
+    addr = pdp10_va_binop (PLUS, addr, GEN_INT (rounded_size - size));
   return addr;
 }
 
@@ -8447,7 +8701,7 @@ pdp10_output_movhi (operands, sign_extend)
      The original short16 case likewise requires an exact LDB because
      HLRZ extracts 18 bits including two padding bits.  Preserve the
      P/S selector for both widths rather than guessing a halfword. */
-  if (!store && address && CONSTANT_P (address)
+  if ((!store || !TARGET_EXTENDED) && address && CONSTANT_P (address)
       && pdp10_const_word36_byte_pointer_p (address))
     {
       rtx base;
@@ -8458,13 +8712,15 @@ pdp10_output_movhi (operands, sign_extend)
           if (decode_ps ((int) ((encoded >> 24) & 07777), &pos, &size) == 0)
             {
               if (size == 16)
-                return "ldb %0,%1";
+                return store ? "dpb %1,%0" : "ldb %0,%1";
               if (size == 18 && (pos == 0 || pos == 18))
                 {
                   /* The native halves are aligned within the word:
                      choose HL or HR from the encoded P/S selector.
                      HRxE/HLxE sign-extend directly in one instruction;
                      the plain HImode load stays zero-extended.  */
+                  if (store)
+                    return pos == 0 ? "hrlm %1,%W0" : "hrrm %1,%W0";
                   if (pos == 0)
                     return sign_extend ? "hlre %0,%W1" : "hlrz %0,%W1";
                   return sign_extend ? "hrre %0,%W1" : "hrrz %0,%W1";
@@ -11867,11 +12123,19 @@ pdp10_block_copy_byte_pointer (address)
 {
   rtx pointer = gen_reg_rtx (Pmode);
 
-  emit_move_insn (pointer, address);
+  /* A local pushdown pointer carries a count in its left half.  A
+     frame-relative effective address must be materialized before it
+     can be used as a C pointer, even when the displacement is zero. */
+  if (pdp10_frame_address_p (address) && address_operand (address, Pmode))
+    emit_insn (gen_MOVEI (pointer, address));
+  else
+    emit_move_insn (pointer, address);
 
   if (!TARGET_EXTENDED)
     {
-      int known_word_address = GET_CODE (address) == SYMBOL_REF;
+      int known_word_address = GET_CODE (address) == SYMBOL_REF
+        || (pdp10_frame_address_p (address)
+            && address_operand (address, Pmode));
 
       /* The generic BLKmode expander also passes ordinary word addresses
          (including frame addresses and constant-pool labels) for packed
@@ -12278,6 +12542,15 @@ pdp10_continuous_record_p (type)
       if (INTEGRAL_TYPE_P (ft)
           && (TYPE_PRECISION (ft) == 16 || TYPE_PRECISION (ft) == 32))
         return 1;
+      /* A packed word field can cross a physical word boundary even
+         when the complete record occupies an integral number of words.
+         Such records use the continuous native-byte coordinates. */
+      if (pdp10_bytesize (ft) >= BITS_PER_WORD
+          && DECL_FIELD_OFFSET (field)
+          && host_integerp (DECL_FIELD_OFFSET (field), 1)
+          && host_integerp (DECL_FIELD_BIT_OFFSET (field), 1)
+          && int_bit_position (field) % BITS_PER_WORD)
+        return 1;
       if (TREE_CODE (ft) == RECORD_TYPE && pdp10_continuous_record_p (ft))
         return 1;
     }
@@ -12325,6 +12598,46 @@ pdp10_aligned_native_record_p (type)
         return 0;
     }
   return user_aligned;
+}
+
+/* Ordinary records with native scalar fields and arrays of such fields
+   have an exact layout in
+   nine-bit storage units.  Use the declared positions and extent, not
+   a separate byte-stream layout in constructors or address expansion.
+   Non-native widths, bitfields and nested records still need their
+   specialized constructor paths.  */
+int
+pdp10_native_scalar_record_p (type)
+     tree type;
+{
+  tree field;
+  if (TREE_CODE (type) != RECORD_TYPE || TYPE_PACKED (type))
+    return 0;
+  for (field = TYPE_FIELDS (type); field; field = TREE_CHAIN (field))
+    {
+      tree ft;
+      int width;
+      if (TREE_CODE (field) != FIELD_DECL)
+        continue;
+      ft = TREE_TYPE (field);
+      while (TREE_CODE (ft) == ARRAY_TYPE)
+        ft = TREE_TYPE (ft);
+      if (!INTEGRAL_TYPE_P (ft) || DECL_BIT_FIELD (field)
+          || DECL_PACKED (field) || !DECL_SIZE (field)
+          || !host_integerp (DECL_SIZE (field), 1)
+          || !DECL_FIELD_OFFSET (field)
+          || !host_integerp (DECL_FIELD_OFFSET (field), 1)
+          || !host_integerp (DECL_FIELD_BIT_OFFSET (field), 1))
+        return 0;
+      width = pdp10_bytesize (ft);
+      if ((width != 9 && width != 18 && width != 36)
+          || (TREE_CODE (TREE_TYPE (field)) == ARRAY_TYPE
+              ? tree_low_cst (DECL_SIZE (field), 1) % width
+              : tree_low_cst (DECL_SIZE (field), 1) != width)
+          || int_bit_position (field) % width)
+        return 0;
+    }
+  return 1;
 }
 
 int
@@ -15640,7 +15953,13 @@ pdp10_initializer_record_field_bitpos (type, wanted, bitposp)
   if (TREE_CODE (type) != RECORD_TYPE)
     return 0;
 
-  if (pdp10_aligned_native_record_p (type))
+  /* Array fields are laid out as complete objects, including alignment
+     after a preceding run of unlike narrow scalar types.  Direct
+     ARRAY_REF loads and stores use the declared field coordinate;
+     counting the preceding scalar payload widths loses that padding. */
+  if (TREE_CODE (TREE_TYPE (wanted)) == ARRAY_TYPE
+      || pdp10_aligned_native_record_p (type)
+      || pdp10_native_scalar_record_p (type))
     {
       *bitposp = int_bit_position (wanted);
       return 1;
@@ -16203,6 +16522,7 @@ pdp10_initializer_byte_pointer (exp)
 
   if (TREE_CODE (object) == ARRAY_REF
       && TREE_CODE (TREE_OPERAND (object, 0)) == COMPONENT_REF
+      && TYPE_PACKED (TREE_TYPE (TREE_OPERAND (TREE_OPERAND (object, 0), 0)))
       && (bitpos % BITS_PER_UNIT) != 0)
     logical_bitptr = 1;
 
@@ -16608,6 +16928,18 @@ pdp10_dynamic_addr_expr_byte_pointer (exp, bytesize)
       dyn_index = index;
       dyn_elem_type = TREE_TYPE (object);
       dyn_index_scale = 1;
+      /* A record element can occupy several physical words even when
+         its ABI pointer is a native subword pointer.  Its array index
+         advances by the complete declared record extent, not one byte. */
+      if (TREE_CODE (dyn_elem_type) == RECORD_TYPE
+          && !TYPE_PACKED (dyn_elem_type))
+        {
+          pdp10_word36 stride;
+          if (!pdp10_initializer_type_bitsize (dyn_elem_type, &stride)
+              || stride % (pdp10_word36) bytesize)
+            return NULL_RTX;
+          dyn_index_scale = stride / bytesize;
+        }
     }
   else if (!pdp10_dynamic_ref_base_bitpos (object, &base_tree, &bitpos))
     return NULL_RTX;
@@ -16708,9 +17040,11 @@ pdp10_dynamic_addr_expr_byte_pointer (exp, bytesize)
   byte_pos = bitpos % BITS_PER_WORD;
 
   if (((TREE_CODE (object) == ARRAY_REF
-        && TREE_CODE (TREE_OPERAND (object, 0)) == COMPONENT_REF)
+        && TREE_CODE (TREE_OPERAND (object, 0)) == COMPONENT_REF
+        && TYPE_PACKED (TREE_TYPE (TREE_OPERAND (TREE_OPERAND (object, 0), 0))))
        || (TREE_CODE (object) == COMPONENT_REF
-           && TREE_CODE (TREE_TYPE (object)) == ARRAY_TYPE))
+           && TREE_CODE (TREE_TYPE (object)) == ARRAY_TYPE
+           && TYPE_PACKED (TREE_TYPE (TREE_OPERAND (object, 0)))))
       && (bitpos % BITS_PER_UNIT) != 0)
     logical_bitptr = 1;
 
@@ -18039,21 +18373,26 @@ pdp10_convert_ptr (exp, op0, target, from, to, not_null)
   return op0;
 }
 
-/* Lower native record subobjects in the extended address model.  The
+/* Lower native record subobjects in the local or extended address model.  The
    selector belongs to the selected element, while every array stride
    comes from the declared layout.  In particular, a dynamic record
    index and a dynamic member-array index must both survive lowering.
    Return NULL before evaluating operands for unsupported layouts.  */
 rtx
-pdp10_global_native_ref_address (object)
+pdp10_native_ref_address (object)
      tree object;
 {
-  tree t = object, type = TREE_TYPE (object), count = NULL_TREE;
+  tree t = object, type = TREE_TYPE (object), count = NULL_TREE, words = NULL_TREE;
   HOST_WIDE_INT pos = 0;
-  int width, from, record = 0;
+  int width, from, record = 0, indexed_record = 0;
   rtx ptr;
 
-  if (!TARGET_EXTENDED)
+  /* The local single-index forms already have specialized lowerings.
+     Use this coordinate walk for a scalar array member of an indexed
+     ordinary record, including address-taking. */
+  if (!TARGET_EXTENDED
+      && (TREE_CODE (object) != ARRAY_REF
+          || TREE_CODE (TREE_OPERAND (object, 0)) != COMPONENT_REF))
     return NULL_RTX;
   width = pdp10_bytesize (type);
   if (width != 9 && width != 18)
@@ -18103,12 +18442,26 @@ pdp10_global_native_ref_address (object)
                                         convert (sizetype, low));
               delta = size_binop (MULT_EXPR, delta,
                          convert (TREE_TYPE (delta), size_int (stride / width)));
-              count = count ? size_binop (PLUS_EXPR, count, delta) : delta;
+              if (!TARGET_EXTENDED && TREE_CODE (TREE_TYPE (t)) == RECORD_TYPE)
+                {
+                  if (stride % BITS_PER_WORD || TYPE_PACKED (TREE_TYPE (t)))
+                    return NULL_RTX;
+                  indexed_record = 1;
+                  /* A whole-record stride changes Y, not the selector. */
+                  delta = size_diffop (convert (sizetype, index),
+                                        convert (sizetype, low));
+                  delta = size_binop (MULT_EXPR, delta,
+                            convert (TREE_TYPE (delta), size_int (stride / BITS_PER_WORD)));
+                  words = words ? size_binop (PLUS_EXPR, words, delta) : delta;
+                }
+              else
+                count = count ? size_binop (PLUS_EXPR, count, delta) : delta;
             }
         }
       t = parent;
     }
-  if (!record || pos < 0 || pos % width
+  if ((!TARGET_EXTENDED && !indexed_record)
+      || !record || pos < 0 || pos % width
       || (TREE_CODE (t) != VAR_DECL && TREE_CODE (t) != PARM_DECL
           && TREE_CODE (t) != INDIRECT_REF))
     return NULL_RTX;
@@ -18131,14 +18484,16 @@ pdp10_global_native_ref_address (object)
       rtx mem = expand_expr (t, NULL_RTX, VOIDmode, EXPAND_CONST_ADDRESS);
       rtx addr, base;
       pdp10_word36 encoded;
-      int selector = ps_base_for_bytesize (width) + (pos % BITS_PER_WORD) / width;
+      int selector = TARGET_EXTENDED
+        ? ps_base_for_bytesize (width) + (pos % BITS_PER_WORD) / width
+        : ((BITS_PER_WORD - pos % BITS_PER_WORD - width) << 6) + width;
       if (GET_CODE (mem) != MEM)
         return NULL_RTX;
       addr = XEXP (mem, 0);
       if (pdp10_decompose_symbolic_word36 (addr, &base, &encoded)
           && base != NULL_RTX)
         {
-          encoded = (((pdp10_word36) selector) << 30)
+          encoded = (((pdp10_word36) selector) << (TARGET_EXTENDED ? 30 : 24))
             | ((encoded + pos / BITS_PER_WORD) & ADDRESS_MASK);
           ptr = pdp10_plus_constant_word36 (base, encoded);
         }
@@ -18149,7 +18504,7 @@ pdp10_global_native_ref_address (object)
           addr = plus_constant (addr, pos / BITS_PER_WORD);
           ptr = gen_reg_rtx (Pmode);
           emit_insn (gen_MOVEI (ptr, addr));
-          emit_TLO (ptr, ptr, selector << 12);
+          emit_TLO (ptr, ptr, selector << (TARGET_EXTENDED ? 12 : 6));
         }
       pos = 0;
     }
@@ -18157,6 +18512,13 @@ pdp10_global_native_ref_address (object)
     {
       tree delta = convert (ssizetype, size_int (pos / width));
       count = count ? size_binop (PLUS_EXPR, count, delta) : delta;
+    }
+  if (words != NULL_TREE && !integer_zerop (words))
+    {
+      rtx inc = expand_expr (words, NULL_RTX, Pmode, EXPAND_NORMAL);
+      rtx result = gen_reg_rtx (Pmode);
+      emit_insn (gen_addsi3 (result, force_reg (Pmode, ptr), inc));
+      ptr = result;
     }
   if (count != NULL_TREE && !integer_zerop (count))
     {
@@ -18304,9 +18666,9 @@ pdp10_expand_ADDR_EXP (exp, type, target, ignore, mod)
       if (addr) return addr;
     }
 
-  if (TARGET_EXTENDED && !ignore && modifier != EXPAND_INITIALIZER)
+  if (!ignore && modifier != EXPAND_INITIALIZER)
     {
-      rtx addr = pdp10_global_native_ref_address (TREE_OPERAND (exp, 0));
+      rtx addr = pdp10_native_ref_address (TREE_OPERAND (exp, 0));
       if (addr != NULL_RTX)
         return addr;
     }

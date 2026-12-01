@@ -52,7 +52,8 @@
 #define DBL_MIN_EXP (-128)
    /* Minimum normalised double */
 #undef DBL_MIN
-#define DBL_MIN 1.469367938527859384e-39
+/* 2^-129, rounded from above to avoid an unnormalized minimum. */
+#define DBL_MIN 1.469367938527859384961e-39
    /* Minimum int x such that 10**x is a normalised double */
 #undef DBL_MIN_10_EXP
 #define DBL_MIN_10_EXP (-38)
@@ -116,7 +117,7 @@
 #define LDBL_MIN_EXP (-128)
    /* Minimum normalised long double */
 #undef LDBL_MIN
-#define LDBL_MIN 1.469367938527859384e-39L
+#define LDBL_MIN 1.469367938527859384961e-39L
    /* Minimum int x such that 10**x is a normalised long double */
 #undef LDBL_MIN_10_EXP
 #define LDBL_MIN_10_EXP (-38)

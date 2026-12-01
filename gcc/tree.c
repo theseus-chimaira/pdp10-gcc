@@ -590,6 +590,24 @@ build_string (len, str)
   return s;
 }
 
+#ifdef __PDP10_H__
+/* Read one literal element without interpreting target signedness. */
+unsigned HOST_WIDE_INT
+pdp10_string_element (str, index)
+     tree str;
+     HOST_WIDE_INT index;
+{
+  int unit = PDP10_STRING_HOST_UNIT (str);
+  const unsigned char *p
+    = (const unsigned char *) TREE_STRING_POINTER (str) + index * unit;
+  unsigned HOST_WIDE_INT value = 0;
+  while (unit--)
+    value = (value << 8) | *p++;
+  return value;
+}
+#endif
+
+
 /* Return a newly constructed COMPLEX_CST node whose value is
    specified by the real and imaginary parts REAL and IMAG.
    Both REAL and IMAG should be constant nodes.  TYPE, if specified,
@@ -3395,6 +3413,10 @@ simple_cst_equal (t1, t2)
       return REAL_VALUES_IDENTICAL (TREE_REAL_CST (t1), TREE_REAL_CST (t2));
 
     case STRING_CST:
+#ifdef __PDP10_H__
+      if (PDP10_STRING_HOST_UNIT (t1) != PDP10_STRING_HOST_UNIT (t2))
+        return 0;
+#endif
       return (TREE_STRING_LENGTH (t1) == TREE_STRING_LENGTH (t2)
 	      && ! memcmp (TREE_STRING_POINTER (t1), TREE_STRING_POINTER (t2),
 			 TREE_STRING_LENGTH (t1)));

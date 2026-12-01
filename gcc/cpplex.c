@@ -1605,7 +1605,19 @@ maybe_read_ucs (pfile, pstr, limit, pc)
 
   /* Only attempt to interpret a UCS for C++ and C99.  */
   if (! (CPP_OPTION (pfile, cplusplus) || CPP_OPTION (pfile, c99)))
-    return 1;
+    {
+#ifdef __PDP10_H__
+      /* The target GNU89 dialect accepts UCNs as a C99 extension.
+         Keep strict C89 mode unchanged. */
+      if (CPP_OPTION (pfile, lang) != CLK_GNUC89)
+        return 1;
+      if (CPP_PEDANTIC (pfile))
+        cpp_error (pfile, DL_PEDWARN,
+                   "universal-character-name is a C99 extension");
+#else
+      return 1;
+#endif
+    }
 
   if (CPP_WTRADITIONAL (pfile))
     cpp_error (pfile, DL_WARNING,
@@ -1665,7 +1677,7 @@ maybe_read_ucs (pfile, pstr, limit, pc)
    destination type (char or wchar_t).
 
    Handles all relevant diagnostics.  */
-unsigned int
+unsigned HOST_WIDE_INT
 cpp_parse_escape (pfile, pstr, limit, mask)
      cpp_reader *pfile;
      const unsigned char **pstr;
@@ -1674,7 +1686,7 @@ cpp_parse_escape (pfile, pstr, limit, mask)
 {
   int unknown = 0;
   const unsigned char *str = *pstr;
-  unsigned int c = *str++;
+  unsigned HOST_WIDE_INT c = *str++;
 
   switch (c)
     {
@@ -1702,12 +1714,16 @@ cpp_parse_escape (pfile, pstr, limit, mask)
     case 'e': case 'E':
       if (CPP_PEDANTIC (pfile))
 	cpp_error (pfile, DL_PEDWARN,
-		   "non-ISO-standard escape sequence, '\\%c'", c);
+		   "non-ISO-standard escape sequence, '\\%c'", (int) c);
       c = TARGET_ESC;
       break;
       
     case 'u': case 'U':
-      unknown = maybe_read_ucs (pfile, &str, limit, &c);
+      {
+        unsigned int ucs = (unsigned int) c;
+        unknown = maybe_read_ucs (pfile, &str, limit, &ucs);
+        c = ucs;
+      }
       break;
 
     case 'x':
@@ -1716,7 +1732,7 @@ cpp_parse_escape (pfile, pstr, limit, mask)
 		   "the meaning of '\\x' is different in traditional C");
 
 	{
-	  unsigned int i = 0, overflow = 0;
+	  unsigned HOST_WIDE_INT i = 0, overflow = 0;
 	  int digits_found = 0;
 
 	  while (str < limit)
@@ -1777,9 +1793,9 @@ cpp_parse_escape (pfile, pstr, limit, mask)
   if (unknown)
     {
       if (ISGRAPH (c))
-	cpp_error (pfile, DL_PEDWARN, "unknown escape sequence '\\%c'", c);
+	cpp_error (pfile, DL_PEDWARN, "unknown escape sequence '\\%c'", (int) c);
       else
-	cpp_error (pfile, DL_PEDWARN, "unknown escape sequence: '\\%03o'", c);
+	cpp_error (pfile, DL_PEDWARN, "unknown escape sequence: '\\%03o'", (unsigned int) c);
     }
 
   if (c > mask)
@@ -1810,7 +1826,8 @@ cpp_interpret_charconst (pfile, token, warn_multi, pchars_seen)
   const unsigned char *str = token->val.str.text;
   const unsigned char *limit = str + token->val.str.len;
   unsigned int chars_seen = 0;
-  unsigned int width, max_chars, c;
+  unsigned int width, max_chars;
+  unsigned HOST_WIDE_INT c;
   unsigned HOST_WIDE_INT mask;
   HOST_WIDE_INT result = 0;
   bool unsigned_p;

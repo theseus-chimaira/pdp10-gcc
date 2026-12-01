@@ -585,12 +585,15 @@ sh "$FREESTANDING_SRC/build-stdio-archive-v3.sh" "$FREESTANDING_SRC" \
 sh "$FREESTANDING_SRC/build-heap-archive-v1.sh" "$FREESTANDING_SRC" \
     "$P10C_INSTALL_STAGE/libp10heap-arena-v1.a" \
     "$P10C_INSTALL_STAGE/p10heap-arena-v1.s"
+sh "$FREESTANDING_SRC/build-math-archive-v1.sh" "$FREESTANDING_SRC" \
+    "$P10C_INSTALL_STAGE"
 if [ "$INSTALL_WITH_PRIV" = yes ]; then
 	privileged_command mkdir -p "$FREESTANDING_DST" "$FREESTANDING_INCLUDE"
 	privileged_command cp "$FREESTANDING_SRC"/kcc-libc-*.s "$FREESTANDING_SRC/p10bytes-v2.s" "$FREESTANDING_DST/"
 	privileged_command cp "$P10C_INSTALL_STAGE/libp10c-v2.a" "$FREESTANDING_DST/"
 	privileged_command cp "$P10C_INSTALL_STAGE/libp10ctype-c-locale-v1.a" "$P10C_INSTALL_STAGE/libp10fp36-pdp6-v1.a" "$P10C_INSTALL_STAGE/libp10fp36-signed-df-pdp6-v1.a" "$FREESTANDING_DST/"
 	privileged_command cp "$P10C_INSTALL_STAGE/libp10heap-arena-v1.a" "$P10C_INSTALL_STAGE/p10heap-arena-v1.s" "$FREESTANDING_DST/"
+	privileged_command cp "$P10C_INSTALL_STAGE/libp10math-v1.a" "$P10C_INSTALL_STAGE"/p10math-*-v1.s "$FREESTANDING_DST/"
 	privileged_command cp "$P10C_INSTALL_STAGE/libp10stdio-v1.a" "$FREESTANDING_DST/"
 	privileged_command cp "$P10C_INSTALL_STAGE/p10stdio-format-v1.s" "$FREESTANDING_DST/"
 	privileged_command cp "$P10C_INSTALL_STAGE/libp10stdio-v2.a" "$P10C_INSTALL_STAGE/libp10stdio-daimos-v1.a" "$P10C_INSTALL_STAGE/libp10stdio-v3.a" "$FREESTANDING_DST/"
@@ -599,12 +602,14 @@ if [ "$INSTALL_WITH_PRIV" = yes ]; then
 	privileged_command cp "$FREESTANDING_SRC/include/stdio.h" "$FREESTANDING_INCLUDE/"
 	privileged_command cp "$FREESTANDING_SRC/include/p10stdio-daimos-v1.h" "$FREESTANDING_INCLUDE/"
 	privileged_command cp "$FREESTANDING_SRC/include/p10heap-arena-v1.h" "$FREESTANDING_INCLUDE/"
+	privileged_command cp "$FREESTANDING_SRC/include/math.h" "$FREESTANDING_SRC/include/errno.h" "$FREESTANDING_INCLUDE/"
 else
 	mkdir -p "$FREESTANDING_DST" "$FREESTANDING_INCLUDE"
 	cp "$FREESTANDING_SRC"/kcc-libc-*.s "$FREESTANDING_SRC/p10bytes-v2.s" "$FREESTANDING_DST/"
 	cp "$P10C_INSTALL_STAGE/libp10c-v2.a" "$FREESTANDING_DST/"
 	cp "$P10C_INSTALL_STAGE/libp10ctype-c-locale-v1.a" "$P10C_INSTALL_STAGE/libp10fp36-pdp6-v1.a" "$P10C_INSTALL_STAGE/libp10fp36-signed-df-pdp6-v1.a" "$FREESTANDING_DST/"
 	cp "$P10C_INSTALL_STAGE/libp10heap-arena-v1.a" "$P10C_INSTALL_STAGE/p10heap-arena-v1.s" "$FREESTANDING_DST/"
+	cp "$P10C_INSTALL_STAGE/libp10math-v1.a" "$P10C_INSTALL_STAGE"/p10math-*-v1.s "$FREESTANDING_DST/"
 	cp "$P10C_INSTALL_STAGE/libp10stdio-v1.a" "$FREESTANDING_DST/"
 	cp "$P10C_INSTALL_STAGE/p10stdio-format-v1.s" "$FREESTANDING_DST/"
 	cp "$P10C_INSTALL_STAGE/libp10stdio-v2.a" "$P10C_INSTALL_STAGE/libp10stdio-daimos-v1.a" "$P10C_INSTALL_STAGE/libp10stdio-v3.a" "$FREESTANDING_DST/"
@@ -613,6 +618,7 @@ else
 	cp "$FREESTANDING_SRC/include/stdio.h" "$FREESTANDING_INCLUDE/"
 	cp "$FREESTANDING_SRC/include/p10stdio-daimos-v1.h" "$FREESTANDING_INCLUDE/"
 	cp "$FREESTANDING_SRC/include/p10heap-arena-v1.h" "$FREESTANDING_INCLUDE/"
+	cp "$FREESTANDING_SRC/include/math.h" "$FREESTANDING_SRC/include/errno.h" "$FREESTANDING_INCLUDE/"
 fi
 rm -r "$P10C_INSTALL_STAGE"
 

@@ -556,20 +556,6 @@ fname_decl (rid, id)
   return decl;
 }
 
-#ifdef __PDP10_H__
-/* Return the number of host bytes used to store one narrow STRING_CST
-   element.  This is normally one, but PDP-10 9-bit strings use two
-   host bytes per element so octal escapes in the range 0400..0777 are
-   not truncated by the host char type.  */
-
-static int
-pdp10_string_cst_unit_bytes (t)
-     tree t;
-{
-  return PDP10_STRING_CST_9BIT_P (t) ? 2 : 1;
-}
-#endif
-
 /* Given a chain of STRING_CST nodes,
    concatenate them into one STRING_CST
    and give it a suitable array-of-chars data type.  */
@@ -578,14 +564,67 @@ tree
 combine_strings (strings)
      tree strings;
 {
+#ifdef __PDP10_H__
+  tree value, t;
+  int nchars = 1, unit = 1, wide_flag = 0;
+  const int nchars_max = flag_isoc99 ? 4095 : 509;
+
+  if (TREE_CHAIN (strings))
+    {
+      char *p, *q;
+      /* Count logical characters, excluding each input terminator.
+         A mixed literal is wide if any constituent is wide.  */
+      for (t = strings; t; t = TREE_CHAIN (t))
+        {
+          int input_unit = PDP10_STRING_HOST_UNIT (t);
+          nchars += PDP10_STRING_ELEMENTS (t) - 1;
+          if (input_unit > unit)
+            unit = input_unit;
+          if (PDP10_STRING_WIDE_P (t))
+            wide_flag = 1;
+          if (C_ARTIFICIAL_STRING_P (t) && !in_system_header)
+            warning ("concatenation of string literals with __FUNCTION__ is deprecated.  This feature will be removed in future");
+        }
+
+      p = alloca (nchars * unit);
+      q = p;
+      for (t = strings; t; t = TREE_CHAIN (t))
+        {
+          int n = PDP10_STRING_ELEMENTS (t) - 1;
+          if (PDP10_STRING_HOST_UNIT (t) == unit)
+            {
+              memcpy (q, TREE_STRING_POINTER (t), n * unit);
+              q += n * unit;
+            }
+          else
+            {
+              int k;
+              for (k = 0; k < n; ++k)
+                {
+                  unsigned HOST_WIDE_INT c = pdp10_string_element (t, k);
+                  int b;
+                  for (b = unit - 1; b >= 0; --b)
+                    *q++ = (c >> (8 * b)) & 0377;
+                }
+            }
+        }
+      memset (q, 0, unit);
+      value = build_string (nchars * unit, p);
+      PDP10_STRING_WIDE_P (value) = wide_flag;
+      PDP10_STRING_CST_9BIT_P (value) = unit == 2;
+    }
+  else
+    {
+      value = strings;
+      wide_flag = PDP10_STRING_WIDE_P (value);
+      nchars = PDP10_STRING_ELEMENTS (value);
+    }
+#else
   tree value, t;
   int length = 1;
   int wide_length = 0;
   int wide_flag = 0;
   int wchar_bytes = TYPE_PRECISION (wchar_type_node) / BITS_PER_UNIT;
-#ifdef __PDP10_H__
-  int narrow_bytes = 1;
-#endif
   int nchars;
   const int nchars_max = flag_isoc99 ? 4095 : 509;
 
@@ -594,10 +633,6 @@ combine_strings (strings)
       /* More than one in the chain, so concatenate.  */
       char *p, *q;
 
-#ifdef __PDP10_H__
-      narrow_bytes = pdp10_string_cst_unit_bytes (strings);
-      length = narrow_bytes;
-#endif
 
       /* Don't include the \0 at the end of each substring,
 	 except for the last one.
@@ -611,12 +646,7 @@ combine_strings (strings)
 	    }
 	  else
 	    {
-#ifdef __PDP10_H__
-	      length += (TREE_STRING_LENGTH (t)
-			 - pdp10_string_cst_unit_bytes (t));
-#else
 	      length += (TREE_STRING_LENGTH (t) - 1);
-#endif
 	      if (C_ARTIFICIAL_STRING_P (t) && !in_system_header)
 		warning ("concatenation of string literals with __FUNCTION__ is deprecated.  This feature will be removed in future"); 
 	    }
@@ -639,11 +669,7 @@ combine_strings (strings)
 	  int len = (TREE_STRING_LENGTH (t)
 		     - ((TREE_TYPE (t) == wchar_array_type_node)
 			? wchar_bytes
-#ifdef __PDP10_H__
-			: pdp10_string_cst_unit_bytes (t)
-#else
 			: 1
-#endif
 			));
 	  if ((TREE_TYPE (t) == wchar_array_type_node) == wide_flag)
 	    {
@@ -653,27 +679,11 @@ combine_strings (strings)
 	  else
 	    {
 	      int i, j;
-#ifdef __PDP10_H__
-	      int unit = pdp10_string_cst_unit_bytes (t);
-#endif
 	      for (i = 0; i < len;
-#ifdef __PDP10_H__
-		   i += unit
-#else
 		   i++
-#endif
 		   )
 		{
-#ifdef __PDP10_H__
-		  int ch;
-		  if (unit == 2)
-		    ch = (((unsigned char) TREE_STRING_POINTER (t)[i]) << 8)
-		      | ((unsigned char) TREE_STRING_POINTER (t)[i + 1]);
-		  else
-		    ch = (unsigned char) TREE_STRING_POINTER (t)[i];
-#else
 		  int ch = (unsigned char) TREE_STRING_POINTER (t)[i];
-#endif
 		  if (BYTES_BIG_ENDIAN)
 		    {
 		      for (j=0; j<(WCHAR_TYPE_SIZE / BITS_PER_UNIT)-1; j++)
@@ -697,18 +707,10 @@ combine_strings (strings)
 	}
       else
 	{
-#ifdef __PDP10_H__
-	  memset (q, 0, narrow_bytes);
-#else
 	  *q = 0;
-#endif
 	}
 
       value = build_string (length, p);
-#ifdef __PDP10_H__
-      if (!wide_flag && narrow_bytes == 2)
-	PDP10_STRING_CST_9BIT_P (value) = 1;
-#endif
     }
   else
     {
@@ -716,17 +718,11 @@ combine_strings (strings)
       length = TREE_STRING_LENGTH (value);
       if (TREE_TYPE (value) == wchar_array_type_node)
 	wide_flag = 1;
-#ifdef __PDP10_H__
-      else
-	narrow_bytes = pdp10_string_cst_unit_bytes (value);
-#endif
     }
 
   /* Compute the number of elements, for the array type.  */
-#ifdef __PDP10_H__
-  nchars = wide_flag ? length / wchar_bytes : length / narrow_bytes;
-#else
   nchars = wide_flag ? length / wchar_bytes : length;
+
 #endif
 
   if (pedantic && nchars - 1 > nchars_max && c_language == clk_c)
@@ -744,7 +740,7 @@ combine_strings (strings)
 			      1, 0);
 
       /* PDP-10: string constants may have 7-bit bytes.  */
-      if (pdp10_string_literal_byte_size == 7)
+      if (!wide_flag && pdp10_string_literal_byte_size == 7)
 	elements = build_type_variant (pdp10_char7_unsigned_type_node, 1, 0);
 
       TREE_TYPE (value)

@@ -224,6 +224,9 @@ struct binding_level
        not including any forward-decls in the parmlist.
        This is so we can put the parms in proper order for assign_parms.  */
     tree parm_order;
+
+    /* Serial of the latest variably modified identifier declared here.  */
+    unsigned long vm_decl_serial;
   };
 
 #define NULL_BINDING_LEVEL (struct binding_level *) NULL
@@ -246,7 +249,53 @@ static struct binding_level *global_binding_level;
 
 static struct binding_level clear_binding_level
   = {NULL, NULL, NULL, NULL, NULL, NULL_BINDING_LEVEL, 0, 0, 0, 0, 0, 0,
-     NULL};
+     NULL, 0};
+
+/* A serial is assigned only to declarations of variably modified
+   identifiers.  Popping a binding level removes its serial from the
+   active scope; reusing that level clears it.  */
+static unsigned long vm_decl_serial;
+
+/* Record the declaration frontier at entry to a switch statement.  */
+unsigned long
+c_vm_scope_snapshot ()
+{
+  return vm_decl_serial;
+}
+
+/* True if an active scope contains a variably modified declaration
+   introduced after the switch was entered (C99 6.8.4.2).  */
+int
+c_vm_scope_entered (serial)
+     unsigned long serial;
+{
+  struct binding_level *level;
+
+  for (level = current_binding_level; level; level = level->level_chain)
+    if (level->vm_decl_serial > serial)
+      return 1;
+  return 0;
+}
+
+/* A typedef or a pointer to a VLA can be variably modified even when
+   the object itself has a constant size.  Follow derived types instead
+   of relying on the size of the outermost object.  */
+static int
+c_vm_type_p (type)
+     tree type;
+{
+  while (type && type != error_mark_node)
+    {
+      if (C_TYPE_VARIABLE_SIZE (type))
+        return 1;
+      if (TREE_CODE (type) != ARRAY_TYPE
+          && TREE_CODE (type) != POINTER_TYPE
+          && TREE_CODE (type) != FUNCTION_TYPE)
+        break;
+      type = TREE_TYPE (type);
+    }
+  return 0;
+}
 
 /* Nonzero means unconditionally make a BLOCK for the next level pushed.  */
 
@@ -2056,6 +2105,12 @@ pushdecl (x)
   tree name = DECL_NAME (x);
   struct binding_level *b = current_binding_level;
 
+  if (name && b != global_binding_level
+      && ((TREE_CODE (x) == VAR_DECL
+           && (C_DECL_VARIABLE_SIZE (x) || c_vm_type_p (TREE_TYPE (x))))
+          || (TREE_CODE (x) == TYPE_DECL && c_vm_type_p (TREE_TYPE (x)))))
+    b->vm_decl_serial = ++vm_decl_serial;
+
   /* Functions need the lang_decl data.  */
   if (TREE_CODE (x) == FUNCTION_DECL && ! DECL_LANG_SPECIFIC (x))
     DECL_LANG_SPECIFIC (x) = (struct lang_decl *)
@@ -3730,10 +3785,14 @@ complete_array_type (type, initial_value, do_default)
 	 one less than the size.  */
       if (TREE_CODE (initial_value) == STRING_CST)
 	{
+#ifdef __PDP10_H__
+          maxindex = build_int_2 (PDP10_STRING_ELEMENTS (initial_value) - 1, 0);
+#else
 	  int eltsize
 	    = int_size_in_bytes (TREE_TYPE (TREE_TYPE (initial_value)));
 	  maxindex = build_int_2 ((TREE_STRING_LENGTH (initial_value)
 				   / eltsize) - 1, 0);
+#endif
 	}
       else if (TREE_CODE (initial_value) == CONSTRUCTOR)
 	{
@@ -6741,6 +6800,163 @@ c_expand_deferred_function (fndecl)
    function.  If can_defer_p is zero, we won't attempt to defer the
    generation of RTL.  */
 
+#ifdef __PDP10_H__
+/* Prove that a local cursor cannot hold a legacy register-phase value.
+   A direct start/end and va_arg are the only allowed references.  Any
+   copy, assignment, escaped address or unknown use falls back to the
+   general target lowering.  This is deliberately a whole-tree proof,
+   not a dependence on statement order or the enclosing function type.
+   Run after inlining so newly introduced uses are included. */
+struct pdp10_va_proof
+{
+  tree decl;
+  int legacy_stack_only;
+  int starts;
+};
+
+static tree
+pdp10_va_proof_use (tp, walk_subtrees, data)
+     tree *tp;
+     int *walk_subtrees;
+     void *data;
+{
+  struct pdp10_va_proof *proof = (struct pdp10_va_proof *) data;
+  tree t = *tp;
+
+  if (t == proof->decl)
+    return t;
+
+  if (TREE_CODE (t) == DECL_STMT)
+    {
+      tree decl = DECL_STMT_DECL (t);
+      if (decl == proof->decl)
+        {
+          if (DECL_INITIAL (decl))
+            return t;
+          *walk_subtrees = 0;
+          return NULL_TREE;
+        }
+      /* A nested function can access the enclosing automatic object
+         without an explicit address expression in this statement tree. */
+      if (decl && TREE_CODE (decl) == FUNCTION_DECL
+          && DECL_SAVED_TREE (decl)
+          && decl_function_context (decl) == current_function_decl)
+        return t;
+    }
+
+  if (TREE_CODE (t) == VA_ARG_EXPR
+      && TREE_OPERAND (t, 0) == proof->decl)
+    {
+      if (!TYPE_SIZE_UNIT (TREE_TYPE (t))
+          || TREE_CODE (TYPE_SIZE_UNIT (TREE_TYPE (t))) != INTEGER_CST)
+        return t;
+      *walk_subtrees = 0;
+      return NULL_TREE;
+    }
+
+  if (TREE_CODE (t) == CALL_EXPR)
+    {
+      tree fn = get_callee_fndecl (t);
+      tree args = TREE_OPERAND (t, 1);
+      if (fn && args && DECL_BUILT_IN_CLASS (fn) == BUILT_IN_NORMAL)
+        {
+          enum built_in_function code = DECL_FUNCTION_CODE (fn);
+          if (code == BUILT_IN_STDARG_START || code == BUILT_IN_VA_END
+              || (code == BUILT_IN_VARARGS_START && proof->legacy_stack_only))
+            {
+              tree arg = TREE_VALUE (args);
+              STRIP_NOPS (arg);
+              if (TREE_CODE (arg) == ADDR_EXPR)
+                arg = TREE_OPERAND (arg, 0);
+              if (arg == proof->decl)
+                {
+                  tree bad = walk_tree_without_duplicates
+                    (&TREE_CHAIN (args), pdp10_va_proof_use, proof);
+                  if (bad)
+                    return bad;
+                  if (code != BUILT_IN_VA_END)
+                    ++proof->starts;
+                  *walk_subtrees = 0;
+                  return NULL_TREE;
+                }
+            }
+        }
+    }
+
+  /* References are leaves.  Declaration initializers and sizes are
+     walked separately by walk_tree for DECL_STMT nodes. */
+  if (DECL_P (t))
+    *walk_subtrees = 0;
+  return NULL_TREE;
+}
+
+static tree
+pdp10_va_clear_proof (tp, walk_subtrees, data)
+     tree *tp;
+     int *walk_subtrees;
+     void *data;
+{
+  tree t = *tp;
+  if (TREE_CODE (t) == VAR_DECL && DECL_CONTEXT (t) == (tree) data)
+    {
+      C_PDP10_VA_SCANNED (t) = 0;
+      C_PDP10_VA_STACK_ONLY (t) = 0;
+    }
+  if (DECL_P (t))
+    *walk_subtrees = 0;
+  return NULL_TREE;
+}
+
+static tree
+pdp10_va_classify_use (tp, walk_subtrees, data)
+     tree *tp;
+     int *walk_subtrees;
+     void *data;
+{
+  tree t = *tp;
+  tree decl;
+  struct pdp10_va_proof proof;
+
+  if (DECL_P (t))
+    *walk_subtrees = 0;
+  if (TREE_CODE (t) != VA_ARG_EXPR)
+    return NULL_TREE;
+
+  decl = TREE_OPERAND (t, 0);
+  if (TREE_CODE (decl) != VAR_DECL
+      || DECL_CONTEXT (decl) != (tree) data
+      || TREE_STATIC (decl) || DECL_EXTERNAL (decl)
+      || TREE_THIS_VOLATILE (decl) || DECL_NONLOCAL (decl)
+      || C_PDP10_VA_SCANNED (decl)
+      || TYPE_MAIN_VARIANT (TREE_TYPE (decl))
+         != TYPE_MAIN_VARIANT (va_list_type_node))
+    return NULL_TREE;
+
+  C_PDP10_VA_SCANNED (decl) = 1;
+  proof.decl = decl;
+  proof.legacy_stack_only = current_function_varargs
+    && current_function_args_info >= pdp10_regparm;
+  proof.starts = 0;
+
+  if (!walk_tree_without_duplicates (&DECL_SAVED_TREE ((tree) data),
+                                     pdp10_va_proof_use, &proof)
+      && proof.starts)
+    C_PDP10_VA_STACK_ONLY (decl) = 1;
+  return NULL_TREE;
+}
+
+static void
+pdp10_classify_va_lists (fndecl)
+     tree fndecl;
+{
+  walk_tree_without_duplicates (&DECL_SAVED_TREE (fndecl),
+                                pdp10_va_clear_proof, fndecl);
+  if (current_function_stdarg || current_function_varargs)
+    walk_tree_without_duplicates (&DECL_SAVED_TREE (fndecl),
+                                  pdp10_va_classify_use, fndecl);
+}
+#endif
+
 static void
 c_expand_body (fndecl, nested_p, can_defer_p)
      tree fndecl;
@@ -6819,6 +7035,9 @@ c_expand_body (fndecl, nested_p, can_defer_p)
     expand_main_function ();
 
   /* Generate the RTL for this function.  */
+#ifdef __PDP10_H__
+  pdp10_classify_va_lists (fndecl);
+#endif
   expand_stmt (DECL_SAVED_TREE (fndecl));
   if (uninlinable)
     {

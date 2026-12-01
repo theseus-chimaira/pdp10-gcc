@@ -1658,7 +1658,13 @@ compute_argument_addresses (args, argblock, num_actuals)
 	    addr = plus_constant (arg_reg, INTVAL (offset)
 				  / (UNITS_PER_WORD / REAL_UNITS_PER_WORD));
 	  else
-	    addr = gen_rtx_PLUS (Pmode, arg_reg, offset);
+	    {
+#ifdef __PDP10_H__
+      offset = expand_simple_binop (Pmode, ASHIFTRT, offset,
+                                  GEN_INT (2), NULL_RTX, 0, OPTAB_DIRECT);
+#endif
+      addr = gen_rtx_PLUS (Pmode, arg_reg, offset);
+    }
 
 	  /* PDP-10.  */
 	  addr = plus_constant (addr, arg_offset
@@ -1672,7 +1678,13 @@ compute_argument_addresses (args, argblock, num_actuals)
 	    addr = plus_constant (arg_reg, INTVAL (slot_offset)
 				  / (UNITS_PER_WORD / REAL_UNITS_PER_WORD));
 	  else
-	    addr = gen_rtx_PLUS (Pmode, arg_reg, slot_offset);
+	    {
+#ifdef __PDP10_H__
+      slot_offset = expand_simple_binop (Pmode, ASHIFTRT, slot_offset,
+                                  GEN_INT (2), NULL_RTX, 0, OPTAB_DIRECT);
+#endif
+      addr = gen_rtx_PLUS (Pmode, arg_reg, slot_offset);
+    }
 
 	  /* PDP-10.  */
 	  addr = plus_constant (addr, arg_offset
@@ -2779,7 +2791,22 @@ expand_call (exp, target, ignore)
 	      old_stack_arg_under_construction = stack_arg_under_construction;
 	      stack_arg_under_construction = 0;
 	    }
-	  argblock = push_block (ARGS_SIZE_RTX (adjusted_args_size), 0, 0);
+	#ifdef __PDP10_H__
+          /* The PDP-10 pushdown stack grows upward but arguments grow
+             downward from SP+1.  Reserve the rounded area in words
+             and use its high boundary, not the generic low address. */
+          {
+            rtx units = ARGS_SIZE_RTX (adjusted_args_size);
+            rtx words = expand_simple_binop (Pmode, LSHIFTRT, units,
+                                             GEN_INT (2), NULL_RTX, 1,
+                                             OPTAB_DIRECT);
+            emit_insn (pdp10_gen_stack_adjust (words));
+            argblock = gen_reg_rtx (Pmode);
+            emit_insn (gen_MOVEI (argblock, virtual_outgoing_args_rtx));
+          }
+#else
+  argblock = push_block (ARGS_SIZE_RTX (adjusted_args_size), 0, 0);
+#endif
 	}
       else
 	{

@@ -1821,6 +1821,10 @@ operand_equal_p (arg0, arg1, only_const)
 				    only_const));
 
       case STRING_CST:
+#ifdef __PDP10_H__
+      if (PDP10_STRING_HOST_UNIT (arg0) != PDP10_STRING_HOST_UNIT (arg1))
+        return 0;
+#endif
 	return (TREE_STRING_LENGTH (arg0) == TREE_STRING_LENGTH (arg1)
 		&& ! memcmp (TREE_STRING_POINTER (arg0),
 			      TREE_STRING_POINTER (arg1),
@@ -4985,6 +4989,13 @@ fold (expr)
 	return non_lvalue (convert (type, arg1));
 
      bit_rotate:
+      /* Native DImode has 71 value bits in 72 storage bits, with a
+         redundant sign bit in the low word.  The generic rotate node
+         and its word-splitting expansion assume a contiguous value
+         of TYPE_PRECISION bits.  Keep the original shift counts;
+         in particular, a sum of 72 is not a native rotation.  */
+      if (TARGET_71BIT && TYPE_MODE (type) == DImode)
+        goto associate;
       /* (A << C1) + (A >> C2) if A is unsigned and C1+C2 is the size of A
 	 is a rotate of A by C1 bits.  */
       /* (A << B) + (A >> (Z - B)) if A is unsigned and Z is the size of A

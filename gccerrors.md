@@ -1,0 +1,266 @@
+# PDP-10 GCC error ledger
+
+## 2026-12-01 - consolidated active repair queue (v1)
+
+GCC work is active again. Use focused source/profile replays only; do
+not run a full testkit sweep. Preserve the historical observations below.
+
+Testkit consolidation: 4fd91e0f, merging the local GCC repair snapshot
+2ccdc5b4 with shared C99 admission 97e64a1a. The installed driver and
+cc1 hashes still match the C99 baseline below. The earlier GCC repair
+series and its evidence are preserved; a source rebuild has not yet
+established identity with the installed compiler.
+
+| Cohort | Outstanding observed cells |
+|---|---:|
+| Historical GCC repair queue B11 | 8 |
+| Shared strict C99 matrix | 627 |
+| Separate-TU C99 inline linkage | 44 |
+
+The B11 queue is freshly reproduced, 8/8 failures, on the consolidated
+runner. The C99 counts are historical on the same installed binary,
+not a new replay. Counts describe separate cohorts, not independent
+root causes or a full-matrix result.
+
+### Repair sequence
+
+1. Reproduce and repair macro-expanded _Pragma ICE; investigate the
+   shared DAS long-identifier collision without shortening test names.
+2. Repair B11 stdio builtin folding and argument side effects:
+   stdio-opt-1.c (2), stdio-opt-2.c (3), stdio-opt-3.c (3).
+   Inspect builtins.c and real linked console runtime. No stub or
+   oracle relaxation.
+3. Correct ISO inline linkage and associated constraints, then strict
+   VLA dialect gating and C99 array parameter semantics.
+4. Repair integer-limit preprocessing, mandatory stdint.h, Boolean
+   bit-field and remaining strict constraints, then UCN identifiers.
+
+For B11 use the exact eight-cell manifest from pdp10-testkit:
+
+```sh
+export TMPDIR=${TMPDIR:-$HOME/tmp}
+mkdir -p "$TMPDIR"
+w=$(mktemp -d "$TMPDIR/gcc-b11-replay-v1.XXXXXX")
+./run-tests.sh --compiler gcc \
+    --cell-file manifests/PDP10-GCC-RUNTIME-CLASSIFIED-20261201-v25.tsv \
+    --out-dir "$w" -j 4
+```
+
+For C99 select individual source paths from the census below and the
+separate-TU linkage script. Test all legal profiles for each repaired
+feature and retain adjacent previously passing controls.
+
+Four target-width adaptations were split out of the byte-exact
+upstream originals into gcc-native-oracle-*-v1.c regressions.
+All 176 adapted cells pass; historical originals remain observations
+and are not claimed repaired by these passes. Do not count their
+known width-oracle discrepancies as compiler defects.
+
+Consolidation evidence:
+pdp10-testkit/manifests/PDP10-GCC-CONSOLIDATION-REPLAY-20261201-v1.tsv
+and the consolidation section of its errors.md. Both test inventory
+and script ownership audits are clean. The broader GCC TODO remains
+separate from this correctness queue.
+
+## 2026-12-01 - shared strict ISO C99 baseline (v1)
+
+Historical status: open; observations only at report creation.
+Keep every shared C99 cell active.
+Do not treat this report as evidence of a current source-tree regression:
+the installed compiler was tested, not a rebuild of the dirty checkout.
+
+### Reproducibility
+
+- Compiler: installed PDP-10 GCC 3.2 20020416 (experimental).
+- GCC checkout HEAD at report creation: `a52f1321`; source-to-binary
+  identity has not been established. Existing local changes are unrelated
+  to creation of this report.
+- Testkit revision: `97e64a1a` (shared C99 admission and results).
+- Driver SHA256: `dfd4f59b9fefef9013b28eae3e6fa1b1ad3603b3fa075a01c83a285dd9104d87`.
+- cc1 SHA256: `f6c6e45aa6c4dfb4bed45649b812626b2dafaba45d6bcb70e186f454d2753513`.
+- Mode: `-std=iso9899:1999 -pedantic-errors -ffreestanding`.
+- 11 legal CPU/architecture profiles, each at `-O0`, `-O1`, `-O2`, `-Os`.
+- 43 shared sources; mandatory-header probes use actual compiler headers,
+  not substitute testkit headers.
+
+### Results
+
+| Raw matrix status | Cells |
+|---|---:|
+| pass | 1265 |
+| compile_fail | 264 |
+| unexpected_compile_success | 264 |
+| compiler_ice | 44 |
+| link_fail | 11 |
+| run_fail | 44 |
+| Total | 1892 |
+
+1265 passed; 627 failed. The 44 raw `run_fail` observations are actually
+DAS assembly failures, not executed guest failures. No incomplete cells.
+In addition, all 44 separate-TU inline profiles failed at link time.
+These are separate from the matrix: combined 671 failed profile outcomes
+out of 1936. A profile is not an independent root cause.
+
+### Priority defects and missing features
+
+#### P0 - internal compiler error in macro-expanded _Pragma (44 cells)
+
+`tests/semantic/c99/c99-pragma-v1.c`: cc1 reports `internal error:
+Segmentation fault` in every profile. Reduced reproducer (also saved as
+`pragma-isolate-twice-only-v1.c` in the evidence directory):
+
+```c
+#define DO(x) _Pragma(#x)
+#define TWICE(x) x x
+TWICE(DO(unknown_pragma))
+int main(void) { return 0; }
+```
+
+Direct, single macro, wide, pasted and other isolated invocations passed.
+Investigate preprocessing expansion/ownership (cpplex.c, cpplib and
+macro-expansion machinery); the exact root cause is not yet established.
+Fix the crash, then replay all 44 cells and existing macro regressions.
+
+#### P0 - shared assembler identifier collision (44 cells; DAS dependency)
+
+`tests/semantic/c99/c99-limit-identifiers-v1.c` supplies distinct 63-character
+internal and 31-character external identifiers. DAS reports duplicate
+symbol definition after truncating the long internal names to the same
+prefix. The recorded raw `run_fail` is before execution. Investigate
+name handling across GCC output, DAS symbol storage and object/linker
+format; do not rename the test's identifiers to evade the collision.
+This is a shared toolchain issue, not yet attributed to a GCC source bug.
+DAS is deferred during the KCC-only repair scope.
+
+#### P1 - ISO C99 inline linkage (11 matrix + 44 separate-TU failures)
+
+`tests/semantic/c99/c99-inline-linkage-v1.c`: every -O0 profile fails
+with `dlink: undefined symbol: provider`; 33 optimized cells pass.
+The optimizer can conceal an emission defect, so retain all modes.
+`tools/test-c99-dual-linkage-v1.py`: all 44 GCC profiles fail with
+`dlink: duplicate global: shared` for two callers and one external
+provider from the same header. KCC passes the same 22-profile contract.
+
+Implement ISO linkage independently of actual inlining: declarations
+that are exclusively inline without extern supply an inline-only body;
+a file-scope ordinary or extern declaration may require external
+emission, including when it follows the definition. Preserve address
+identity, static inline internal linkage and GNU89 semantics separately.
+Review c-decl.c and emission paths; no weak-symbol workaround. Test real
+missing/duplicate-provider links and late declarations in every mode.
+
+#### P1 - valid variable-length arrays rejected (132 cells, overlapping [*] gap)
+
+`tests/semantic/base/base_vla.c`,
+`tests/semantic/regression/kcc-vla-parameter-bounds-v61w.c`, and
+`tests/semantic/regression/kcc-c99-array-param-v66l.c` all fail in strict
+C99 with `ISO C89 forbids variable-size array`. Review dialect gating
+rather than suppressing diagnostics globally. The third source also
+exposes incomplete prototype [*] handling (`array type has incomplete
+element type`, warning that [*] is not properly implemented, and
+`static or type qualifiers in abstract declarator`). Test adjusted
+pointer qualifiers, actual entry-bound evaluation and nested VLA stride.
+The definition-scope [*] negative case is counted under constraints.
+
+#### P1 - integer-limit preprocessing (44 cells)
+
+`tests/semantic/c99/c99-float-limits-v1.c`: valid wide integer constants
+used in #if report `integer constant out of range`; the test's
+`#error incomplete integer limits` follows. Distinguish missing/wrong
+limits macros from preprocessing integer width and evaluation bugs.
+The runtime long-long test passes; that does not prove #if correctness.
+Do not replace the wide constants with smaller ones.
+
+#### P2 - missing strict constraint rejection (264 cells)
+
+Six sources each compile successfully in all 44 strict profiles:
+
+| Source basename | Required diagnostic / strict rejection |
+|---|---|
+| `c99-bool-bitfield-negative-v1.c` | _Bool bit-field width greater than 1 |
+| `c99-inline-empty-tag-negative-v1.c` | inline on a non-function declaration |
+| `kcc-c99-array-param-star-v66l.c` | explicit [*] in a function definition |
+| `kcc-c99-inline-internal-v66m.c` | internal-linkage reference in inline-only external definition |
+| `kcc-c99-inline-missing-v66m.c` | inline external function declared but not defined in its TU |
+| `kcc-c99-inline-static-v66m.c` | modifiable static-duration object in inline-only external definition |
+
+The empty-tag case emits a warning but exits successfully. ISO requires
+constraint diagnostics; the suite additionally requires rejection under
+`-pedantic-errors`. A generic negative PASS does not establish that the
+correct constraint was diagnosed. Add targeted diagnostic verification
+when repairing each feature, including legal counterpart declarations.
+
+#### P3 - missing freestanding stdint.h (44 cells)
+
+`tests/semantic/c99/c99-stdint-v1.c`: `stdint.h: No such file or directory`,
+then missing least/fast/max-width types, limits and constant macros.
+Implement the actual PDP-10 C data model; do not invent exact-width
+8/16/32/64-bit types when the representation does not satisfy C99.
+Keep header tests independent of testkit substitutes. Recheck integer
+constant macros and #if support after repairing preprocessing.
+
+#### P3 - UCN identifiers (44 cells)
+
+`tests/semantic/c99/c99-ucn-identifier-v1.c`: valid universal-character
+names rejected as stray backslashes. Implement C99 identifier UCN
+recognition, validity restrictions and collision-free symbol identity.
+Wide and narrow literal tests in the current shared set passed; their
+full mapping/conformance is not established by those tests alone.
+
+### Complete failing-source census
+
+Paths are relative to pdp10-testkit. Counts below are the original raw
+matrix observations; partial inline passes are included.
+
+| Source | Pass | Fail status | Fail |
+|---|---:|---|---:|
+| `tests/negative/c99/c99-bool-bitfield-negative-v1.c` | 0 | `unexpected_compile_success` | 44 |
+| `tests/negative/c99/c99-inline-empty-tag-negative-v1.c` | 0 | `unexpected_compile_success` | 44 |
+| `tests/negative/kcc-pdp10/kcc-c99-array-param-star-v66l.c` | 0 | `unexpected_compile_success` | 44 |
+| `tests/negative/kcc-pdp10/kcc-c99-inline-internal-v66m.c` | 0 | `unexpected_compile_success` | 44 |
+| `tests/negative/kcc-pdp10/kcc-c99-inline-missing-v66m.c` | 0 | `unexpected_compile_success` | 44 |
+| `tests/negative/kcc-pdp10/kcc-c99-inline-static-v66m.c` | 0 | `unexpected_compile_success` | 44 |
+| `tests/semantic/base/base_vla.c` | 0 | `compile_fail` | 44 |
+| `tests/semantic/c99/c99-float-limits-v1.c` | 0 | `compile_fail` | 44 |
+| `tests/semantic/c99/c99-inline-linkage-v1.c` | 33 | `link_fail` | 11 |
+| `tests/semantic/c99/c99-limit-identifiers-v1.c` | 0 | `run_fail` | 44 |
+| `tests/semantic/c99/c99-pragma-v1.c` | 0 | `compiler_ice` | 44 |
+| `tests/semantic/c99/c99-stdint-v1.c` | 0 | `compile_fail` | 44 |
+| `tests/semantic/c99/c99-ucn-identifier-v1.c` | 0 | `compile_fail` | 44 |
+| `tests/semantic/regression/kcc-c99-array-param-v66l.c` | 0 | `compile_fail` | 44 |
+| `tests/semantic/regression/kcc-vla-parameter-bounds-v61w.c` | 0 | `compile_fail` | 44 |
+
+### Replay and evidence
+
+From the testkit checkout containing the shared manifest, using the
+installed compiler under PDP10_PREFIX:
+
+```sh
+export TMPDIR=${TMPDIR:-$HOME/tmp}
+mkdir -p "$TMPDIR"
+w=$(mktemp -d "$TMPDIR/gcc-c99-replay-v1.XXXXXX")
+cut -f2 manifests/PDP10-C99-DUAL-COMPILER-20261201-v1.tsv \
+    | tail -n +2 > "$w/sources-v1.txt"
+./run-tests.sh --compiler gcc --kind all \
+    --source-file "$w/sources-v1.txt" --out-dir "$w/matrix-v1" -j 4
+python3 tools/test-c99-dual-linkage-v1.py --compiler gcc \
+    --out-dir "$w/linkage-v1"
+```
+
+The exact historical observations are committed in testkit:
+
+- `manifests/PDP10-C99-DUAL-COMPILER-20261201-v1.tsv`
+- `manifests/PDP10-C99-DUAL-RESULTS-20261201-v1.tsv`
+- `manifests/PDP10-C99-DUAL-LINKAGE-RESULTS-20261201-v1.tsv`
+- `errors.md`, shared ISO C99 conformance replay section.
+
+Raw logs: `$HOME/tmp/c99-dual-compiler-20261201-v1.wPCEM0/`
+(`replay-v1`, `replay-extra-v1`, `linkage-final-v1`). The scratch path
+is local evidence, not a portable repository dependency.
+
+Related design/coverage documentation:
+`pdp10-doc/TOOLCHAIN/KCC-FREESTANDING-C99-20261201-V1.MD`.
+
+This ledger covers the focused strict C99 replay, not all outstanding
+GCC defects or a full regression sweep. No source fixes, compiler
+installation, or new GCC execution were performed to create it.

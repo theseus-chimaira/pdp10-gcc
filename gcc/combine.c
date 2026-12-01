@@ -5430,7 +5430,8 @@ simplify_logical (x, last)
       /* Convert (ior (ashift A CX) (lshiftrt A CY)) where CX+CY equals the
 	 mode size to (rotate A CX).  */
 
-      if (((GET_CODE (op0) == ASHIFT && GET_CODE (op1) == LSHIFTRT)
+      if (!(TARGET_71BIT && mode == DImode)
+          && ((GET_CODE (op0) == ASHIFT && GET_CODE (op1) == LSHIFTRT)
 	   || (GET_CODE (op1) == ASHIFT && GET_CODE (op0) == LSHIFTRT))
 	  && rtx_equal_p (XEXP (op0, 0), XEXP (op1, 0))
 	  && GET_CODE (XEXP (op0, 1)) == CONST_INT
@@ -5576,6 +5577,13 @@ expand_compound_operation (x)
   int unsignedp = 0;
   unsigned int modewidth;
   rtx tem;
+
+  /* Native SI-to-DI zero extension moves value bit 35 to the high
+     word.  Expanding the extension as a generic lowpart SUBREG and
+     mask would put that bit into the redundant low sign position. */
+  if (TARGET_71BIT && GET_MODE (x) == DImode
+      && (GET_CODE (x) == ZERO_EXTEND || GET_CODE (x) == SIGN_EXTEND))
+    return x;
 
   switch (GET_CODE (x))
     {
@@ -6560,6 +6568,11 @@ make_compound_operation (x, in_code)
       break;
 
     case SUBREG:
+      /* A full physical word of native DImode is not a numeric
+         truncation; in particular a zero extension can change bit 35. */
+      if (TARGET_71BIT && mode == SImode
+          && GET_MODE (SUBREG_REG (x)) == DImode)
+        return x;
       /* Call ourselves recursively on the inner expression.  If we are
 	 narrowing the object and it has a different RTL code from
 	 what it originally did, do this SUBREG as a force_to_mode.  */
@@ -6688,6 +6701,14 @@ force_to_mode (x, mode, mask, reg, just_select)
      the return value from a call to gen_lowpart_for_combine.  */
   if (code == CALL || code == ASM_OPERANDS || code == CLOBBER)
     return x;
+
+  /* A native 71-bit integer's physical low word includes a copy of
+     the high word's sign, not logical value bit 35.  An arithmetic
+     operation on the low word alone cannot produce that sign.  Keep
+     a physical full-word extraction separate from the wide operation. */
+  if (TARGET_71BIT && GET_MODE (x) == DImode && mode == SImode
+      && (mask & ((unsigned HOST_WIDE_INT) 1 << (BITS_PER_WORD - 1))))
+    return gen_lowpart_for_combine (mode, x);
 
   /* We want to perform the operation is its present mode unless we know
      that the operation is valid in MODE, in which case we do the operation
@@ -8046,6 +8067,20 @@ nonzero_bits (x, mode)
 #endif
 
   code = GET_CODE (x);
+#ifdef __PDP10_H__
+  /* PDP-10 narrow register operations do not necessarily clear the
+     physical AC bits above their RTL mode.  In particular a narrow
+     left shift may produce set bits above the nominal result width.
+     A byte load is different: LDB explicitly zero-extends.  Do not
+     infer zeros in a paradoxical register view from the narrow
+     arithmetic result's logical width. */
+  if (GET_MODE_CLASS (GET_MODE (x)) == MODE_INT
+      && GET_MODE_BITSIZE (GET_MODE (x)) < mode_width
+      && GET_MODE_BITSIZE (GET_MODE (x)) < BITS_PER_WORD
+      && code != MEM)
+    return (nonzero_bits (x, GET_MODE (x))
+            | (GET_MODE_MASK (mode) & ~GET_MODE_MASK (GET_MODE (x))));
+#endif
   switch (code)
     {
     case REG:

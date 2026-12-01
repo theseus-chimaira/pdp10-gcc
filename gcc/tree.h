@@ -742,6 +742,24 @@ struct tree_real_cst
 #define TREE_STRING_LENGTH(NODE) (STRING_CST_CHECK (NODE)->string.length)
 #define TREE_STRING_POINTER(NODE) (STRING_CST_CHECK (NODE)->string.pointer)
 
+#ifdef __PDP10_H__
+/* STRING_CST length is in host octets.  The storage flags distinguish
+   one-octet text, two-octet narrow 9-bit characters, and five-octet
+   wide 36-bit characters, all most significant octet first.  Do not
+   infer the storage encoding from the array type: initialization may
+   change that type.  */
+#define PDP10_STRING_WIDE_P(NODE) TREE_LANG_FLAG_2 (NODE)
+#define PDP10_STRING_HOST_UNIT(NODE) \
+  (PDP10_STRING_WIDE_P (NODE) ? 5 : TREE_LANG_FLAG_1 (NODE) ? 2 : 1)
+#define PDP10_STRING_ELEMENTS(NODE) \
+  (TREE_STRING_LENGTH (NODE) / PDP10_STRING_HOST_UNIT (NODE))
+#define PDP10_STRING_TARGET_UNITS(NODE) \
+  (PDP10_STRING_ELEMENTS (NODE) * \
+   (PDP10_STRING_WIDE_P (NODE) ? UNITS_PER_WORD : 1))
+extern unsigned HOST_WIDE_INT pdp10_string_element
+  PARAMS ((tree, HOST_WIDE_INT));
+#endif
+
 struct tree_string
 {
   struct tree_common common;

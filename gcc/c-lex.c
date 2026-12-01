@@ -75,7 +75,12 @@ extern FILE *asm_out_file;
 #define WCHAR_TYPE_SIZE TYPE_PRECISION (wchar_type_node)
 
 /* Number of bytes in a wide character.  */
+#ifdef __PDP10_H__
+/* Host octets, not target address units: preserve all 36 bits. */
+#define WCHAR_BYTES ((WCHAR_TYPE_SIZE + 7) / 8)
+#else
 #define WCHAR_BYTES (WCHAR_TYPE_SIZE / BITS_PER_UNIT)
+#endif
 
 int indent_level;        /* Number of { minus number of }.  */
 int pending_lang_change; /* If we need to switch languages - C++ only */
@@ -1241,7 +1246,7 @@ lex_string (str, len, wide)
   char *buf;
   char *q;
   const unsigned char *p = str, *limit = str + len;
-  unsigned int c;
+  unsigned HOST_WIDE_INT c;
   unsigned width = wide ? WCHAR_TYPE_SIZE
 			: TYPE_PRECISION (char_type_node);
 
@@ -1288,12 +1293,12 @@ lex_string (str, len, wide)
 
       if (c == '\\' && !ignore_escape_flag)
 	{
-	  unsigned int mask;
+          unsigned HOST_WIDE_INT mask;
 
-	  if (width < HOST_BITS_PER_INT)
-	    mask = ((unsigned int) 1 << width) - 1;
-	  else
-	    mask = ~0;
+          if (width < HOST_BITS_PER_WIDE_INT)
+            mask = ((unsigned HOST_WIDE_INT) 1 << width) - 1;
+          else
+            mask = ~(unsigned HOST_WIDE_INT) 0;
 	  c = cpp_parse_escape (parse_in, &p, limit, mask);
 	}
 	
@@ -1301,6 +1306,11 @@ lex_string (str, len, wide)
 	 or as a single byte.  */
       if (wide)
 	{
+#ifdef __PDP10_H__
+          int byte;
+          for (byte = WCHAR_BYTES - 1; byte >= 0; --byte)
+            *q++ = (c >> (8 * byte)) & 0377;
+#else
 	  unsigned charwidth = TYPE_PRECISION (char_type_node);
 	  unsigned bytemask = (1 << charwidth) - 1;
 	  int byte;
@@ -1318,6 +1328,7 @@ lex_string (str, len, wide)
 		q[byte] = n;
 	    }
 	  q += WCHAR_BYTES;
+#endif
 	}
       else
 	{
@@ -1357,7 +1368,12 @@ lex_string (str, len, wide)
   value = build_string (q - buf, buf);
 
   if (wide)
-    TREE_TYPE (value) = wchar_array_type_node;
+    {
+      TREE_TYPE (value) = wchar_array_type_node;
+#ifdef __PDP10_H__
+      PDP10_STRING_WIDE_P (value) = 1;
+#endif
+    }
   else
     {
       /* PDP-10: string constants may have 6-, 7-, 8-, or 9-bit bytes.
@@ -1415,7 +1431,7 @@ lex_charconst (token)
  				    &chars_seen);
   if (token->type == CPP_WCHAR)
     {
-      value = build_int_2 (result, 0);
+      value = build_int_2 (result, result < 0 ? -1 : 0);
       TREE_TYPE (value) = wchar_type_node;
     }
   else
