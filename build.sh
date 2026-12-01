@@ -99,8 +99,9 @@ environment:
   PDP10_GCC_HOST_ALIAS   configure --host value
                          octeon-unknown-openbsd7.8/7.9 are treated as mips64 OpenBSD
   DOAS                   doas command, default "doas"
-  SUDO                   sudo command, default "sudo -n"
-  PDP10_GCC_INSTALL_PRIV install privilege mode: auto, always, never; default auto
+  SUDO                   sudo command, default "sudo"
+  PDP10_INSTALL_PRIV     installation privilege: auto, always, never
+  PDP10_GCC_INSTALL_PRIV legacy alias for PDP10_INSTALL_PRIV
 EOF
 }
 
@@ -266,6 +267,14 @@ HOSTCFLAGS="-std=gnu89 -g3 -O0 -w \
 
 SRC="$(cd "$(dirname "$0")" && pwd)"
 BUILD="$(pwd -P)"
+if [ -n "${PDP10_PREFIX:-}" ]; then
+    case "$PDP10_PREFIX" in /*) ;; *) PDP10_PREFIX="$BUILD/$PDP10_PREFIX" ;; esac
+    export PDP10_PREFIX
+fi
+if [ -n "${PREFIX:-}" ]; then
+    case "$PREFIX" in /*) ;; *) PREFIX="$BUILD/$PREFIX" ;; esac
+    export PREFIX
+fi
 # Invoking ./build.sh from the checkout must not populate it with
 # generated object files and configured Makefiles. Explicit out-of-tree
 # builds and regeneration-only modes retain their existing semantics.
@@ -291,13 +300,18 @@ if [ -z "${PDP10_PREFIX:-}" ]; then
 	exit 2
 fi
 
+case "$PDP10_PREFIX" in /*) ;; *) PDP10_PREFIX="$PWD/$PDP10_PREFIX" ;; esac
 : "${PREFIX:=$PDP10_PREFIX}"
+case "$PREFIX" in /*) ;; *) PREFIX="$PWD/$PREFIX" ;; esac
+. "$SRC/install-priv-v1.sh"
+PDP10_INSTALL_PRIV=${PDP10_INSTALL_PRIV:-${PDP10_GCC_INSTALL_PRIV:-auto}}
 IS_ANDROID=no
 if [ -d /system ] || [ "$(uname -o 2>/dev/null || true)" = Android ]; then
 	IS_ANDROID=yes
 fi
 
 AS="${PDP10_GCC_AS:-$PDP10_PREFIX/bin/$TARGET-as}"
+case "$AS" in /*) ;; *) AS="$PWD/$AS" ;; esac
 ASDIR=`dirname "$AS"`
 # Keep freshly installed target binutils visible to the old GCC makefiles.
 # They invoke tools such as pdp10-dec-none-ar by name when building libgcc.
@@ -306,9 +320,6 @@ ASDIR=`dirname "$AS"`
 PATH="$ASDIR:$PDP10_PREFIX/bin:$PREFIX/bin:$PATH"
 export PATH
 export PDP10_PREFIX
-DOAS="${DOAS:-doas}"
-SUDO="${SUDO:-sudo -n}"
-INSTALL_PRIV="${PDP10_GCC_INSTALL_PRIV:-auto}"
 CONFIGURE_HOST=""
 
 canonical_host_alias () {
@@ -375,60 +386,6 @@ if [ ! -x "$AS" ]; then
 	exit 1
 fi
 
-privileged_command () {
-	if have_command "$DOAS"; then
-		$DOAS "$@"
-	elif have_command "$SUDO"; then
-		$SUDO "$@"
-	else
-		"$@"
-	fi
-}
-
-needs_install_privilege () {
-	case "$INSTALL_PRIV" in
-		always)
-			return 0
-			;;
-		never)
-			return 1
-			;;
-		auto)
-			:
-			;;
-		*)
-			echo "error: invalid PDP10_GCC_INSTALL_PRIV: $INSTALL_PRIV" >&2
-			echo "       expected auto, always, or never" >&2
-			exit 1
-			;;
-	esac
-
-	# System prefixes often have mixed ownership: the prefix itself may be
-	# writable, while subdirectories such as man/man1 are not.  Prefer a
-	# privileged install for those prefixes unless explicitly disabled.
-	if [ "`id -u`" = 0 ]; then
-		return 1
-	fi
-
-	case "$PREFIX" in
-		/usr/local|/usr/local/*|/usr/cross|/usr/cross/*)
-			return 0
-			;;
-	esac
-
-	[ ! -w "$PREFIX" ]
-}
-
-if [ ! -d "$PREFIX" ]; then
-	echo "==> mkdir:  $PREFIX"
-
-	if mkdir -p "$PREFIX" 2>/dev/null; then
-		:
-	else
-		privileged_command mkdir -p "$PREFIX"
-	fi
-fi
-
 if [ -f Makefile ] && [ -f config.status ] && \
    [ -f gcc/Makefile ] && [ -f libiberty/Makefile ]; then
 	echo "==> configure: existing complete build tree; skipping top-level configure"
@@ -474,103 +431,34 @@ else
 	make_gcc_args -C gcc all.cross
 fi
 
-echo "==> install"
-if needs_install_privilege; then
-	INSTALL_WITH_PRIV=yes
-else
-	INSTALL_WITH_PRIV=no
-fi
-
-if [ "$INSTALL_WITH_PRIV" = yes ]; then
-	echo "==> install privilege: doas/sudo"
-	privileged_command mkdir -p \
-		"$PREFIX/bin" \
-		"$PREFIX/$TARGET/bin" \
-		"$PREFIX/lib/gcc-lib/$TARGET/3.2" \
-		"$PREFIX/info" \
-		"$PREFIX/man/man1" \
-		"$PREFIX/share/info" \
-		"$PREFIX/share/man/man1" \
-		"$PREFIX/share/man/man7"
-else
-	mkdir -p \
-		"$PREFIX/bin" \
-		"$PREFIX/$TARGET/bin" \
-		"$PREFIX/lib/gcc-lib/$TARGET/3.2" \
-		"$PREFIX/info" \
-		"$PREFIX/man/man1" \
-		"$PREFIX/share/info" \
-		"$PREFIX/share/man/man1" \
-		"$PREFIX/share/man/man7"
-fi
-
+# Old GCC install targets can build additional prerequisites. Stage the
+# whole installation as the invoking user, never run make under doas.
+echo "==> stage compiler installation"
+: "${TMPDIR:=$HOME/tmp}"
+export TMPDIR
+mkdir -p "$TMPDIR"
+GCC_STAGE=$(mktemp -d "$TMPDIR/gcc-install-v1.XXXXXXXX")
+trap 'rm -rf "$GCC_STAGE"' EXIT HUP INT TERM
+mkdir -p "$GCC_STAGE/bin" "$GCC_STAGE/$TARGET/bin" \
+    "$GCC_STAGE/$TARGET/lib" "$GCC_STAGE/lib/gcc-lib/$TARGET/3.2" \
+    "$GCC_STAGE/info" "$GCC_STAGE/man/man1" "$GCC_STAGE/man/man7" \
+    "$GCC_STAGE/share/info" "$GCC_STAGE/share/man/man1" "$GCC_STAGE/share/man/man7"
 if top_make_has_target install; then
-	if [ "$INSTALL_WITH_PRIV" = yes ]; then
-		privileged_command make install
-	else
-		make install
-	fi
+    make install prefix="$GCC_STAGE" exec_prefix="$GCC_STAGE"
 else
-	echo "==> top-level install target missing; using direct gcc install fallback"
-	if [ "$INSTALL_WITH_PRIV" = yes ]; then
-		privileged_command make -C gcc install
-	else
-		make -C gcc install
-	fi
+    make -C gcc install prefix="$GCC_STAGE" exec_prefix="$GCC_STAGE"
 fi
 
-# GCC searches its private exec directory for the assembler before PATH.
-# Install a relative assembler link there so a relocated PDP10_PREFIX remains
-# self-contained even though GCC 3.2 records --with-as as an absolute path.
-# Without this link, relocating local.tar.gz can make the driver fall through
-# to the host program named "as", which may assemble PDP-10 output incorrectly
-# or fail only after compilation.
-GCC_EXEC_DIR="$PREFIX/lib/gcc-lib/$TARGET/3.2"
-GCC_AS_LINK="$GCC_EXEC_DIR/as"
-GCC_AS_TARGET="../../../../bin/$TARGET-as"
-
-if [ "$INSTALL_WITH_PRIV" = yes ]; then
-	privileged_command ln -sfn "$GCC_AS_TARGET" "$GCC_AS_LINK"
-else
-	ln -sfn "$GCC_AS_TARGET" "$GCC_AS_LINK"
-fi
-
-# Verify the driver resolves "as" inside the installed prefix.  This tests the
-# same lookup path used by normal -c compilations and prevents host-as fallback.
-RESOLVED_AS=`"$PREFIX/bin/$TARGET-gcc" -print-prog-name=as`
-if [ ! -x "$RESOLVED_AS" ]; then
-	echo "error: installed GCC cannot resolve target assembler: $RESOLVED_AS" >&2
-	exit 1
-fi
-case "$RESOLVED_AS" in
-	"$PREFIX"/*) : ;;
-	*)
-		echo "error: installed GCC resolved assembler outside prefix: $RESOLVED_AS" >&2
-		exit 1
-		;;
-esac
-
-# GCC searches the target tooldir before falling back to the host PATH.
-# Keep the assembler there so an installed toolchain remains relocatable even
-# when configure recorded an absolute --with-as path.
-if [ "$AS" = "$PREFIX/bin/$TARGET-as" ]; then
-	TARGET_AS_LINK="../../bin/$TARGET-as"
-else
-	TARGET_AS_LINK="$AS"
-fi
-if [ "$INSTALL_WITH_PRIV" = yes ]; then
-	privileged_command ln -sf "$TARGET_AS_LINK" "$PREFIX/$TARGET/bin/as"
-else
-	ln -sf "$TARGET_AS_LINK" "$PREFIX/$TARGET/bin/as"
-fi
-
-if [ "$INSTALL_WITH_PRIV" = yes ]; then
-	privileged_command mkdir -p "$PREFIX/share/gcc-pdp10/config/pdp10"
-	privileged_command cp "$SRC/gcc/config/pdp10/libgcc1.s" "$PREFIX/share/gcc-pdp10/config/pdp10/libgcc1.s"
-else
-	mkdir -p "$PREFIX/share/gcc-pdp10/config/pdp10"
-	cp "$SRC/gcc/config/pdp10/libgcc1.s" "$PREFIX/share/gcc-pdp10/config/pdp10/libgcc1.s"
-fi
+# During staging use the selected bootstrap assembler. Before publishing
+# select relative links for a same-prefix install and explicit absolute
+# links for a distinct bootstrap prefix. Never fall through to host as.
+GCC_EXEC_DIR="$GCC_STAGE/lib/gcc-lib/$TARGET/3.2"
+ln -sf "$AS" "$GCC_EXEC_DIR/as"
+ln -sf "$AS" "$GCC_STAGE/$TARGET/bin/as"
+mkdir -p "$GCC_STAGE/share/gcc-pdp10/config/pdp10"
+install -m 644 "$SRC/gcc/config/pdp10/libgcc1.s" "$GCC_STAGE/share/gcc-pdp10/config/pdp10/"
+test -x "$GCC_STAGE/bin/$TARGET-gcc"
+test -x "$GCC_EXEC_DIR/cc1"
 
 # Freestanding PDP-6-compatible C library primitives, independent of any
 # operating system. Keep these outside libgcc.a: compiler-generated helper
@@ -586,12 +474,12 @@ test -f "$FREESTANDING_COMMON/build-core-v3.sh" || {
     echo 'error: canonical KCC freestanding source checkout required' >&2
     exit 1
 }
-FREESTANDING_DST="$PREFIX/lib/gcc-lib/$TARGET/3.2/freestanding"
-FREESTANDING_INCLUDE="$PREFIX/$TARGET/include"
+FREESTANDING_DST="$GCC_STAGE/lib/gcc-lib/$TARGET/3.2/freestanding"
+FREESTANDING_INCLUDE="$GCC_STAGE/$TARGET/include"
 P10C_TMPBASE=${TMPDIR:-$HOME/tmp}
 mkdir -p "$P10C_TMPBASE"
 P10C_INSTALL_STAGE=$(mktemp -d "$P10C_TMPBASE/gcc-p10c-install-v3.XXXXXXXX")
-P10_CORE_GCC="$PREFIX/bin/$TARGET-gcc"
+P10_CORE_GCC="$GCC_STAGE/bin/$TARGET-gcc"
 export P10_CORE_GCC
 sh "$FREESTANDING_COMMON/build-core-v3.sh" "$P10C_INSTALL_STAGE"
 sh "$FREESTANDING_SRC/build-stdio-archive-v1.sh" "$FREESTANDING_SRC" \
@@ -604,45 +492,46 @@ sh "$FREESTANDING_SRC/build-stdio-archive-v2.sh" "$FREESTANDING_COMMON" \
 sh "$FREESTANDING_SRC/build-stdio-archive-v3.sh" "$FREESTANDING_COMMON" \
     "$P10C_INSTALL_STAGE/libp10stdio-v3.a" \
     "$P10C_INSTALL_STAGE/p10stdio-format-v3.s"
-sh "$FREESTANDING_SRC/build-heap-archive-v1.sh" "$FREESTANDING_COMMON" \
-    "$P10C_INSTALL_STAGE/libp10heap-arena-v1.a" \
-    "$P10C_INSTALL_STAGE/p10heap-arena-v1.s"
 sh "$FREESTANDING_SRC/build-math-archive-v1.sh" "$FREESTANDING_COMMON" \
     "$P10C_INSTALL_STAGE"
-# Reuse one core build for both compiler views if KCC is installed.
-# Do not overwrite another installation through shared hardlink inodes.
+# Stage both common views only when the KCC view already exists.
 set -- "$FREESTANDING_DST"
 if [ -d "$PREFIX/lib/kcc/freestanding" ]; then
-    set -- "$@" "$PREFIX/lib/kcc/freestanding"
+    set -- "$@" "$GCC_STAGE/lib/kcc/freestanding"
 fi
-if [ "$INSTALL_WITH_PRIV" = yes ]; then
-    privileged_command sh "$FREESTANDING_COMMON/install-core-v3.sh" "$P10C_INSTALL_STAGE" "$@"
-else
-    sh "$FREESTANDING_COMMON/install-core-v3.sh" "$P10C_INSTALL_STAGE" "$@"
-fi
-# Compiler-specific code and ABI headers are installed only into GCC.
-install_gcc_freestanding()
-{
-    if [ "$INSTALL_WITH_PRIV" = yes ]; then
-        privileged_command install "$@"
-    else
-        install "$@"
-    fi
-}
-install_gcc_freestanding -d "$FREESTANDING_INCLUDE"
-install_gcc_freestanding -m 644 "$P10C_INSTALL_STAGE"/libp10stdio*.a \
+sh "$FREESTANDING_COMMON/install-core-v3.sh" "$P10C_INSTALL_STAGE" "$@"
+install -d "$FREESTANDING_INCLUDE"
+install -m 644 "$P10C_INSTALL_STAGE"/libp10stdio*.a \
     "$P10C_INSTALL_STAGE"/p10stdio-*.s \
     "$P10C_INSTALL_STAGE/libp10math-v1.a" "$P10C_INSTALL_STAGE"/p10math-*-v1.s "$FREESTANDING_DST/"
-install_gcc_freestanding -m 644 "$FREESTANDING_SRC"/include/*.h \
+install -m 644 "$FREESTANDING_SRC"/include/*.h \
     "$KCC_SHARED_ROOT/self/include/p10bytes-v2.h" \
     "$KCC_SHARED_ROOT/self/include/p10heap-arena-v1.h" \
     "$KCC_SHARED_ROOT/self/include/math.h" "$FREESTANDING_INCLUDE/"
 rm -r "$P10C_INSTALL_STAGE"
 
-INSTALLED_AS=`"$PREFIX/bin/$TARGET-gcc" -print-prog-name=as`
-if [ ! -x "$INSTALLED_AS" ]; then
-	echo "error: installed GCC cannot find target assembler: $INSTALLED_AS" >&2
-	exit 1
+# Use a prefix-relative assembler link when that assembler will exist
+# in the final tree. For a separate PREFIX retain the explicit external
+# bootstrap path, rather than installing a dangling relative symlink.
+if [ "$AS" = "$PREFIX/bin/$TARGET-as" ]; then
+    ln -sf "../../../../bin/$TARGET-as" "$GCC_EXEC_DIR/as"
+    ln -sf "../../bin/$TARGET-as" "$GCC_STAGE/$TARGET/bin/as"
+fi
+# Check only the actual directories in the staged installation manifest.
+blocked=$(python3 "$SRC/install-tree-v1.py" check "$GCC_STAGE" "$PREFIX")
+p10_install_select "$PREFIX" "${blocked:-$PREFIX}"
+p10_install_run python3 "$SRC/install-tree-v1.py" install "$GCC_STAGE" "$PREFIX"
+
+INSTALLED_AS=$("$PREFIX/bin/$TARGET-gcc" -print-prog-name=as)
+# Compare identity rather than spelling: a separate bootstrap prefix is
+# a valid installation, but resolving an unrelated host as is not.
+if [ ! -x "$INSTALLED_AS" ] || ! python3 - "$AS" "$INSTALLED_AS" <<'PYAS'
+import os, sys
+sys.exit(not os.path.samefile(*sys.argv[1:]))
+PYAS
+then
+    echo "error: installed GCC resolved unexpected assembler: $INSTALLED_AS" >&2
+    exit 1
 fi
 
 echo "==> installed cc1"
