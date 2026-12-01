@@ -1339,8 +1339,10 @@ pushtag (name, type)
    If safely possible, alter OLDDECL to look like NEWDECL, and return 1.
    Otherwise, return 0.
 
-   When DIFFERENT_BINDING_LEVEL is true, NEWDECL is an external declaration,
-   and OLDDECL is in an outer binding level and should thus not be changed.  */
+   When DIFFERENT_BINDING_LEVEL is nonzero, NEWDECL is an external
+   declaration and OLDDECL must not be changed.  A value of 1 denotes
+   a visible declaration; 2 denotes a declaration outside its scope.
+   Only a visible prior declaration can supply a composite prototype.  */
 
 static int
 duplicate_decls (newdecl, olddecl, different_binding_level)
@@ -1791,7 +1793,8 @@ duplicate_decls (newdecl, olddecl, different_binding_level)
 	{
 	  if (different_binding_level)
 	    {
-	      if (TYPE_ARG_TYPES (oldtype) != 0
+	      if (different_binding_level == 1
+                  && TYPE_ARG_TYPES (oldtype) != 0
 		  && TYPE_ARG_TYPES (newtype) == 0)
 		TREE_TYPE (newdecl) = common_type (newtype, oldtype);
 	      else
@@ -2177,14 +2180,23 @@ pushdecl (x)
       t = lookup_name_current_level (name);
       if (! t && DECL_EXTERNAL (x) && TREE_PUBLIC (x))
 	{
-	  t = IDENTIFIER_GLOBAL_VALUE (name);
-	  /* Type decls at global scope don't conflict with externs declared
-	     inside lexical blocks.  */
-	  if (! t || TREE_CODE (t) == TYPE_DECL)
-	    /* If there's no visible global declaration, try for an
-               invisible one.  */
-	    t = IDENTIFIER_LIMBO_VALUE (name);
-	  different_binding_level = 1;
+	  tree visible = lookup_name (name);
+
+          /* Prefer a visible enclosing extern function declaration.  A
+             declaration in limbo is useful for linkage consistency, but
+             its prototype is not visible in the new scope.  */
+          if (visible && TREE_CODE (visible) == FUNCTION_DECL
+              && TREE_CODE (x) == FUNCTION_DECL && DECL_EXTERNAL (visible))
+            t = visible;
+          else
+            {
+              t = IDENTIFIER_GLOBAL_VALUE (name);
+              /* Type decls at global scope don't conflict with externs
+                 declared inside lexical blocks.  */
+              if (!t || TREE_CODE (t) == TYPE_DECL)
+                t = IDENTIFIER_LIMBO_VALUE (name);
+            }
+          different_binding_level = t == visible ? 1 : 2;
 	}
       if (t != 0 && t == error_mark_node)
 	/* error_mark_node is 0 for a while during initialization!  */
