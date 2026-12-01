@@ -1,5 +1,36 @@
 # PDP-10 GCC error ledger
 
+## 2026-12-01 - installed source-verified baseline (v2)
+
+Compiler source revision: 40b3b1f1, clean out-of-tree build and
+installation with build.sh --no-regen, into PDP10_PREFIX.
+Testkit revision at execution: 4fd91e0f; replay evidence recorded
+in testkit 40ed9784. The installed cc1 is byte-identical to the
+clean build output.
+
+- Driver SHA256: b0c163097119684db4c7b45729d9f164f11f3f7dbc48248830fcbb8399070c4a
+- cc1 SHA256: 9bb2df806dcd3961eb7d470a4a3d315ef2cb2a5a59bd98efdfad9b171f0ce0c5
+
+All 635 previously failing matrix cells were replayed, and every
+cell key and raw status matched the original observations.
+All 44 separate-TU inline profiles also failed with duplicate
+global shared. In total 679/679 prior failure outcomes persist.
+All 44 _Pragma ICEs still report segmentation fault, and all 44
+long-identifier assembly failures still report duplicate symbol.
+The eight B11 cells remain run_fail. The repair sequence below
+remains unchanged; no compiler fix or DAS change was made.
+
+No full matrix sweep and no previously passing cell replay.
+Use these results as the verified failure baseline, not evidence
+of regression-free behavior across untested cells.
+
+Exact manifests in pdp10-testkit/manifests:
+- PDP10-GCC-INSTALLED-40B3B1F1-20261201-v1.tsv
+- PDP10-GCC-INSTALLED-40B3B1F1-LINKAGE-20261201-v1.tsv
+
+Raw evidence, build log and previous compiler backup:
+$HOME/tmp/gcc-install-40b3b1f1-v1.S4gDc7.
+
 ## 2026-12-01 - consolidated active repair queue (v1)
 
 GCC work is active again. Use focused source/profile replays only; do
