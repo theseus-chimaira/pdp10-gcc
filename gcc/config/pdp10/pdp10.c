@@ -19256,7 +19256,12 @@ void pdp10_md_array_offset (tree exp, tree index, tree unit_size,
          not add unused word-tail bits after every such array element.
          The ordinary subword scalar arrays still require the existing
          padding rule where their byte widths do not divide 36.  */
+      /* A row is an array object, not a native byte of its total
+         width.  Its declared extent already includes any padding.
+         Adding scalar word-tail padding here moves a three-char row
+         by four chars, contradicting pointer-to-row arithmetic. */
       if (compare_tree_int (unit_bitsize, BITS_PER_WORD) == -1
+          && TREE_CODE (TREE_TYPE (exp)) != ARRAY_TYPE
           && !((TREE_CODE (TREE_TYPE (exp)) == RECORD_TYPE
                 || TREE_CODE (TREE_TYPE (exp)) == UNION_TYPE)
                && TYPE_PACKED (TREE_TYPE (exp))))
