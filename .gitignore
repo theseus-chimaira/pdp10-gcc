@@ -51,3 +51,20 @@ autom4te.cache/
 # Generated Texinfo output
 *.info
 *.info-[0-9]*
+
+# Additional generated build/test output (v1)
+*.o
+*.a
+*.so
+config.log
+config.status
+config.cache
+*.pyc
+__pycache__/
+!gcc/config/pdp10/freestanding/build-heap-archive-v1.sh
+!gcc/config/pdp10/freestanding/build-shared-archives-v1.sh
+!gcc/config/pdp10/freestanding/build-stdio-archive-v3.sh
+
+# Host crash dumps
+/gcc/core
+/core

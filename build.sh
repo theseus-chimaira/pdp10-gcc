@@ -12,9 +12,8 @@ set -eu
 #   cd ../build-gcc32-pdp10
 #   ../gcc-3.2-pdp10/build.sh --no-regen
 #
-# You may also run this script directly from the source tree, but the build
-# products will then be mixed into the checkout.  The out-of-tree form above
-# keeps generated configure/build output separate from source edits.
+# Running directly from the source tree selects a new versioned build
+# directory beneath TMPDIR (default HOME/tmp).
 #
 # Regeneration uses the currently installed Autoconf/Automake.  This tree is
 # intended to regenerate with current tools such as Autoconf 2.72 and Automake
@@ -266,7 +265,22 @@ HOSTCFLAGS="-std=gnu89 -g3 -O0 -w \
 -Wno-format"
 
 SRC="$(cd "$(dirname "$0")" && pwd)"
-BUILD="$(pwd)"
+BUILD="$(pwd -P)"
+# Invoking ./build.sh from the checkout must not populate it with
+# generated object files and configured Makefiles. Explicit out-of-tree
+# builds and regeneration-only modes retain their existing semantics.
+if [ "$BUILD" = "$SRC" ] && [ "$REGEN" != only ]; then
+    : "${TMPDIR:=$HOME/tmp}"
+    export TMPDIR
+    mkdir -p "$TMPDIR"
+    work=$(mktemp -d "$TMPDIR/pdp10-gcc-build-v1.XXXXXXXX")
+    printf 'Build directory: %s\n' "$work"
+    cd "$work"
+    if [ "$REGEN" = no ]; then
+        exec "$SRC/build.sh" --no-regen
+    fi
+    exec "$SRC/build.sh"
+fi
 TARGET="${PDP10_GCC_TARGET:-pdp10-dec-none}"
 UNAME_S="$(uname -s 2>/dev/null || echo unknown)"
 UNAME_M="$(uname -m 2>/dev/null || echo unknown)"
