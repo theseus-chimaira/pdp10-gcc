@@ -5708,14 +5708,32 @@ finish_struct (t, fieldlist, attributes)
 	 field widths.  */
       if (DECL_INITIAL (x))
 	{
-	  int max_width
-	    = (TYPE_MAIN_VARIANT (TREE_TYPE (x)) == c_bool_type_node
-	       ? CHAR_TYPE_SIZE : TYPE_PRECISION (TREE_TYPE (x)));
+          int boolean_field = TREE_CODE (TREE_TYPE (x)) == BOOLEAN_TYPE;
+          int max_width = boolean_field ? CHAR_TYPE_SIZE
+                                       : TYPE_PRECISION (TREE_TYPE (x));
+
+          /* ISO C99 Boolean fields have one value bit, regardless of
+             the storage size of an ordinary _Bool object.  Keep the
+             historical GNU storage-width extension outside strict
+             mode, but diagnose it under -pedantic. */
+          if (boolean_field && flag_isoc99
+              && compare_tree_int (DECL_INITIAL (x), 1) > 0)
+            {
+              if (cpp_get_options (parse_in)->lang == CLK_STDC99)
+                error_with_decl (x, "width of Boolean bit-field `%s' exceeds one bit");
+              else if (pedantic)
+                pedwarn_with_decl (x, "width of Boolean bit-field `%s' exceeds one bit");
+            }
 
 	  if (tree_int_cst_sgn (DECL_INITIAL (x)) < 0)
 	    error_with_decl (x, "negative width in bit-field `%s'");
 	  else if (0 < compare_tree_int (DECL_INITIAL (x), max_width))
-	    pedwarn_with_decl (x, "width of `%s' exceeds its type");
+            {
+              if (boolean_field && flag_isoc99)
+                error_with_decl (x, "width of `%s' exceeds its type");
+              else
+                pedwarn_with_decl (x, "width of `%s' exceeds its type");
+            }
 	  else if (integer_zerop (DECL_INITIAL (x)) && DECL_NAME (x) != 0)
 	    error_with_decl (x, "zero width for bit-field `%s'");
 	  else

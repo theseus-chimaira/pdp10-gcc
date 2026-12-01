@@ -70,3 +70,6 @@ RANLIB_TEST_FOR_TARGET = false
 # No EH unwinder objects for the C-only bare target yet.
 LIB2ADDEH =
 LIB2ADDEHDEP =
+
+# C99 integer types are part of the freestanding compiler interface.
+USER_H += $(srcdir)/config/pdp10/stdint.h
