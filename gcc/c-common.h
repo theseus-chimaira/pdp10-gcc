@@ -365,6 +365,9 @@ extern void c_finish_while_stmt_cond		PARAMS ((tree, tree));
 
 struct c_lang_decl {
   unsigned declared_inline : 1;
+  /* C99 inline-only constraints, recorded before expression folding. */
+  unsigned inline_bad_static : 1;
+  unsigned inline_bad_internal : 1;
 };
 
 /* In a FUNCTION_DECL for which DECL_BUILT_IN does not hold, this is

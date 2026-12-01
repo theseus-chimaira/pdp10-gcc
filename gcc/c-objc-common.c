@@ -346,6 +346,7 @@ finish_cdtor (body)
 void
 c_objc_common_finish_file ()
 {
+  c_finish_inline_declarations ();
   expand_deferred_fns ();
 
   if (static_ctors)

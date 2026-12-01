@@ -1519,6 +1519,7 @@ build_external_ref (id, fun)
   if (TREE_TYPE (ref) == error_mark_node)
     return error_mark_node;
 
+  c_inline_note_reference (ref);
   assemble_external (ref);
   TREE_USED (ref) = 1;
 

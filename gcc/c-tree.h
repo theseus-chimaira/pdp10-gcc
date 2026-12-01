@@ -141,6 +141,16 @@ struct lang_type
    Using the function draws a pedantic warning in this case.  */
 #define C_DECL_ANTICIPATED(EXP) DECL_LANG_FLAG_3 (EXP)
 
+/* ISO C99 6.7.4: only file-scope declarations determine whether
+   an external-linkage definition is inline-only.  These bits are
+   independent of the optimizer's merged DECL_INLINE flags.  */
+#define C_INLINE_FILE(NODE) DECL_LANG_FLAG_5 (FUNCTION_DECL_CHECK (NODE))
+#define C_INLINE_EXTERNAL_DECL(NODE) DECL_LANG_FLAG_6 (FUNCTION_DECL_CHECK (NODE))
+#define C_INLINE_PENDING(NODE) DECL_LANG_FLAG_7 (FUNCTION_DECL_CHECK (NODE))
+extern void c_finish_inline_declarations PARAMS ((void));
+extern void c_inline_note_reference PARAMS ((tree));
+
+
 #ifdef __PDP10_H__
 /* C-only local va_list provenance, recomputed after tree inlining and
    before RTL expansion.  Never inherited as a calling convention. */

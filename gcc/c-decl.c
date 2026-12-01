@@ -2011,6 +2011,21 @@ duplicate_decls (newdecl, olddecl, different_binding_level)
   if (different_binding_level)
     return 0;
 
+  if (flag_isoc99 && TREE_CODE (newdecl) == FUNCTION_DECL
+      && current_binding_level == global_binding_level)
+    {
+      C_INLINE_FILE (newdecl) |= C_INLINE_FILE (olddecl);
+      C_INLINE_EXTERNAL_DECL (newdecl) |= C_INLINE_EXTERNAL_DECL (olddecl);
+      C_INLINE_PENDING (newdecl) |= C_INLINE_PENDING (olddecl);
+      if (DECL_LANG_SPECIFIC (olddecl))
+        {
+          DECL_LANG_SPECIFIC (newdecl)->base.inline_bad_static
+            |= DECL_LANG_SPECIFIC (olddecl)->base.inline_bad_static;
+          DECL_LANG_SPECIFIC (newdecl)->base.inline_bad_internal
+            |= DECL_LANG_SPECIFIC (olddecl)->base.inline_bad_internal;
+        }
+    }
+
   /* Copy most of the decl-specific fields of NEWDECL into OLDDECL.
      But preserve OLDDECL's DECL_UID.  */
   {
@@ -2585,7 +2600,8 @@ redeclaration_error_message (newdecl, olddecl)
       if (DECL_INITIAL (olddecl) != 0 && DECL_INITIAL (newdecl) != 0
 	  /* However, defining once as extern inline and a second
 	     time in another way is ok.  */
-	  && ! (DECL_DECLARED_INLINE_P (olddecl) && DECL_EXTERNAL (olddecl)
+	  && ! (!flag_isoc99
+                 && DECL_DECLARED_INLINE_P (olddecl) && DECL_EXTERNAL (olddecl)
 	       && ! (DECL_DECLARED_INLINE_P (newdecl)
 		     && DECL_EXTERNAL (newdecl))))
 	return 1;
@@ -3165,6 +3181,12 @@ shadow_tag_warned (declspecs, warned)
 		}
 	    }
 	}
+      else if (flag_isoc99 && code == IDENTIFIER_NODE
+               && C_RID_CODE (value) == RID_INLINE)
+        {
+          pedwarn ("inline specifier is only valid on a function declaration");
+          warned = 1;
+        }
       else
 	{
 	  if (!warned && ! in_system_header)
@@ -3579,6 +3601,13 @@ finish_decl (decl, init, asmspec_tree)
       SET_DECL_RTL (decl, NULL_RTX);
       SET_DECL_ASSEMBLER_NAME (decl, get_identifier (asmspec));
     }
+
+  if (flag_isoc99 && current_function_decl
+      && C_INLINE_PENDING (current_function_decl)
+      && TREE_CODE (decl) == VAR_DECL && TREE_STATIC (decl)
+      && DECL_CONTEXT (decl) == current_function_decl
+      && !DECL_EXTERNAL (decl) && !TREE_READONLY (decl))
+    DECL_LANG_SPECIFIC (current_function_decl)->base.inline_bad_static = 1;
 
   /* Output the assembler code and/or RTL code for variables and functions,
      unless the type is an undefined structure or union.
@@ -4684,6 +4713,12 @@ grokdeclarator (declarator, declspecs, decl_context, initialized)
 
   /* Now TYPE has the actual type.  */
 
+  if (flag_isoc99 && inlinep
+      && (TREE_CODE (type) != FUNCTION_TYPE
+          || (specbits & (1 << (int) RID_TYPEDEF))
+          || (decl_context != NORMAL && decl_context != FUNCDEF)))
+    pedwarn ("inline specifier is only valid on a function declaration");
+
   /* Did array size calculations overflow?  */
 
   if (TREE_CODE (type) == ARRAY_TYPE
@@ -4940,6 +4975,13 @@ grokdeclarator (declarator, declspecs, decl_context, initialized)
 	if (defaulted_int)
 	  C_FUNCTION_IMPLICIT_INT (decl) = 1;
 
+        if (flag_isoc99 && current_binding_level == global_binding_level)
+          {
+            C_INLINE_FILE (decl) = inlinep;
+            C_INLINE_EXTERNAL_DECL (decl)
+              = !inlinep || (specbits & (1 << (int) RID_EXTERN)) != 0;
+          }
+
 	/* Record presence of `inline', if it is reasonable.  */
 	if (MAIN_NAME_P (declarator))
 	  {
@@ -4958,7 +5000,7 @@ grokdeclarator (declarator, declspecs, decl_context, initialized)
 	    if (initialized)
 	      {
 		DECL_INLINE (decl) = 1;
-		if (specbits & (1 << (int) RID_EXTERN))
+		if (!flag_isoc99 && (specbits & (1 << (int) RID_EXTERN)))
 		  current_extern_inline = 1;
 	      }
 	  }
@@ -4996,7 +5038,7 @@ grokdeclarator (declarator, declspecs, decl_context, initialized)
 	if (size_varies)
 	  C_DECL_VARIABLE_SIZE (decl) = 1;
 
-	if (inlinep)
+	if (inlinep && !flag_isoc99)
 	  pedwarn_with_decl (decl, "variable `%s' declared `inline'");
 
 	DECL_EXTERNAL (decl) = extern_ref;
@@ -6219,6 +6261,18 @@ start_function (declspecs, declarator, attributes)
 
   current_function_decl = pushdecl (decl1);
 
+  /* The complete set of file-scope declarations is not known yet.
+     An inline-only candidate may acquire an external definition
+     through a later ordinary or extern declaration. */
+  if (flag_isoc99 && TREE_PUBLIC (current_function_decl)
+      && !DECL_CONTEXT (current_function_decl)
+      && C_INLINE_FILE (current_function_decl)
+      && !C_INLINE_EXTERNAL_DECL (current_function_decl))
+    {
+      C_INLINE_PENDING (current_function_decl) = 1;
+      DECL_EXTERNAL (current_function_decl) = 1;
+    }
+
   pushlevel (0);
   declare_parm_level (1);
   current_binding_level->subblocks_tag_transparent = 1;
@@ -6770,14 +6824,60 @@ finish_function (nested, can_defer_p)
 
   if (! nested)
     {
-      /* Generate RTL for the body of this function.  */
-      c_expand_body (fndecl, nested, can_defer_p);
+      /* Even at -O0 retain a pending ISO inline body until all its
+         file-scope declarations are known.  Reuse the existing
+         deferred-function queue; no separate source or RTL copy. */
+      if (flag_isoc99 && C_INLINE_PENDING (fndecl))
+        defer_fn (fndecl);
+      else
+        c_expand_body (fndecl, nested, can_defer_p);
 
       /* Let the error reporting routines know that we're outside a
 	 function.  For a nested function, this value is used in
 	 pop_c_function_context and then reset via pop_function_context.  */
       current_function_decl = NULL;
     }
+}
+
+/* Record lexical references before folding can erase them, including
+   unevaluated operands such as sizeof.  Diagnose at end of file, since
+   a later file-scope declaration may make this an external definition. */
+void
+c_inline_note_reference (tree ref)
+{
+  if (flag_isoc99 && current_function_decl
+      && C_INLINE_PENDING (current_function_decl)
+      && (TREE_CODE (ref) == VAR_DECL || TREE_CODE (ref) == FUNCTION_DECL)
+      && !TREE_PUBLIC (ref) && !DECL_CONTEXT (ref)
+      && (TREE_STATIC (ref) || TREE_CODE (ref) == FUNCTION_DECL))
+    DECL_LANG_SPECIFIC (current_function_decl)->base.inline_bad_internal = 1;
+}
+
+void
+c_finish_inline_declarations (void)
+{
+  tree decl;
+
+  if (!flag_isoc99)
+    return;
+  for (decl = getdecls (); decl; decl = TREE_CHAIN (decl))
+    if (TREE_CODE (decl) == FUNCTION_DECL && TREE_PUBLIC (decl)
+        && C_INLINE_FILE (decl))
+      {
+        if (!DECL_INITIAL (decl))
+          pedwarn_with_decl (decl, "inline function `%s' declared but not defined");
+        else if (C_INLINE_PENDING (decl))
+          {
+            DECL_EXTERNAL (decl) = !C_INLINE_EXTERNAL_DECL (decl);
+            if (DECL_EXTERNAL (decl))
+              {
+                if (DECL_LANG_SPECIFIC (decl)->base.inline_bad_static)
+                  pedwarn_with_decl (decl, "inline definition of `%s' contains a modifiable static object");
+                if (DECL_LANG_SPECIFIC (decl)->base.inline_bad_internal)
+                  pedwarn_with_decl (decl, "inline definition of `%s' refers to an identifier with internal linkage");
+              }
+          }
+      }
 }
 
 /* Generate the RTL for a deferred function FNDECL.  */
@@ -6788,6 +6888,16 @@ c_expand_deferred_function (fndecl)
 {
   /* DECL_INLINE or DECL_RESULT might got cleared after the inline
      function was deferred, e.g. in duplicate_decls.  */
+  if (flag_isoc99 && C_INLINE_PENDING (fndecl))
+    {
+      C_INLINE_PENDING (fndecl) = 0;
+      if (DECL_EXTERNAL (fndecl))
+        return;
+      if (DECL_RESULT (fndecl))
+        c_expand_body (fndecl, 0, 0);
+      current_function_decl = NULL;
+      return;
+    }
   if (DECL_INLINE (fndecl) && DECL_RESULT (fndecl))
     {
       c_expand_body (fndecl, 0, 0);
