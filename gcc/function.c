@@ -4844,18 +4844,21 @@ assign_parms (fndecl)
       {
 	rtx offset_rtx = ARGS_SIZE_RTX (stack_offset);
 
-	if (offset_rtx == const0_rtx)
-	  stack_parm = gen_rtx_MEM (promoted_mode, internal_arg_pointer);
+	/* PDP-10 argument offsets are computed in C bytes, but
+	   stack addresses are word addresses.  Variable offsets are
+	   aligned to the parameter boundary, just like constant ones.  */
+	if (GET_CODE (offset_rtx) == CONST_INT)
+	  offset_rtx = GEN_INT (INTVAL (offset_rtx)
+	                        / (UNITS_PER_WORD / REAL_UNITS_PER_WORD));
 	else
-	  {
-	    /* PDP-10: offset in words, not units.  */
-	    offset_rtx = GEN_INT (INTVAL (offset_rtx)
-				  / (UNITS_PER_WORD / REAL_UNITS_PER_WORD));
-	    stack_parm = gen_rtx_MEM (promoted_mode,
-				      gen_rtx_PLUS (Pmode,
-						    internal_arg_pointer,
-						    offset_rtx));
-	  }
+	  offset_rtx = expand_simple_binop (Pmode, ASHIFTRT, offset_rtx,
+	                                    GEN_INT (2), NULL_RTX, 0,
+	                                    OPTAB_DIRECT);
+	stack_parm = gen_rtx_MEM (promoted_mode,
+	                         offset_rtx == const0_rtx
+	                         ? internal_arg_pointer
+	                         : gen_rtx_PLUS (Pmode, internal_arg_pointer,
+	                                         offset_rtx));
 
 	set_mem_attributes (stack_parm, parm, 1);
       }
@@ -5454,11 +5457,13 @@ assign_parms (fndecl)
        / STACK_BYTES) * STACK_BYTES;
 
 #ifdef ARGS_GROW_DOWNWARD
+  /* The variable part of args_size is signed.  Negate the complete
+     argument size, just as in the constant case.  */
   current_function_arg_offset_rtx
     = (stack_args_size.var == 0 ? GEN_INT (-stack_args_size.constant)
-       : expand_expr (size_diffop (stack_args_size.var,
-				   size_int (-stack_args_size.constant)),
-		      NULL_RTX, VOIDmode, 0));
+       : expand_expr (size_binop (MINUS_EXPR, ssize_int (0),
+                                  ARGS_SIZE_TREE (stack_args_size)),
+                      NULL_RTX, VOIDmode, 0));
 #else
   current_function_arg_offset_rtx = ARGS_SIZE_RTX (stack_args_size);
 #endif
@@ -6813,11 +6818,9 @@ expand_function_start (subr, parms_have_cleanups)
     {
       last_ptr = assign_stack_local (Pmode, GET_MODE_SIZE (Pmode), 0);
 
-      /* Delay copying static chain if it is not a register to avoid
-	 conflicts with regs used for parameters.  */
-      if (! SMALL_REGISTER_CLASSES
-	  || GET_CODE (static_chain_incoming_rtx) == REG)
-	emit_move_insn (last_ptr, static_chain_incoming_rtx);
+      /* The PDP-10 receives the chain in its dedicated register.  Save
+         it before parameter expansion can use or clobber that register.  */
+      emit_move_insn (last_ptr, static_chain_incoming_rtx);
     }
 
   /* If the parameters of this function need cleaning up, get a label
@@ -6898,46 +6901,18 @@ expand_function_start (subr, parms_have_cleanups)
 	}
     }
 
-  /* Initialize rtx for parameters and local variables.
-     In some cases this requires emitting insns.  */
-
-  assign_parms (subr);
-
-  /* Copy the static chain now if it wasn't a register.  The delay is to
-     avoid conflicts with the parameter passing registers.  */
-
-  if (SMALL_REGISTER_CLASSES && current_function_needs_context)
-      if (GET_CODE (static_chain_incoming_rtx) != REG)
-        emit_move_insn (last_ptr, static_chain_incoming_rtx);
-
-  /* The following was moved from init_function_start.
-     The move is supposed to make sdb output more accurate.  */
-  /* Indicate the beginning of the function body,
-     as opposed to parm setup.  */
-  emit_note (NULL, NOTE_INSN_FUNCTION_BEG);
-
-  if (GET_CODE (get_last_insn ()) != NOTE)
-    emit_note (NULL, NOTE_INSN_DELETED);
-  parm_birth_insn = get_last_insn ();
-
+  /* Parameter sizes can refer to saved expressions in enclosing
+     functions.  Establish the lexical display before expanding them.
+     The PDP-10 static chain is passed in a dedicated register, not
+     an argument register.  */
   context_display = 0;
   if (current_function_needs_context)
     {
       /* Fetch static chain values for containing functions.  */
       tem = decl_function_context (current_function_decl);
-      /* Copy the static chain pointer into a pseudo.  If we have
-	 small register classes, copy the value from memory if
-	 static_chain_incoming_rtx is a REG.  */
+      /* Keep the incoming chain in a pseudo while expanding parameters.  */
       if (tem)
-	{
-	  /* If the static chain originally came in a register, put it back
-	     there, then move it out in the next insn.  The reason for
-	     this peculiar code is to satisfy function integration.  */
-	  if (SMALL_REGISTER_CLASSES
-	      && GET_CODE (static_chain_incoming_rtx) == REG)
-	    emit_move_insn (static_chain_incoming_rtx, last_ptr);
-	  last_ptr = copy_to_reg (static_chain_incoming_rtx);
-	}
+        last_ptr = copy_to_reg (static_chain_incoming_rtx);
 
       while (tem)
 	{
@@ -6965,6 +6940,21 @@ expand_function_start (subr, parms_have_cleanups)
 						save_expr_regs);
 	}
     }
+
+  /* Initialize rtx for parameters and local variables.
+     In some cases this requires emitting insns.  */
+
+  assign_parms (subr);
+
+  /* The following was moved from init_function_start.
+     The move is supposed to make sdb output more accurate.  */
+  /* Indicate the beginning of the function body,
+     as opposed to parm setup.  */
+  emit_note (NULL, NOTE_INSN_FUNCTION_BEG);
+
+  if (GET_CODE (get_last_insn ()) != NOTE)
+    emit_note (NULL, NOTE_INSN_DELETED);
+  parm_birth_insn = get_last_insn ();
 
   if (current_function_instrument_entry_exit)
     {
