@@ -1618,6 +1618,11 @@ do {								\
    && INTVAL (OP1) > 0						     \
    && CONST_OK_FOR_LETTER_P (INTVAL (OP1), 'I'))
 
+/* Complete recognized patterns, in a common target-specific unit.
+   Unknown costs leave the original combine decision unchanged.  */
+#define TARGET_COMBINE_PATTERN_COST(PATTERN, MEMORY_RESULT_ONLY) \
+  pdp10_combine_pattern_ticks_v8 ((PATTERN), (MEMORY_RESULT_ONLY))
+
 /* An expression giving the cost of an addressing mode that contains
    ADDRESS.  */
 #define ADDRESS_COST(ADDRESS) pdp10_address_cost (ADDRESS)

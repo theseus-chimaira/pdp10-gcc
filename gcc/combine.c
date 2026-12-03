@@ -90,6 +90,7 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 #include "recog.h"
 #include "real.h"
 #include "toplev.h"
+#include "output.h"
 
 /* It is not safe to use ordinary gen_lowpart in combine.
    Use gen_lowpart_for_combine instead.  See comments there.  */
@@ -1541,6 +1542,10 @@ try_combine (i3, i2, i1, new_direct_jump_p)
   rtx link;
   int i;
 
+#ifdef TARGET_COMBINE_PATTERN_COST
+  int old_pattern_cost;
+#endif
+
   /* Exit early if one of the insns involved can't be used for
      combinations.  */
   if (cant_combine_insn_p (i3)
@@ -1556,6 +1561,21 @@ try_combine (i3, i2, i1, new_direct_jump_p)
 #endif
       )
     return 0;
+
+#ifdef TARGET_COMBINE_PATTERN_COST
+  /* Save costs before substitutions can modify the original RTL.  */
+  old_pattern_cost = TARGET_COMBINE_PATTERN_COST (PATTERN (i3), 0);
+  if (old_pattern_cost >= 0)
+    {
+      int cost = TARGET_COMBINE_PATTERN_COST (PATTERN (i2), 0);
+      if (cost >= 0 && i1)
+        {
+          int first = TARGET_COMBINE_PATTERN_COST (PATTERN (i1), 0);
+          cost = first < 0 ? -1 : cost + first;
+        }
+      old_pattern_cost = cost < 0 ? -1 : old_pattern_cost + cost;
+    }
+#endif
 
   combine_attempts++;
   undobuf.other_insn = 0;
@@ -2472,6 +2492,35 @@ try_combine (i3, i2, i1, new_direct_jump_p)
       undo_all ();
       return 0;
     }
+
+#ifdef TARGET_COMBINE_PATTERN_COST
+  /* Compare only fully priced memory-result replacements.  Do this
+     after recognition, before any changes to notes on other insns.
+     Do not try to price the side effects of a modified third-party
+     insn or an unrecognized assembly pattern.  */
+  if (insn_code_number >= 0 && !undobuf.other_insn)
+    {
+      int cost = TARGET_COMBINE_PATTERN_COST (newpat, 1);
+      if (cost >= 0)
+        {
+          if (newi2pat)
+            {
+              int second = TARGET_COMBINE_PATTERN_COST (newi2pat, 0);
+              cost = second < 0 ? -1 : cost + second;
+            }
+          if (rtl_dump_file && cost >= 0)
+            fprintf (rtl_dump_file, "Memory-result cost: old %d new %d%s\n",
+                     old_pattern_cost, cost,
+                     old_pattern_cost >= 0 && cost > old_pattern_cost
+                     ? " rejected" : old_pattern_cost < 0 ? " unknown" : " accepted");
+          if (cost >= 0 && old_pattern_cost >= 0 && cost > old_pattern_cost)
+            {
+              undo_all ();
+              return 0;
+            }
+        }
+    }
+#endif
 
   /* If we had to change another insn, make sure it is valid also.  */
   if (undobuf.other_insn)

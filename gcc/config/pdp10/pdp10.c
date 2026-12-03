@@ -89,7 +89,7 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 #include "function.h"
 #include "ggc.h"
 #include "pdp10-protos.h"
-#include "pdp6-prices-v7.h"
+#include "pdp6-prices-v8.h"
 #include "pdp6-cost-model-v7.h"
 #include "c-tree.h"
 #include "hash.h"
@@ -2416,6 +2416,199 @@ pdp10_speed_cost_v6 (x, outer_code)
  priced:
   return (ticks * COSTS_N_INSNS (1) + PDP6_MOVE_AC - 1)
     / PDP6_MOVE_AC;
+}
+
+/* Price complete, recognized ordinary memory-result patterns before
+   reload.  Keep this separate from expression costs: two SETs in a
+   both-result instruction share the arithmetic and the memory cycle.
+   A negative result means that the pattern is outside this model.
+   Untied register destinations include a possible MOVE; reload can
+   subsequently eliminate it.  These are nominal scalar estimates,
+   not a proof of the latency of an arbitrary instruction sequence.  */
+static int
+pdp10_pdp6_pattern_mem_v8 (rtx mem, enum pdp6_core_request_v7 request)
+{
+  HOST_WIDE_INT off;
+  int unsignedp;
+  rtx address;
+  if (GET_CODE (mem) != MEM || side_effects_p (mem)
+      || (GET_MODE (mem) != SImode && GET_MODE (mem) != SFmode)
+      || MEM_ALIGN (mem) < BITS_PER_WORD)
+    return -1;
+  /* Do not price a promoted packed byte as a full word.  */
+  if (GET_MODE (mem) == SImode
+      && pdp10_qi_mem_logical_offset (mem, &off, &unsignedp))
+    return -1;
+  address = XEXP (mem, 0);
+  if (GET_CODE (address) == CONST_INT
+      && (INTVAL (address) & 0777777) < 16)
+    return -1;
+  return pdp10_pdp6_memory_extra_v7 (mem, request);
+}
+
+static int
+pdp10_pdp6_binary_pattern_v8 (rtx dest, rtx src, rtx both)
+{
+  enum rtx_code code = GET_CODE (src);
+  enum machine_mode mode = GET_MODE (dest);
+  rtx a, b, reg, mem;
+  int extra, ticks, commutative;
+
+  if (mode != SImode && mode != SFmode)
+    return -1;
+  if (GET_MODE (src) != mode)
+    return -1;
+  if (code != PLUS && code != MINUS && code != AND && code != IOR
+      && code != XOR && code != MULT && code != DIV)
+    return -1;
+  if (mode == SImode && (code == MULT || code == DIV))
+    return -1;
+  if (mode == SFmode && (code == AND || code == IOR || code == XOR))
+    return -1;
+  a = XEXP (src, 0);
+  b = XEXP (src, 1);
+  commutative = code != MINUS && code != DIV;
+  if (GET_CODE (dest) == MEM)
+    {
+      /* AOS/SOS with an optional accumulator result.  */
+      if (mode == SImode && code == PLUS && rtx_equal_p (a, dest)
+          && GET_CODE (b) == CONST_INT
+          && (INTVAL (b) == 1 || INTVAL (b) == -1))
+        {
+          extra = pdp10_pdp6_pattern_mem_v8 (dest, PDP6_READ_WORD_V7);
+          if (extra < 0 || (both && REGNO (both) == 0))
+            return -1;
+          ticks = INTVAL (b) == 1
+            ? (both ? PDP6_AOS_BOTH_CORE_BOUND : PDP6_AOS_MEM_CORE_BOUND)
+            : (both ? PDP6_SOS_BOTH_CORE_BOUND : PDP6_SOS_MEM_CORE_BOUND);
+          return ticks + extra;
+        }
+      mem = dest;
+      if (REG_P (a) && rtx_equal_p (b, mem))
+        reg = a;
+      else if (commutative && REG_P (b) && rtx_equal_p (a, mem))
+        reg = b;
+      else
+        return -1;
+      if (GET_MODE (reg) != mode)
+        return -1;
+      extra = pdp10_pdp6_pattern_mem_v8 (mem, PDP6_READ_BINARY_V7);
+      if (extra < 0)
+        return -1;
+      if (mode == SImode)
+        switch (code)
+          {
+          case PLUS: ticks = both ? PDP6_ADDB_CORE : PDP6_ADDM_CORE; break;
+          case MINUS: ticks = both ? PDP6_SUBB_CORE : PDP6_SUBM_CORE; break;
+          case AND: ticks = both ? PDP6_ANDB_CORE : PDP6_ANDM_CORE; break;
+          case IOR: ticks = both ? PDP6_IORB_CORE : PDP6_IORM_CORE; break;
+          case XOR: ticks = both ? PDP6_XORB_CORE : PDP6_XORM_CORE; break;
+          default: return -1;
+          }
+      else
+        switch (code)
+          {
+          case PLUS: ticks = both ? PDP6_FADRB_CORE_DOMAIN_MAX : PDP6_FADRM_CORE_DOMAIN_MAX; break;
+          case MINUS: ticks = both ? PDP6_FSBRB_CORE_DOMAIN_MAX : PDP6_FSBRM_CORE_DOMAIN_MAX; break;
+          case MULT: ticks = both ? PDP6_FMPRB_CORE_DOMAIN_MAX : PDP6_FMPRM_CORE_DOMAIN_MAX; break;
+          case DIV: ticks = both ? PDP6_FDVRB_CORE_DOMAIN_MAX : PDP6_FDVRM_CORE_DOMAIN_MAX; break;
+          default: return -1;
+          }
+      if (both && !rtx_equal_p (both, reg))
+        ticks += PDP6_MOVE_AC;
+      return ticks + extra;
+    }
+
+  if (!REG_P (dest) || both)
+    return -1;
+  if (commutative && REG_P (b)
+      && (!REG_P (a) || rtx_equal_p (dest, b)))
+    { rtx swap = a; a = b; b = swap; }
+  if (!REG_P (a) || GET_MODE (a) != mode)
+    return -1;
+  if (REG_P (b) || GET_CODE (b) == MEM)
+    {
+      if (GET_MODE (b) != mode)
+        return -1;
+      extra = REG_P (b) ? 0
+        : pdp10_pdp6_pattern_mem_v8 (b, PDP6_READ_BINARY_V7);
+      if (extra < 0)
+        return -1;
+      if (mode == SFmode)
+        {
+          /* This helper already includes the memory address cost.  */
+          ticks = pdp10_pdp6_sf_ticks_v3 (code, b);
+          extra = 0;
+          if (ticks < 0)
+            return -1;
+        }
+      else if (code == PLUS)
+        ticks = REG_P (b) ? PDP6_ADD_AC : PDP6_ADD_CORE;
+      else if (code == MINUS)
+        ticks = REG_P (b) ? PDP6_SUB_AC : PDP6_SUB_CORE;
+      else
+        ticks = REG_P (b) ? PDP6_LOGIC_AC : PDP6_LOGIC_CORE;
+    }
+  else if (mode == SImode && code == PLUS && GET_CODE (b) == CONST_INT
+           && INTVAL (b) >= -0777777 && INTVAL (b) <= 0777777)
+    {
+      HOST_WIDE_INT n = INTVAL (b);
+      extra = 0;
+      ticks = (n < 0 ? PDP6_SUB_IMM : PDP6_ADD_IMM) - PDP6_CARRY_MAX
+        + pdp6_known_half_carry_max_v7 ((unsigned long) (n < 0 ? -n : n));
+    }
+  else
+    return -1;
+  return ticks + extra + (rtx_equal_p (dest, a) ? 0 : PDP6_MOVE_AC);
+}
+
+int
+pdp10_combine_pattern_ticks_v8 (rtx pat, int memory_result_only)
+{
+  rtx dest, src, both = NULL_RTX;
+  int extra;
+  if (!pdp10_pdp6_speed_active_v4 () || !pat)
+    return -1;
+  if (GET_CODE (pat) == PARALLEL)
+    {
+      rtx m, r;
+      if (XVECLEN (pat, 0) != 2)
+        return -1;
+      m = XVECEXP (pat, 0, 0);
+      r = XVECEXP (pat, 0, 1);
+      if (GET_CODE (m) != SET || GET_CODE (r) != SET)
+        return -1;
+      if (REG_P (SET_DEST (m)))
+        { rtx swap = m; m = r; r = swap; }
+      if (GET_CODE (SET_DEST (m)) != MEM || !REG_P (SET_DEST (r))
+          || GET_MODE (SET_DEST (m)) != GET_MODE (SET_DEST (r))
+          || !rtx_equal_p (SET_SRC (m), SET_SRC (r)))
+        return -1;
+      both = SET_DEST (r);
+      pat = m;
+    }
+  if (GET_CODE (pat) != SET)
+    return -1;
+  dest = SET_DEST (pat);
+  src = SET_SRC (pat);
+  if (GET_MODE (dest) != SImode && GET_MODE (dest) != SFmode)
+    return -1;
+  if (memory_result_only && GET_CODE (dest) != MEM)
+    return -1;
+  if (!both && REG_P (src) && GET_MODE (src) == GET_MODE (dest))
+    {
+      if (REG_P (dest))
+        return PDP6_MOVE_AC;
+      extra = pdp10_pdp6_pattern_mem_v8 (dest, PDP6_WRITE_WORD_V7);
+      return extra < 0 ? -1 : PDP6_STORE_CORE + extra;
+    }
+  if (!both && REG_P (dest) && GET_CODE (src) == MEM
+      && GET_MODE (src) == GET_MODE (dest))
+    {
+      extra = pdp10_pdp6_pattern_mem_v8 (src, PDP6_READ_WORD_V7);
+      return extra < 0 ? -1 : PDP6_LOAD_CORE + extra;
+    }
+  return pdp10_pdp6_binary_pattern_v8 (dest, src, both);
 }
 
 /* Called by the RTX_COSTS macro.
