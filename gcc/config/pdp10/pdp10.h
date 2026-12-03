@@ -1608,9 +1608,13 @@ do {								\
     else								     \
       return COSTS_N_INSNS (20);					     \
   case NE:								     \
+    { int price = pdp10_speed_cost_v6 ((X), (OUTER_CODE));       \
+      if (price >= 0) return price; }                          \
     return COSTS_N_INSNS (2);						     \
   case EQ: case GE: case GT: case LE: case LT:				     \
   case GEU: case GTU: case LEU: case LTU:				     \
+    { int price = pdp10_speed_cost_v6 ((X), (OUTER_CODE));       \
+      if (price >= 0) return price; }                          \
     return COSTS_N_INSNS (optimize_size ? 3 : 2);			     \
   case UNSPEC:								     \
     { int price = pdp10_speed_cost_v6 ((X), (OUTER_CODE));       \

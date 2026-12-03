@@ -90,6 +90,7 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 #include "ggc.h"
 #include "pdp10-protos.h"
 #include "pdp6-prices-v26.h"
+#include "pdp6-prices-v34.h"
 #include "pdp6-cost-model-v7.h"
 #include "c-tree.h"
 #include "hash.h"
@@ -2792,7 +2793,97 @@ pdp10_register_move_cost_v33 (enum machine_mode mode)
   return 1;
 }
 
+int pdp10_comparison_operator PARAMS ((rtx, enum machine_mode));
 static int pdp10_pdp6_pattern_mem_v8 (rtx, enum pdp6_core_request_v7);
+
+/* Ordinary Boolean result, not a branch or a comparison embedded in
+   another expression.  The CAM/SKIP sequence executes either TDZA
+   or MOVEI, never both.  Leave unsigned, wide and composite tests to
+   their existing expansion policy. */
+static int
+pdp10_pdp6_compare_ticks_v34 (rtx x)
+{
+  rtx a, b;
+  enum machine_mode mode;
+  int zero, ticks, extra;
+  if (GET_MODE (x) != SImode || !pdp10_comparison_operator (x, VOIDmode))
+    return -1;
+  a = XEXP (x, 0);
+  b = XEXP (x, 1);
+  mode = GET_MODE (a);
+  if (mode != SImode && mode != SFmode)
+    return -1;
+  zero = (mode == SImode ? b == const0_rtx
+          : pdp10_const_double_0_operand (b, SFmode));
+  if (zero)
+    {
+      if (REG_P (a))
+        ticks = PDP6_SKIP_AC_V34;
+      else
+        {
+          extra = pdp10_pdp6_pattern_mem_v8 (a, PDP6_READ_WORD_V7);
+          if (extra < 0)
+            return -1;
+          ticks = PDP6_SKIP_CORE_V34 + extra;
+        }
+      return ticks + (GET_CODE (x) == NE ? PDP6_MOVEI_V34 : PDP6_TDZA_V34);
+    }
+  if (!REG_P (a) || GET_MODE (b) != mode)
+    return -1;
+  if (REG_P (b))
+    ticks = PDP6_CAM_AC_V34;
+  else
+    {
+      extra = pdp10_pdp6_pattern_mem_v8 (b, PDP6_READ_BINARY_V7);
+      if (extra < 0)
+        return -1;
+      ticks = PDP6_CAM_CORE_V34 + extra;
+    }
+  return ticks + PDP6_TDZA_V34;
+}
+
+/* Explicit register-only operations with unambiguous output sequences.
+   Count the untied copy when allocation may still require it.  A
+   native byte MEM, unlike a register, needs pointer provenance. */
+static int
+pdp10_pdp6_register_unspec_ticks_v34 (rtx x)
+{
+  rtx a, b;
+  int code, n;
+  if (GET_CODE (x) != UNSPEC)
+    return -1;
+  code = XINT (x, 1);
+  n = XVECLEN (x, 0);
+  if (!n || !REG_P (XVECEXP (x, 0, 0)))
+    return -1;
+  a = XVECEXP (x, 0, 0);
+  if (code == UNSPEC_NATIVE_BYTE && n == 2)
+    {
+      b = XVECEXP (x, 0, 1);
+      if (GET_CODE (b) != CONST_INT || INTVAL (b) <= 0 || INTVAL (b) > 18)
+        return -1;
+      if ((GET_MODE (x) == SImode
+           && (GET_MODE (a) == QImode || GET_MODE (a) == HImode))
+          || ((GET_MODE (x) == QImode || GET_MODE (x) == HImode)
+              && GET_MODE (a) == SImode))
+        return PDP6_MOVE_AC + PDP6_LOGIC_IMM_SAMPLE_MAX;
+      return -1;
+    }
+  if (GET_MODE (x) != SImode || GET_MODE (a) != SImode)
+    return -1;
+  if (code == UNSPEC_POINTER_INTEGER && n == 1)
+    return PDP6_MOVE_AC;
+  if ((code == UNSPEC_MULSI_LOW || code == UNSPEC_TRNE_TLO) && n == 2
+      && REG_P (XVECEXP (x, 0, 1))
+      && GET_MODE (XVECEXP (x, 0, 1)) == SImode)
+    return PDP6_TRNE + PDP6_TLZ;
+  if (code == UNSPEC_TLNE_TLZA_TLO && n == 4
+      && GET_CODE (XVECEXP (x, 0, 1)) == CONST_INT
+      && GET_CODE (XVECEXP (x, 0, 2)) == CONST_INT
+      && GET_CODE (XVECEXP (x, 0, 3)) == CONST_INT)
+    return PDP6_TRNE + PDP6_TLZ;
+  return -1;
+}
 
 /* Explicit hardware shift RTL uses the raw effective count, not the
    direction or precision of the C value.  The 166 uses the low eight
@@ -3187,6 +3278,8 @@ pdp10_speed_cost_v6 (x, outer_code)
       if (ticks < 0)
         ticks = pdp10_pdp6_conversion_ticks_v28 (x);
       if (ticks < 0)
+        ticks = pdp10_pdp6_register_unspec_ticks_v34 (x);
+      if (ticks < 0)
         return -1;
       goto priced;
     }
@@ -3198,9 +3291,18 @@ pdp10_speed_cost_v6 (x, outer_code)
     return -1;
 
   code = GET_CODE (x);
+  if (pdp10_comparison_operator (x, VOIDmode))
+    {
+      ticks = pdp10_pdp6_compare_ticks_v34 (x);
+      if (ticks < 0)
+        return -1;
+      goto priced;
+    }
   if (code == UNSPEC)
     {
       ticks = pdp10_pdp6_conversion_ticks_v28 (x);
+      if (ticks < 0)
+        ticks = pdp10_pdp6_register_unspec_ticks_v34 (x);
       if (ticks < 0)
         ticks = XINT (x, 1) == UNSPEC_FSC
           ? pdp10_pdp6_fsc_ticks_v26 (x)
