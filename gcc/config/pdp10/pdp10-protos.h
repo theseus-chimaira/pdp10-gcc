@@ -99,6 +99,7 @@ extern int	pdp10_pdp6_speed_active_v4 PARAMS ((void));
 extern int	pdp10_memory_move_cost_v6 PARAMS ((enum machine_mode, int));
 extern int	pdp10_speed_cost_v6 PARAMS ((rtx x, Rcode outer_code));
 extern int	pdp10_combine_pattern_ticks_v8 PARAMS ((rtx, int));
+extern rtx	pdp10_expand_word_preinc_v9 PARAMS ((rtx, rtx));
 extern int	pdp10_operand_cost PARAMS ((rtx x, Rcode outer_code));
 extern int	pdp10_address_cost PARAMS ((rtx address));
 

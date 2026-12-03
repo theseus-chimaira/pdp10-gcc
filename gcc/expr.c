@@ -12934,6 +12934,20 @@ expand_increment (exp, post, ignore)
   if (TYPE_TRAP_SIGNED (TREE_TYPE (exp)))
     this_optab = this_optab == add_optab ? addv_optab : subv_optab;
 
+  /* PDP-6 can update an ordinary word and return the new value in
+     one instruction.  Keep the actual value, not an lvalue that
+     the caller would reload.  Do not bypass narrow integer,
+     pointer, trapping, postincrement or writeback expansion.  */
+  if (!post && !ignore && !op0_is_copy && !bad_subreg
+      && this_optab == add_optab && mode == SImode
+      && INTEGRAL_TYPE_P (TREE_TYPE (exp))
+      && TYPE_PRECISION (TREE_TYPE (exp)) == BITS_PER_WORD)
+    {
+      rtx result = pdp10_expand_word_preinc_v9 (op0, op1);
+      if (result)
+        return result;
+    }
+
   /* For a preincrement, see if we can do this with a single instruction.  */
   if (!post)
     {

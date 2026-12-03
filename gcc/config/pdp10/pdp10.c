@@ -2446,6 +2446,31 @@ pdp10_pdp6_pattern_mem_v8 (rtx mem, enum pdp6_core_request_v7 request)
   return pdp10_pdp6_memory_extra_v7 (mem, request);
 }
 
+/* Preserve the value produced by a full-word preincrement instead
+   of returning a memory reference that will have to be read again.
+   Use the existing two-result insns, with a nonzero AC constraint.
+   Size mode already preserves the load/update pair for peephole2;
+   keep that path unchanged.  */
+rtx
+pdp10_expand_word_preinc_v9 (rtx mem, rtx delta)
+{
+  rtx result;
+  if (!optimize || !pdp10_pdp6_speed_active_v4 ()
+      || !pdp10_arch || strcmp (pdp10_arch, "166") != 0
+      || GET_CODE (mem) != MEM || GET_MODE (mem) != SImode
+      || GET_CODE (delta) != CONST_INT
+      || (INTVAL (delta) != 1 && INTVAL (delta) != -1)
+      || queued_subexp_p (mem)
+      || pdp10_pdp6_pattern_mem_v8 (mem, PDP6_READ_WORD_V7) < 0)
+    return NULL_RTX;
+
+  result = gen_reg_rtx (SImode);
+  emit_insn (INTVAL (delta) == 1
+             ? gen_pdp10_aos_and_move (mem, result)
+             : gen_pdp10_sos_and_move (mem, result));
+  return result;
+}
+
 static int
 pdp10_pdp6_binary_pattern_v8 (rtx dest, rtx src, rtx both)
 {

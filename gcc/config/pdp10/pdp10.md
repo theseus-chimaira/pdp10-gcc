@@ -2890,7 +2890,7 @@
   ""
   "addb %1,%0")
 
-(define_insn "*AOS_and_move"
+(define_insn "pdp10_aos_and_move"
   [(set (match_operand:SI 0 "nonimmediate_operand" "+rm")
 	(plus:SI (match_dup 0) (const_int 1)))
    (set (match_operand:SI 1 "register_operand" "=x")
@@ -3034,7 +3034,7 @@
   ""
   "subb %1,%0")
 
-(define_insn "*SOS_and_move"
+(define_insn "pdp10_sos_and_move"
   [(set (match_operand:SI 0 "nonimmediate_operand" "+rm")
 	(plus:SI (match_dup 0) (const_int -1)))
    (set (match_operand:SI 1 "register_operand" "=x")
@@ -7784,6 +7784,27 @@
 	  (plus:SI (match_dup 0) (const_int -1)))
      (set (match_dup 1)
 	  (plus:SI (match_dup 0) (const_int -1)))])])
+
+;; AOS/SOS a,m; MOVE b,a -> AOS/SOS b,m if a is dead.
+;; The address is evaluated before the AC result is written, so b
+;; may be the address register.  The allocator treats the two SETs
+;; in the original PARALLEL as conflicting with the address register.
+;; Retarget only after allocation and preserve the nonzero AC rule.
+(define_peephole2
+  [(parallel
+    [(set (match_operand:SI 0 "memory_operand" "")
+          (plus:SI (match_dup 0)
+                   (match_operand:SI 3 "const_int_operand" "")))
+     (set (match_operand:SI 1 "register_operand" "")
+          (plus:SI (match_dup 0) (match_dup 3)))])
+   (set (match_operand:SI 2 "register_operand" "") (match_dup 1))]
+  "pdp10_pdp6_speed_active_v4 ()
+   && (INTVAL (operands[3]) == 1 || INTVAL (operands[3]) == -1)
+   && REGNO (operands[2]) != 0
+   && peep2_reg_dead_p (2, operands[1])"
+  [(parallel
+    [(set (match_dup 0) (plus:SI (match_dup 0) (match_dup 3)))
+     (set (match_dup 2) (plus:SI (match_dup 0) (match_dup 3)))])])
 
 ;; AOS a,m
 ;; CAILE a,0			->	AOSLE a,m
