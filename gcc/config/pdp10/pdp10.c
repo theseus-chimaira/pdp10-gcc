@@ -89,7 +89,7 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 #include "function.h"
 #include "ggc.h"
 #include "pdp10-protos.h"
-#include "pdp6-prices-v12.h"
+#include "pdp6-prices-v13.h"
 #include "pdp6-cost-model-v7.h"
 #include "c-tree.h"
 #include "hash.h"
@@ -2319,20 +2319,93 @@ pdp10_pdp6_wide_div_ticks_v5 (enum rtx_code code, rtx operand)
   return core + wrapper + materialize;
 }
 
-/* Simple QI loads and stores through an AC-held or core-held
-   pointer.  Field/scalar metadata can select other expansions,
-   and is deliberately excluded.  A core-held pointer is a
+/* Scalar COMPONENT_REFs addressed by a register rebuild the nine-bit
+   pointer in AC0.  Share the selector calculation with final output;
+   array elements have a different address contract.  */
+static int
+pdp10_qi_component_reg_pos_v13 (rtx mem)
+{
+  tree expr, field;
+  HOST_WIDE_INT inword;
+  if (GET_CODE (mem) != MEM || GET_MODE (mem) != QImode
+      || !REG_P (XEXP (mem, 0)))
+    return -1;
+  expr = MEM_EXPR (mem);
+  if (!expr || TREE_CODE (expr) != COMPONENT_REF
+      || TREE_CODE (TREE_TYPE (expr)) == ARRAY_TYPE)
+    return -1;
+  field = TREE_OPERAND (expr, 1);
+  if (!field || TREE_CODE (field) != FIELD_DECL)
+    return -1;
+  inword = ((int_bit_position (field) + BITS_PER_UNIT - 1)
+            / BITS_PER_UNIT) % UNITS_PER_WORD;
+  if (inword < 0)
+    inword += UNITS_PER_WORD;
+  return (int) inword * BITS_PER_UNIT;
+}
+
+/* Known selector, direct core data, pointer constructed in a fast AC.
+   The generated constants come from the full byte-domain model. */
+static int
+pdp10_pdp6_rebuilt_byte_ticks_v13 (int size, int pos, int store)
+{
+  int a = store ? PDP6_DPB_REBUILT_CORE_A : PDP6_LDB_REBUILT_CORE_A;
+  int b = store ? PDP6_DPB_REBUILT_CORE_B : PDP6_LDB_REBUILT_CORE_B;
+  a += 75 * (size - 1);
+  return 75 * (36 - pos - size) + (a > b ? a : b);
+}
+
+/* Known literal selector using the same fixed-address components as
+   the explicit field model.  An indexed address retains the existing
+   conservative unknown-carry allowance. */
+static int
+pdp10_pdp6_literal_byte_ticks_v13 (int size, int pos, int store, int index)
+{
+  int a, b;
+  if (index)
+    {
+      a = store ? PDP6_DPB_LITERAL_CORE_INDEXED_A : PDP6_LDB_LITERAL_CORE_INDEXED_A;
+      b = store ? PDP6_DPB_LITERAL_CORE_INDEXED_B : PDP6_LDB_LITERAL_CORE_INDEXED_B;
+    }
+  else
+    {
+      a = store ? PDP6_DPB_LITERAL_CORE_A : PDP6_LDB_LITERAL_CORE_A;
+      b = store ? PDP6_DPB_LITERAL_CORE_B : PDP6_LDB_LITERAL_CORE_B;
+    }
+  a += 75 * (size - 1);
+  return 75 * (36 - pos - size) + (a > b ? a : b)
+    + (index ? PDP6_CARRY_MAX : 0);
+}
+
+/* QI loads and stores through an AC-held or core-held pointer,
+   including the explicit component forms above.  Other metadata
+   forms remain excluded.  A core-held pointer is a
    byte-pointer fetch, not the extra indirect level of a word MEM. */
 static int
 pdp10_pdp6_byte_ticks_v6 (rtx operand, int sign, int store)
 {
   rtx address;
-  int ticks, extra;
-  if (GET_CODE (operand) != MEM || GET_MODE (operand) != QImode
-      || MEM_EXPR (operand) || MEM_SCALAR_P (operand)
-      || MEM_ALIGN (operand) >= BITS_PER_WORD)
+  int ticks, extra, pos;
+  if (GET_CODE (operand) != MEM || GET_MODE (operand) != QImode)
     return -1;
   address = XEXP (operand, 0);
+  /* The native signed extension pattern does not use the component
+     reconstruction path, except for the special PRE_INC load. */
+  if (!store && GET_CODE (address) == PRE_INC
+      && REG_P (XEXP (address, 0))
+      && REGNO (XEXP (address, 0)) != 0
+      && pdp10_qi_mem_expr_bitpos (operand, &pos))
+    {
+      ticks = pdp10_pdp6_literal_byte_ticks_v13 (9, pos, 0, 1);
+      return ticks + (sign ? PDP6_TRNE + PDP6_LOGIC_IMM_SAMPLE_MAX : 0);
+    }
+  pos = pdp10_qi_component_reg_pos_v13 (operand);
+  if (!sign && pos >= 0)
+    return PDP6_HALF_LOAD_AC + PDP6_TLO
+      + pdp10_pdp6_rebuilt_byte_ticks_v13 (9, pos, store);
+  if (MEM_EXPR (operand) || MEM_SCALAR_P (operand)
+      || MEM_ALIGN (operand) >= BITS_PER_WORD)
+    return -1;
   if (REG_P (address))
     ticks = store ? PDP6_DPB_ACPTR_DOMAIN_MAX : PDP6_LDB_ACPTR_DOMAIN_MAX;
   else if (GET_CODE (address) == PRE_INC && REG_P (XEXP (address, 0)))
@@ -2387,10 +2460,29 @@ pdp10_pdp6_field_ticks_v10 (rtx field, int store)
       addr = XEXP (operand, 0);
       /* Nine-bit left-field output can instead use the encoded
          pointer or source FIELD_DECL.  Leave it unpriced.  */
-      if (size == 9 && pos == 0)
+      if (size == 9 && pos == 0
+          && (MEM_EXPR (operand) || !CONSTANT_ADDRESS_P (addr)
+              || pdp10_const_byte_pointer_p (addr)))
         return -1;
       if (GET_CODE (addr) == CONST_INT)
         return -1;
+      /* Explicit indirect fields use HRRZ of the containing word
+         pointer, TLO of the selector and an AC-pointer byte move.
+         Only unsigned paths that actually reach output_bitfield_move
+         are eligible, not the signed/width-16 shift sequences. */
+      if (!sign && (store || size != 16) && size != 36
+          && VALID_OWGBP_BYTE_SIZE_P (size)
+          && GET_CODE (addr) == MEM && GET_MODE (addr) == Pmode
+          && !MEM_EXPR (operand) && !side_effects_p (addr))
+        {
+          rtx pointer = XEXP (addr, 0);
+          int ix = CONSTANT_ADDRESS_P (pointer) ? 0 : pdp10_pdp6_index_v7 (pointer);
+          if (ix < 0 || GET_CODE (pointer) == CONST_INT)
+            return -1;
+          return PDP6_HALF_LOAD_CORE + PDP6_TLO
+            + pdp6_core_extra_v7 (ix, PDP6_NO_INDIRECT_V7, PDP6_READ_WORD_V7)
+            + pdp10_pdp6_rebuilt_byte_ticks_v13 (size, pos, store);
+        }
       if (!CONSTANT_ADDRESS_P (addr))
         {
           index = pdp10_pdp6_index_v7 (addr);
@@ -2444,24 +2536,12 @@ pdp10_pdp6_field_ticks_v10 (rtx field, int store)
      the measured indexed class, with an additional carry allowance
      for the unknown full-width index.  This is an estimate, not an
      exact model of arbitrary byte-address chains.  */
-  if (core && index)
-    {
-      a = store ? PDP6_DPB_LITERAL_CORE_INDEXED_A : PDP6_LDB_LITERAL_CORE_INDEXED_A;
-      b = store ? PDP6_DPB_LITERAL_CORE_INDEXED_B : PDP6_LDB_LITERAL_CORE_INDEXED_B;
-    }
-  else if (core)
-    {
-      a = store ? PDP6_DPB_LITERAL_CORE_A : PDP6_LDB_LITERAL_CORE_A;
-      b = store ? PDP6_DPB_LITERAL_CORE_B : PDP6_LDB_LITERAL_CORE_B;
-    }
-  else
-    {
-      a = store ? PDP6_DPB_LITERAL_AC_A : PDP6_LDB_LITERAL_AC_A;
-      b = store ? PDP6_DPB_LITERAL_AC_B : PDP6_LDB_LITERAL_AC_B;
-    }
+  if (core)
+    return pdp10_pdp6_literal_byte_ticks_v13 (size, pos, store, index);
+  a = store ? PDP6_DPB_LITERAL_AC_A : PDP6_LDB_LITERAL_AC_A;
+  b = store ? PDP6_DPB_LITERAL_AC_B : PDP6_LDB_LITERAL_AC_B;
   a += 75 * (size - 1);
-  return 75 * (36 - pos - size) + (a > b ? a : b)
-    + (index ? PDP6_CARRY_MAX : 0);
+  return 75 * (36 - pos - size) + (a > b ? a : b);
 }
 
 /* Register allocator move costs use units of one register move,
@@ -2584,6 +2664,17 @@ pdp10_speed_cost_v6 (x, outer_code)
     }
   if (code == MEM)
     {
+      int pos = pdp10_packed_parm_byte_position (x);
+      if (pos >= 0 && !side_effects_p (x))
+        {
+          extra = pdp10_pdp6_index_v7 (XEXP (x, 0));
+          if (extra < 0)
+            return -1;
+          ticks = pdp10_pdp6_literal_byte_ticks_v13 (9, pos, 0, 1);
+          if (pdp10_packed_parm_byte_signed_p (x))
+            ticks += PDP6_TRNE + PDP6_LOGIC_IMM_SAMPLE_MAX;
+          goto priced;
+        }
       if (GET_MODE (x) == DImode || GET_MODE (x) == DFmode)
         {
           ticks = pdp10_pdp6_pair_mem_ticks_v11
@@ -8878,27 +8969,13 @@ pdp10_output_load_unsigned_byte (insn, operands)
 
           if (field != 0 && TREE_CODE (field) == FIELD_DECL)
             {
-              HOST_WIDE_INT fieldbit;
-              HOST_WIDE_INT inword;
               int ps;
               rtx ops[3];
               char abuf[64];
               rtx scratch = gen_rtx_REG (SImode, 0);
 
-              fieldbit = int_bit_position (field);
-              if (TREE_CODE (TREE_TYPE (MEM_EXPR (operands[1])))
-                  == ARRAY_TYPE
-                  && MEM_OFFSET (operands[1]) != 0
-                  && GET_CODE (MEM_OFFSET (operands[1])) == CONST_INT
-                  && INTVAL (MEM_OFFSET (operands[1])) > 0)
-                fieldbit += INTVAL (MEM_OFFSET (operands[1]))
-                  * BITS_PER_UNIT;
-              inword = ((fieldbit + BITS_PER_UNIT - 1) / BITS_PER_UNIT)
-                % UNITS_PER_WORD;
-              if (inword < 0)
-                inword += UNITS_PER_WORD;
               ps = ((BITS_PER_WORD
-                     - (int) inword * BITS_PER_UNIT
+                     - pdp10_qi_component_reg_pos_v13 (operands[1])
                      - BITS_PER_UNIT) << 6) + BITS_PER_UNIT;
 
               ops[0] = operands[0];
@@ -9037,27 +9114,13 @@ pdp10_output_load_signed_byte (insn, operands)
 
           if (field != 0 && TREE_CODE (field) == FIELD_DECL)
             {
-              HOST_WIDE_INT fieldbit;
-              HOST_WIDE_INT inword;
               int ps;
               rtx ops[3];
               char abuf[64];
               rtx scratch = gen_rtx_REG (SImode, 0);
 
-              fieldbit = int_bit_position (field);
-              if (TREE_CODE (TREE_TYPE (MEM_EXPR (operands[1])))
-                  == ARRAY_TYPE
-                  && MEM_OFFSET (operands[1]) != 0
-                  && GET_CODE (MEM_OFFSET (operands[1])) == CONST_INT
-                  && INTVAL (MEM_OFFSET (operands[1])) > 0)
-                fieldbit += INTVAL (MEM_OFFSET (operands[1]))
-                  * BITS_PER_UNIT;
-              inword = ((fieldbit + BITS_PER_UNIT - 1) / BITS_PER_UNIT)
-                % UNITS_PER_WORD;
-              if (inword < 0)
-                inword += UNITS_PER_WORD;
               ps = ((BITS_PER_WORD
-                     - (int) inword * BITS_PER_UNIT
+                     - pdp10_qi_component_reg_pos_v13 (operands[1])
                      - BITS_PER_UNIT) << 6) + BITS_PER_UNIT;
 
               ops[0] = operands[0];
@@ -9174,28 +9237,14 @@ pdp10_output_store_byte (insn, operands)
 
               if (field != 0 && TREE_CODE (field) == FIELD_DECL)
                 {
-                  HOST_WIDE_INT fieldbit;
-                  HOST_WIDE_INT inword;
                   int ps;
                   rtx ops[3];
                   char abuf[64];
                   rtx scratch = gen_rtx_REG (SImode, 0);
 
-                  fieldbit = int_bit_position (field);
-                  if (TREE_CODE (TREE_TYPE (MEM_EXPR (operands[0])))
-                      == ARRAY_TYPE
-                      && MEM_OFFSET (operands[0]) != 0
-                      && GET_CODE (MEM_OFFSET (operands[0])) == CONST_INT
-                      && INTVAL (MEM_OFFSET (operands[0])) > 0)
-                    fieldbit += INTVAL (MEM_OFFSET (operands[0]))
-                      * BITS_PER_UNIT;
-                  inword = ((fieldbit + BITS_PER_UNIT - 1) / BITS_PER_UNIT)
-                    % UNITS_PER_WORD;
-                  if (inword < 0)
-                    inword += UNITS_PER_WORD;
                   ps = ((BITS_PER_WORD
-                         - (int) inword * BITS_PER_UNIT
-                         - BITS_PER_UNIT) << 6) + BITS_PER_UNIT;
+                     - pdp10_qi_component_reg_pos_v13 (operands[0])
+                     - BITS_PER_UNIT) << 6) + BITS_PER_UNIT;
 
                   ops[0] = scratch;
                   ops[1] = XEXP (operands[0], 0);
