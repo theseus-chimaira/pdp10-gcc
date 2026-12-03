@@ -2009,9 +2009,9 @@ pdp10_pdp6_di_ticks_v4 (enum rtx_code code, rtx operand)
       if (code == PLUS)
         return copies + 2 * PDP6_JFCL + 2 * PDP6_ADD_AC
           + PDP6_AOJA_SAMPLE_MAX + sign_copy;
-      if (TARGET_166_NATIVE)
-        return copies + 2 * PDP6_JFCL + 2 * PDP6_SUB_AC
-          + PDP6_SUB_IMM + sign_copy;
+      /* Include the longer portable complement/add sequence.
+         This also covers the shorter native SUB sequence without
+         depending on an uncommitted instruction-template change. */
       return copies + 2 * PDP6_JFCL + PDP6_ADD_AC + PDP6_SUB_AC
         + PDP6_SUB_IMM + 2 * PDP6_LOGIC_AC + sign_copy;
 
