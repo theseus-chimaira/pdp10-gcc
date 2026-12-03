@@ -29,7 +29,11 @@ enum pdp6_core_request_v7
 {
   PDP6_READ_WORD_V7 = 0,
   PDP6_READ_BINARY_V7 = 480,
-  PDP6_WRITE_WORD_V7 = 781
+  PDP6_WRITE_WORD_V7 = 781,
+  /* MOVNM/MOVMM complete their negate carry wave before writing.
+     100 + 50 + 36*20 is the longest ordinary negation path.  */
+  PDP6_WRITE_NEG_V22 = 781 + 870,
+  PDP6_WRITE_ABS_V22 = 781 + 850
 };
 
 enum pdp6_indirect_v7

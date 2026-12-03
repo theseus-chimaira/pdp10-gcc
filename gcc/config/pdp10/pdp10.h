@@ -1554,6 +1554,8 @@ do {								\
       if (price >= 0) return price; }                          \
     return pdp10_operand_cost (X, OUTER_CODE);                 \
   case NEG:                                                      \
+  case ABS:                                                      \
+  case NOT:                                                      \
   case ZERO_EXTRACT:                                             \
   case SIGN_EXTRACT:                                             \
     { int price = pdp10_speed_cost_v6 ((X), (OUTER_CODE));       \

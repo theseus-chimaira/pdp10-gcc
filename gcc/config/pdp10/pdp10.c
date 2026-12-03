@@ -89,7 +89,7 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 #include "function.h"
 #include "ggc.h"
 #include "pdp10-protos.h"
-#include "pdp6-prices-v15.h"
+#include "pdp6-prices-v22.h"
 #include "pdp6-cost-model-v7.h"
 #include "c-tree.h"
 #include "hash.h"
@@ -2780,6 +2780,74 @@ pdp10_memory_move_cost_v6 (enum machine_mode mode, int in)
   return (ticks + PDP6_MOVE_AC - 1) / PDP6_MOVE_AC;
 }
 
+static int pdp10_pdp6_pattern_mem_v8 (rtx, enum pdp6_core_request_v7);
+
+/* Ordinary scalar unary operations.  A null destination denotes a
+   register result before allocation.  Memory self forms have a single
+   read/modify/write cycle; their optional AC result costs only the
+   final AC write.  MOVNM/MOVMM delay the independent memory write by
+   the negate path, unlike SETCAM which uses a binary RMW cycle.  */
+static int
+pdp10_pdp6_unary_ticks_v22 (rtx dest, rtx src, rtx both)
+{
+  enum machine_mode mode = GET_MODE (src);
+  enum rtx_code code = GET_CODE (src);
+  enum pdp6_core_request_v7 request;
+  rtx a;
+  int extra, row, form;
+  static const int prices[3][6] = {
+    { PDP6_NEG_AC_V22, PDP6_NEG_CORE_V22, PDP6_NEG_STORE_V22,
+      PDP6_NEG_SELF_V22, PDP6_NEG_BOTH_V22, -1 },
+    { PDP6_ABS_AC_V22, PDP6_ABS_CORE_V22, PDP6_ABS_STORE_V22,
+      PDP6_ABS_SELF_V22, PDP6_ABS_BOTH_V22, -1 },
+    { PDP6_NOT_AC_V22, PDP6_NOT_CORE_V22, PDP6_NOT_STORE_V22,
+      PDP6_NOT_SELF_V22, PDP6_NOT_BOTH_V22, PDP6_NOT_REGBOTH_V22 }
+  };
+
+  if ((mode != SImode && mode != SFmode)
+      || (code != NEG && code != ABS && code != NOT)
+      || (code == NOT && mode != SImode))
+    return -1;
+  row = code == NEG ? 0 : code == ABS ? 1 : 2;
+  a = XEXP (src, 0);
+  if (GET_MODE (a) != mode || (dest && GET_MODE (dest) != mode))
+    return -1;
+
+  if (!dest || REG_P (dest))
+    {
+      if (both)
+        return -1;
+      if (REG_P (a))
+        return prices[row][0];
+      extra = pdp10_pdp6_pattern_mem_v8
+        (a, code == NOT ? PDP6_READ_BINARY_V7 : PDP6_READ_WORD_V7);
+      return extra < 0 ? -1 : prices[row][1] + extra;
+    }
+
+  if (GET_CODE (dest) != MEM || (both && REGNO (both) == 0))
+    return -1;
+  if (rtx_equal_p (a, dest))
+    {
+      form = both ? 4 : 3;
+      request = code == NOT ? PDP6_READ_BINARY_V7 : PDP6_READ_WORD_V7;
+    }
+  else if (REG_P (a))
+    {
+      if (both && code != NOT)
+        return -1;
+      form = both ? 5 : 2;
+      request = code == NOT ? PDP6_READ_BINARY_V7
+        : code == NEG ? PDP6_WRITE_NEG_V22 : PDP6_WRITE_ABS_V22;
+    }
+  else
+    return -1;
+  extra = pdp10_pdp6_pattern_mem_v8 (dest, request);
+  if (extra < 0)
+    return -1;
+  return prices[row][form] + extra
+    + (form == 5 && !rtx_equal_p (a, both) ? PDP6_MOVE_AC : 0);
+}
+
 int
 pdp10_speed_cost_v6 (x, outer_code)
      rtx x;
@@ -2806,6 +2874,14 @@ pdp10_speed_cost_v6 (x, outer_code)
         }
       if (GET_CODE (dest) != MEM)
         return -1;
+      if (GET_CODE (src) == NEG || GET_CODE (src) == ABS
+          || GET_CODE (src) == NOT)
+        {
+          ticks = pdp10_pdp6_unary_ticks_v22 (dest, src, NULL_RTX);
+          if (ticks < 0)
+            return -1;
+          goto priced;
+        }
       if ((GET_MODE (dest) == DImode || GET_MODE (dest) == DFmode)
           && REG_P (src) && GET_MODE (src) == GET_MODE (dest))
         {
@@ -2919,6 +2995,14 @@ pdp10_speed_cost_v6 (x, outer_code)
   if (code == NEG && GET_MODE (x) == DImode && TARGET_71BIT)
     {
       ticks = pdp10_pdp6_negdi_ticks_v14 (XEXP (x, 0));
+      if (ticks < 0)
+        return -1;
+      goto priced;
+    }
+
+  if (code == NEG || code == ABS || code == NOT)
+    {
+      ticks = pdp10_pdp6_unary_ticks_v22 (NULL_RTX, x, NULL_RTX);
       if (ticks < 0)
         return -1;
       goto priced;
@@ -3272,6 +3356,9 @@ pdp10_combine_pattern_ticks_v8 (rtx pat, int memory_result_only)
     return -1;
   if (memory_result_only && GET_CODE (dest) != MEM)
     return -1;
+  if (GET_CODE (src) == NEG || GET_CODE (src) == ABS
+      || GET_CODE (src) == NOT)
+    return pdp10_pdp6_unary_ticks_v22 (dest, src, both);
   if (!both && REG_P (src) && GET_MODE (src) == GET_MODE (dest))
     {
       if (REG_P (dest))
