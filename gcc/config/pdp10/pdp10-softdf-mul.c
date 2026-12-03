@@ -89,22 +89,6 @@ decode_parts(double d, struct df_parts *p)
     return 1;
 }
 
-static int
-wide_bit(const uword_t *v, int bit)
-{
-    return (int)((v[bit / LIMB_BITS] >> (bit % LIMB_BITS)) & 1U);
-}
-
-static int
-wide_any_below(const uword_t *v, int bit)
-{
-    int i;
-    for (i = 0; i < bit; ++i)
-        if (wide_bit(v, i))
-            return 1;
-    return 0;
-}
-
 static void
 mul_limbs(const uword_t *a, const uword_t *b, uword_t *r)
 {
@@ -119,22 +103,17 @@ mul_limbs(const uword_t *a, const uword_t *b, uword_t *r)
         carry = 0;
         for (j = 0; j < 4; ++j) {
             int k;
-            uword_t prod;
             uword_t sum;
             k = i + j;
-            prod = a[i] * b[j];
-            sum = r[k] + (prod & LIMB_MASK) + carry;
+            /* With B = 2^18, every input limb and the incoming
+               carry are at most B-1.  The complete sum is at most
+               (B-1)^2 + 2*(B-1) = B^2-1, one unsigned word.  */
+            sum = a[i] * b[j] + r[k] + carry;
             r[k] = sum & LIMB_MASK;
-            carry = (prod >> LIMB_BITS) + (sum >> LIMB_BITS);
+            carry = sum >> LIMB_BITS;
         }
-        j = i + 4;
-        while (carry != 0 && j < 8) {
-            uword_t sum;
-            sum = r[j] + (carry & LIMB_MASK);
-            r[j] = sum & LIMB_MASK;
-            carry = (carry >> LIMB_BITS) + (sum >> LIMB_BITS);
-            ++j;
-        }
+        /* Earlier rows never reached this limb.  */
+        r[i + 4] = carry;
     }
 }
 
@@ -145,15 +124,21 @@ extract_rounded62(const uword_t *prod, int shift, uword_t *q)
     int half;
     int sticky;
     uword_t carry;
+    uword_t half_mask;
 
+    /* A normalized 62-by-62-bit product is shifted by 61 or 62
+       bits: three whole limbs and another seven or eight bits.
+       Extract four limbs directly.  All discarded lower limbs
+       contribute to the sticky bit, including the bits below half.  */
+    shift -= 3 * LIMB_BITS;
     for (i = 0; i < 4; ++i)
-        q[i] = 0;
-    for (i = 0; i < 62; ++i)
-        if (wide_bit(prod, i + shift))
-            q[i / LIMB_BITS] |= (uword_t)1U << (i % LIMB_BITS);
+        q[i] = (prod[i + 3] >> shift)
+            | ((prod[i + 4] << (LIMB_BITS - shift)) & LIMB_MASK);
 
-    half = wide_bit(prod, shift - 1);
-    sticky = wide_any_below(prod, shift - 1);
+    half_mask = 1U << (shift - 1);
+    half = (prod[3] & half_mask) != 0;
+    sticky = (prod[0] | prod[1] | prod[2]
+              | (prod[3] & (half_mask - 1))) != 0;
     if (!half || (!sticky && (q[0] & 1U) == 0))
         return;
 
@@ -217,7 +202,8 @@ __muldf3(double a, double b)
     }
 
     mul_limbs(pa.limb, pb.limb, prod);
-    if (wide_bit(prod, 123)) {
+    /* Bit 123 selects the normalized product exponent.  */
+    if (prod[6] & (1U << 15)) {
         shift = 62;
         exp = pa.exp + pb.exp - 128;
     } else {
