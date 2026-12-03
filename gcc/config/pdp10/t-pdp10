@@ -18,4 +18,5 @@ pdp10.o: $(srcdir)/config/pdp10/pdp6-prices-v2.h \
          $(srcdir)/config/pdp10/pdp6-prices-v13.h \
          $(srcdir)/config/pdp10/pdp6-prices-v14.h \
          $(srcdir)/config/pdp10/pdp6-prices-v15.h \
-         $(srcdir)/config/pdp10/pdp6-prices-v22.h
+         $(srcdir)/config/pdp10/pdp6-prices-v22.h \
+         $(srcdir)/config/pdp10/pdp6-prices-v23.h

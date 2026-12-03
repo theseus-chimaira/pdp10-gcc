@@ -89,7 +89,7 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 #include "function.h"
 #include "ggc.h"
 #include "pdp10-protos.h"
-#include "pdp6-prices-v22.h"
+#include "pdp6-prices-v23.h"
 #include "pdp6-cost-model-v7.h"
 #include "c-tree.h"
 #include "hash.h"
@@ -2782,6 +2782,69 @@ pdp10_memory_move_cost_v6 (enum machine_mode mode, int in)
 
 static int pdp10_pdp6_pattern_mem_v8 (rtx, enum pdp6_core_request_v7);
 
+/* Ordinary variable shifts use the full measured effective-count
+   domain rather than an assumed average C count.  A NEG inside a
+   right shift is the already-negated machine count; otherwise the
+   generic right shift requires negation during expansion.  Memory
+   right counts are loaded into an index AC, not interpreted as
+   indirect instruction words.  Pair-copy prices remain estimates
+   before register allocation.  */
+static int
+pdp10_pdp6_shift_ticks_v23 (enum machine_mode mode, enum rtx_code code,
+                           rtx count)
+{
+  int pair = mode == DImode, ticks, extra, negate = 0;
+  int right = code == ASHIFTRT || code == LSHIFTRT || code == ROTATERT;
+  if (mode != SImode && !pair)
+    return -1;
+  if (pair && ((TARGET_71BIT && (code == ROTATE || code == ROTATERT))
+               || (!TARGET_71BIT && code == ASHIFTRT)))
+    return -1;
+  if (right && GET_CODE (count) == NEG)
+    count = XEXP (count, 0);
+  else if (right)
+    negate = 1;
+  if (GET_MODE (count) != SImode)
+    return -1;
+  ticks = pair ? PDP6_SHIFT_PAIR_BOUND_V23 : PDP6_SHIFT_WORD_BOUND_V23;
+  if (REG_P (count) && REGNO (count) != 0)
+    ticks += 645 + (negate ? PDP6_NEG_AC_V22 : 0);
+  else if (GET_CODE (count) == PLUS && !negate)
+    {
+      extra = pdp10_pdp6_index_v7 (count);
+      if (extra < 0)
+        return -1;
+      ticks += extra;
+    }
+  else if (GET_CODE (count) == MEM)
+    {
+      rtx addr = XEXP (count, 0);
+      extra = pdp10_pdp6_pattern_mem_v8 (count, PDP6_READ_WORD_V7);
+      if (extra < 0)
+        return -1;
+      if (right || (!pair && code == ASHIFT))
+        ticks += (negate ? PDP6_NEG_CORE_V22 : PDP6_LOAD_CORE) + extra + 645;
+      else
+        {
+          /* A valid nonnegative count is a plain indirect word.
+             One core read overlaps the instruction fetch cycle,
+             even for an ordinary indexed count slot.  */
+          if (!CONSTANT_ADDRESS_P (addr) && pdp10_pdp6_index_v7 (addr) < 0)
+            return -1;
+          ticks += PDP6_INDIRECT_ALLOWANCE;
+        }
+    }
+  else
+    return -1;
+  if (pair)
+    {
+      ticks += 2 * PDP6_MOVE_AC;
+      if (TARGET_71BIT && (code == ASHIFT || code == LSHIFTRT))
+        ticks += 2 * PDP6_SHIFT1 + PDP6_TLNE + PDP6_TLO;
+    }
+  return ticks;
+}
+
 /* Ordinary scalar unary operations.  A null destination denotes a
    register result before allocation.  Memory self forms have a single
    read/modify/write cycle; their optional AC result costs only the
@@ -3016,6 +3079,15 @@ pdp10_speed_cost_v6 (x, outer_code)
   b = XEXP (x, 1);
   if (!REG_P (a))
     return -1;
+
+  if ((code == ASHIFT || code == ASHIFTRT || code == LSHIFTRT
+       || code == ROTATE || code == ROTATERT) && GET_CODE (b) != CONST_INT)
+    {
+      ticks = pdp10_pdp6_shift_ticks_v23 (GET_MODE (x), code, b);
+      if (ticks < 0)
+        return -1;
+      goto priced;
+    }
 
   if (GET_MODE (x) == DImode)
     {
