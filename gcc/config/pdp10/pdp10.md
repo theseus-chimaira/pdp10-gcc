@@ -4232,6 +4232,15 @@
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; Shifting and Rotating
 
+;; Right shifts use an already-negated count.  A negative integer in
+;; memory is not a local indirect word: its I and X fields can be set.
+;; Reload such counts into a nonzero index AC.  Positive left counts
+;; can still use their ordinary indirect-count alternatives.
+;; Multi-instruction shifts that modify a destination before reading
+;; the count require an earlyclobber destination in variable forms.
+;; Canonicalize standalone rotate constants, never indexed offsets:
+;; reducing Y modulo 36 or 72 can change the effective count on wrap.
+
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; Narrow integer shifts
 ;;
@@ -4260,7 +4269,7 @@
    }")
 
 (define_insn "ASH_left_hi"
-  [(set (match_operand:HI 0 "register_operand" "=r,r,r")
+  [(set (match_operand:HI 0 "register_operand" "=&r,r,&r")
 	(ashift:HI (match_operand:HI 1 "register_operand" "r,r,r")
 		   (match_operand:SI 2 "general_operand" "x,K,m")))]
   ""
@@ -4289,14 +4298,13 @@
    }")
 
 (define_insn "LSH_right_hi"
-  [(set (match_operand:HI 0 "register_operand" "=r,r,r")
-	(lshiftrt:HI (match_operand:HI 1 "register_operand" "r,r,r")
-		      (neg:SI (match_operand:SI 2 "general_operand" "x,K,m"))))]
+  [(set (match_operand:HI 0 "register_operand" "=&r,r")
+	(lshiftrt:HI (match_operand:HI 1 "register_operand" "r,r")
+		      (neg:SI (match_operand:SI 2 "general_operand" "x,K"))))]
   ""
   "@
    hrrz %0,%1\;lsh %0,0(%2)
-   hrrz %0,%1\;lsh %0,%2
-   hrrz %0,%1\;lsh %0,@%2"
+   hrrz %0,%1\;lsh %0,%2"
   [(set_attr "length" "2")])
 
 (define_expand "ashrhi3"
@@ -4318,14 +4326,13 @@
    }")
 
 (define_insn "ASH_right_hi"
-  [(set (match_operand:HI 0 "register_operand" "=r,r,r")
-	(ashiftrt:HI (match_operand:HI 1 "register_operand" "r,r,r")
-		      (neg:SI (match_operand:SI 2 "general_operand" "x,K,m"))))]
+  [(set (match_operand:HI 0 "register_operand" "=&r,r")
+	(ashiftrt:HI (match_operand:HI 1 "register_operand" "r,r")
+		      (neg:SI (match_operand:SI 2 "general_operand" "x,K"))))]
   ""
   "@
    hrre %0,%1\;ash %0,0(%2)
-   hrre %0,%1\;ash %0,%2
-   hrre %0,%1\;ash %0,@%2"
+   hrre %0,%1\;ash %0,%2"
   [(set_attr "length" "2")])
 
 (define_insn "real_ashlsi3"
@@ -4366,14 +4373,13 @@
      operands[3] = gen_reg_rtx (SImode);")
 
 (define_insn "LSH_right"
-  [(set (match_operand:SI 0 "register_operand" "=r,r,r")
-	(lshiftrt:SI (match_operand:SI 1 "register_operand" "0,0,0")
-		     (neg:SI (match_operand:SI 2 "general_operand" "x,K,m"))))]
+  [(set (match_operand:SI 0 "register_operand" "=r,r")
+	(lshiftrt:SI (match_operand:SI 1 "register_operand" "0,0")
+		     (neg:SI (match_operand:SI 2 "general_operand" "x,K"))))]
   ""
   "@
    lsh %0,0(%2)
-   lsh %0,%2
-   lsh %0,@%2")
+   lsh %0,%2")
 
 (define_insn "*LSH_right_plus"
   [(set (match_operand:SI 0 "register_operand" "=r")
@@ -4426,20 +4432,21 @@
      operands[3] = gen_reg_rtx (SImode);")
 
 (define_insn "LSHC_right_71"
-  [(set (match_operand:DI 0 "register_operand" "=r,r,r")
-	(lshiftrt:DI (match_operand:DI 1 "register_operand" "0,0,0")
-		     (neg:SI (match_operand:SI 2 "general_operand" "x,K,m"))))]
+  [(set (match_operand:DI 0 "register_operand" "=&r,r")
+	(lshiftrt:DI (match_operand:DI 1 "register_operand" "0,0")
+		     (neg:SI (match_operand:SI 2 "general_operand" "x,K"))))]
   "TARGET_71BIT"
   {
     const char *asms[] =
     {
-      "lsh %Z0,1\;lshc %0,0(%2)\;lsh %Z0,-1",
-      "lsh %Z0,1\;lshc %0,%2\;lsh %Z0,-1",
-      "lsh %Z0,1\;lshc %0,@%2\;lsh %Z0,-1"
+      "lsh %Z0,1\;lshc %0,0(%2)\;lsh %Z0,-1\;tlne %0,0400000\;%_tlo %Z0,0400000",
+      "lsh %Z0,1\;lshc %0,%2\;lsh %Z0,-1"
     };
     int n;
 
-    /* At count 35 the old high sign is still a value bit in the
+    /* Variable count zero must preserve the replicated sign.
+       Earlyclobber protects counts that alias the packed low AC.
+       At count 35 the old high sign is still a value bit in the
        result's high word.  Only counts >= 36 can skip packing the
        low payload and use a single physical LSHC. */
     if (get_attr_length (insn) == 1)
@@ -4469,27 +4476,28 @@
 			   (ge (symbol_ref "-INTVAL (operands[2])")
 			       (const_int 36)))
 		      (const_int 1)
-		      (const_int 3)))])
+		      (if_then_else (match_operand 2 "const_int_operand" "")
+                      (const_int 3)
+                      (const_int 5))))])
 
 (define_insn "LSHC_right"
-  [(set (match_operand:DI 0 "register_operand" "=r,r,r")
-	(lshiftrt:DI (match_operand:DI 1 "register_operand" "0,0,0")
-		     (neg:SI (match_operand:SI 2 "general_operand" "x,K,m"))))]
+  [(set (match_operand:DI 0 "register_operand" "=r,r")
+	(lshiftrt:DI (match_operand:DI 1 "register_operand" "0,0")
+		     (neg:SI (match_operand:SI 2 "general_operand" "x,K"))))]
   "!TARGET_71BIT"
   "@
    lshc %0,0(%2)
-   lshc %0,%2
-   lshc %0,@%2")
+   lshc %0,%2")
 
 (define_insn "*LSHC_right_plus_71"
-  [(set (match_operand:DI 0 "register_operand" "=r")
+  [(set (match_operand:DI 0 "register_operand" "=&r")
 	(lshiftrt:DI
 	 (match_operand:DI 1 "register_operand" "0")
 	 (neg:SI (plus:SI (match_operand:SI 2 "register_operand" "x")
 			  (match_operand:SI 3 "immediate_operand" "K")))))]
   "TARGET_71BIT"
-  "lsh %Z0,1\;lshc %0,%3(%2)\;lsh %Z0,-1"
-  [(set_attr "length" "3")])
+  "lsh %Z0,1\;lshc %0,%3(%2)\;lsh %Z0,-1\;tlne %0,0400000\;%_tlo %Z0,0400000"
+  [(set_attr "length" "5")])
 
 (define_insn "*LSHC_right_plus"
   [(set (match_operand:DI 0 "register_operand" "=r")
@@ -4533,14 +4541,13 @@
      operands[3] = gen_reg_rtx (SImode);")
 
 (define_insn "ASH_right"
-  [(set (match_operand:SI 0 "register_operand" "=r,r,r")
-	(ashiftrt:SI (match_operand:SI 1 "register_operand" "0,0,0")
-		     (neg:SI (match_operand:SI 2 "general_operand" "x,K,m"))))]
+  [(set (match_operand:SI 0 "register_operand" "=r,r")
+	(ashiftrt:SI (match_operand:SI 1 "register_operand" "0,0")
+		     (neg:SI (match_operand:SI 2 "general_operand" "x,K"))))]
   ""
   "@
    ash %0,0(%2)
-   ash %0,%2
-   ash %0,@%2")
+   ash %0,%2")
 
 (define_insn "*ASH_right_plus"
   [(set (match_operand:SI 0 "register_operand" "=r")
@@ -4580,7 +4587,7 @@
    lshc %0,@%2")
 
 (define_insn "*ashldi3_71bit"
-  [(set (match_operand:DI 0 "register_operand" "=r,r,r")
+  [(set (match_operand:DI 0 "register_operand" "=&r,r,&r")
 	(ashift:DI (match_operand:DI 1 "register_operand" "0,0,0")
 		   (match_operand:SI 2 "general_operand" "x,K,m")))]
   "TARGET_71BIT"
@@ -4634,7 +4641,7 @@
   "lshc %0,%3(%2)")
 
 (define_insn "*LSHC_left_plus_71bit"
-  [(set (match_operand:DI 0 "register_operand" "=r")
+  [(set (match_operand:DI 0 "register_operand" "=&r")
 	(ashift:DI (match_operand:DI 1 "register_operand" "0")
 		   (plus:SI (match_operand:SI 2 "register_operand" "x")
 			    (match_operand:SI 3 "immediate_operand" "K"))))]
@@ -4751,14 +4758,13 @@
   [(set_attr "length" "2,3")])
 
 (define_insn "ASHC_right"
-  [(set (match_operand:DI 0 "register_operand" "=r,r,r")
-	(ashiftrt:DI (match_operand:DI 1 "register_operand" "0,0,0")
-		     (neg:SI (match_operand:SI 2 "general_operand" "x,K,m"))))]
+  [(set (match_operand:DI 0 "register_operand" "=r,r")
+	(ashiftrt:DI (match_operand:DI 1 "register_operand" "0,0")
+		     (neg:SI (match_operand:SI 2 "general_operand" "x,K"))))]
   "TARGET_71BIT"
   "@
    ashc %0,0(%2)
-   ashc %0,%2
-   ashc %0,@%2")
+   ashc %0,%2")
 
 (define_insn "ASHC"
   [(set (match_operand:DI 0 "register_operand" "=r")
@@ -4793,7 +4799,7 @@
 		   (plus:SI (match_operand:SI 2 "register_operand" "x")
 			    (match_operand:SI 3 "immediate_operand" "K"))))]
   ""
-  "rot %0,%Y3(%2)")
+  "rot %0,%3(%2)")
 
 (define_expand "rotrsi3"
   [(set (match_dup 3) (neg:SI (match_operand:SI 2 "general_operand" "")))
@@ -4804,14 +4810,13 @@
   "operands[3] = gen_reg_rtx (SImode);")
 
 (define_insn "*ROT_right"
-  [(set (match_operand:SI 0 "register_operand" "=r,r,r")
-	(rotatert:SI (match_operand:SI 1 "register_operand" "0,0,0")
-		     (neg:SI (match_operand:SI 2 "general_operand" "x,K,m"))))]
+  [(set (match_operand:SI 0 "register_operand" "=r,r")
+	(rotatert:SI (match_operand:SI 1 "register_operand" "0,0")
+		     (neg:SI (match_operand:SI 2 "general_operand" "x,K"))))]
   ""
   "@
    rot %0,(%2)
-   rot %0,%Y2
-   rot %0,@%2")
+   rot %0,%Y2")
 
 (define_insn "*ROT_right_plus"
   [(set (match_operand:SI 0 "register_operand" "=r")
@@ -4820,7 +4825,7 @@
 	 (neg:SI (plus:SI (match_operand:SI 2 "register_operand" "x")
 			  (match_operand:SI 3 "immediate_operand" "K")))))]
   ""
-  "rot %0,%Y3(%2)")
+  "rot %0,%3(%2)")
 
 (define_insn "rotldi3"
   [(set (match_operand:DI 0 "register_operand" "=r,r,r")
@@ -4838,7 +4843,7 @@
 		   (plus:SI (match_operand:SI 2 "register_operand" "x")
 			    (match_operand:SI 3 "immediate_operand" "K"))))]
   "!TARGET_71BIT"
-  "rotc %0,%V3(%2)")
+  "rotc %0,%3(%2)")
 
 (define_expand "rotrdi3"
   [(set (match_dup 3) (neg:SI (match_operand:SI 2 "general_operand" "")))
@@ -4849,14 +4854,13 @@
   "operands[3] = gen_reg_rtx (SImode);")
 
 (define_insn "*ROTC_right"
-  [(set (match_operand:DI 0 "register_operand" "=r,r,r")
-	(rotatert:DI (match_operand:DI 1 "register_operand" "0,0,0")
-		     (neg:SI (match_operand:SI 2 "general_operand" "x,K,m"))))]
+  [(set (match_operand:DI 0 "register_operand" "=r,r")
+	(rotatert:DI (match_operand:DI 1 "register_operand" "0,0")
+		     (neg:SI (match_operand:SI 2 "general_operand" "x,K"))))]
   "!TARGET_71BIT"
   "@
    rotc %0,(%2)
-   rotc %0,%V2
-   rotc %0,@%2")
+   rotc %0,%V2")
 
 (define_insn "*ROTC_right_plus"
   [(set (match_operand:DI 0 "register_operand" "=r")
@@ -4865,7 +4869,7 @@
 	 (neg:SI (plus:SI (match_operand:SI 2 "register_operand" "x")
 			  (match_operand:SI 3 "immediate_operand" "K")))))]
   "!TARGET_71BIT"
-  "rotc %0,%V3(%2)")
+  "rotc %0,%3(%2)")
 
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
