@@ -95,6 +95,7 @@ extern int	pdp10_const_int_costs PARAMS ((HOST_WIDE_INT i,
 					       Rcode outer_code));
 extern int	pdp10_const_double_costs PARAMS ((rtx x, Rcode code,
 						  Rcode outer_code));
+extern int	pdp10_speed_cost_v1 PARAMS ((rtx x, Rcode outer_code));
 extern int	pdp10_operand_cost PARAMS ((rtx x, Rcode outer_code));
 extern int	pdp10_address_cost PARAMS ((rtx address));
 

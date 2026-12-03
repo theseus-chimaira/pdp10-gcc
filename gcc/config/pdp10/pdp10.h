@@ -1502,6 +1502,8 @@ do {								\
   case AND:								     \
   case IOR:								     \
   case XOR:								     \
+    { int price = pdp10_speed_cost_v1 ((X), (OUTER_CODE));       \
+      if (price >= 0) return price; }                          \
     return								     \
       (GET_MODE (X) == SImode						     \
        ? COSTS_N_INSNS (1)						     \
@@ -1535,6 +1537,8 @@ do {								\
   case LSHIFTRT:							     \
   case ROTATE:								     \
   case ROTATERT:							     \
+    { int price = pdp10_speed_cost_v1 ((X), (OUTER_CODE));       \
+      if (price >= 0) return price; }                          \
     return COSTS_N_INSNS (1);						     \
   case ZERO_EXTEND:							     \
   case SIGN_EXTEND:							     \

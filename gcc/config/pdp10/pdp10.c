@@ -1807,6 +1807,95 @@ pdp10_const_double_costs (x, code, outer_code)
   return COSTS_N_INSNS (1);
 }
 
+/* Initial Type 166 execution-price adapter.  Prices are nominal
+   IT0-to-IT0 ticks from pdp10-testkit's versioned PDP6-PRICE-FORMS,
+   PRICE-CONTROL and PRICE-ADDSUB-MODEL 20261203 V1 manifests.
+   Normalize to GCC's four cost units per fast instruction, using
+   the measured AC-to-AC MOVE (4351 ticks) and rounding upward.
+
+   Unknown ADD/SUB operands use the modeled maximum arithmetic
+   carry term, 705 ticks.  The fixed register and immediate logical
+   paths and the constant single-word shift formula have independent
+   measurements.  This is a cost for a simple register-result
+   expression, not a general post-reload instruction price.  Extra
+   moves, packed byte accesses, combined patterns and unmodeled
+   operand forms must retain the existing selection heuristics.
+
+   Restrict the initial model to explicit PDP-6 architecture/tuning.
+   Do not change the default portable profile, other processors or
+   size optimization.  In particular leave the separate MULT and
+   DIV guards alone: they also protect the 71-bit expansion rules.
+   Return -1 when there is no supported price.  */
+int
+pdp10_speed_cost_v1 (x, outer_code)
+     rtx x;
+     enum rtx_code outer_code;
+{
+  rtx a, b;
+  enum rtx_code code;
+  HOST_WIDE_INT n;
+  int ticks;
+
+  if (optimize_size || !TARGET_166 || TARGET_EXTENDED
+      || outer_code != SET || GET_MODE (x) != SImode
+      || !(pdp10_tune ? strcmp (pdp10_tune, "166") == 0
+           : pdp10_arch && strcmp (pdp10_arch, "166") == 0))
+    return -1;
+
+  code = GET_CODE (x);
+  a = XEXP (x, 0);
+  b = XEXP (x, 1);
+  if (!REG_P (a))
+    return -1;
+
+  switch (code)
+    {
+    case PLUS:
+    case MINUS:
+    case AND:
+    case IOR:
+    case XOR:
+      if (REG_P (b))
+        ticks = code == PLUS ? 5701 : code == MINUS ? 5901 : 4831;
+      else if (GET_CODE (b) == CONST_INT)
+        {
+          n = INTVAL (b);
+          if (code == MINUS)
+            return -1;
+          if (code == PLUS && n < 0 && n >= -0777777)
+            ticks = 5521; /* SUBI */
+          else if (n >= 0 && n <= 0777777)
+            ticks = code == PLUS ? 5321 : 4451;
+          else
+            return -1;
+        }
+      else
+        return -1;
+      break;
+
+    case ASHIFT:
+    case ASHIFTRT:
+    case LSHIFTRT:
+    case ROTATE:
+    case ROTATERT:
+      if (GET_CODE (b) != CONST_INT)
+        return -1;
+      n = INTVAL (b);
+      if (n < 0 || n > 35)
+        return -1;
+      /* The rotate output canonicalizes to the shorter direction.  */
+      if ((code == ROTATE || code == ROTATERT) && n > 18)
+        n = 36 - n;
+      ticks = 4650 + 75 * (int) n;
+      break;
+
+    default:
+      return -1;
+    }
+
+  return (ticks * COSTS_N_INSNS (1) + 4350) / 4351;
+}
+
 /* Called by the RTX_COSTS macro.
 
    Describes the relative consts of nonconstant expressions.  */
