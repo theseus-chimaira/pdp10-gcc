@@ -13106,7 +13106,7 @@ expand_blt (destination, source, length)
   HOST_WIDE_INT last;
   rtx ac, e;
 
-  if (GET_CODE (length) != CONST_INT
+  if (GET_CODE (length) != CONST_INT || INTVAL (length) < 0
       || INTVAL (length) % UNITS_PER_WORD != 0)
     return 0;
 
@@ -13298,6 +13298,36 @@ pdp10_expand_memmove_words (destination, source, length)
   words = INTVAL (length) / UNITS_PER_WORD;
   if (words == 0)
     return 1;
+
+  /* A small indirect return can snapshot the entire source in fast
+     ACs. All loads precede all stores, so either overlap direction
+     (including identical addresses) is safe without a branch. At
+     most six values and the destination remain live after the loads.
+     Register allocation can still require a saved AC while loading.
+     Larger blocks retain the bounded-register BLT/backward-loop
+     strategy. */
+  if (pdp10_pdp6_speed_active_v4 () && words <= 6)
+    {
+      rtx values[6];
+      HOST_WIDE_INT i;
+      dst = force_reg (Pmode, destination);
+      src = force_reg (Pmode, source);
+      for (i = 0; i < words; ++i)
+        {
+          rtx mem = gen_rtx_MEM (SImode, memory_address
+                                (SImode, plus_constant (src, i)));
+          set_mem_align (mem, BITS_PER_WORD);
+          values[i] = force_reg (SImode, mem);
+        }
+      for (i = 0; i < words; ++i)
+        {
+          rtx mem = gen_rtx_MEM (SImode, memory_address
+                                (SImode, plus_constant (dst, i)));
+          set_mem_align (mem, BITS_PER_WORD);
+          emit_move_insn (mem, values[i]);
+        }
+      return 1;
+    }
 
   dst = gen_reg_rtx (Pmode);
   src = gen_reg_rtx (Pmode);
