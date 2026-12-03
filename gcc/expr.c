@@ -10924,6 +10924,44 @@ expand_expr (exp, target, tmode, modifier)
 	}
 #endif
 
+#ifdef __PDP10_H__
+      /* Exact 32-bit integers share SImode with 36-bit integers.
+         Equal container modes do not make a conversion a no-op:
+         narrowing or changing the sign of a narrow value changes
+         the physical accumulator representation.  Normalize before
+         returning the result, including a subsequent wider cast.  */
+      if (modifier != EXPAND_INITIALIZER && mode == SImode
+          && TYPE_MODE (TREE_TYPE (TREE_OPERAND (exp, 0))) == SImode
+          && INTEGRAL_TYPE_P (type)
+          && INTEGRAL_TYPE_P (TREE_TYPE (TREE_OPERAND (exp, 0))))
+        {
+          tree inner = TREE_TYPE (TREE_OPERAND (exp, 0));
+          int in_bits = TYPE_PRECISION (inner);
+          int out_bits = TYPE_PRECISION (type);
+          if (in_bits > 0 && out_bits > 0
+              && in_bits <= BITS_PER_WORD && out_bits <= BITS_PER_WORD
+              && (in_bits != out_bits
+                  || (out_bits < BITS_PER_WORD
+                      && TREE_UNSIGNED (inner) != TREE_UNSIGNED (type))))
+            {
+              op0 = expand_expr (TREE_OPERAND (exp, 0), NULL_RTX,
+                                 SImode, EXPAND_NORMAL);
+              if (in_bits < out_bits)
+                op0 = pdp10_expr_extend_exact_integer_operand
+                  (op0, in_bits, TREE_UNSIGNED (inner));
+              if (out_bits < BITS_PER_WORD)
+                op0 = pdp10_expr_extend_exact_integer_operand
+                  (op0, out_bits, TREE_UNSIGNED (type));
+              if (target)
+                {
+                  convert_move (target, op0, TREE_UNSIGNED (type));
+                  return target;
+                }
+              return op0;
+            }
+        }
+#endif
+
       if (mode == TYPE_MODE (TREE_TYPE (TREE_OPERAND (exp, 0))))
 	{
 	  op0 = expand_expr (TREE_OPERAND (exp, 0), target, VOIDmode,

@@ -4094,7 +4094,8 @@
     int extend_bits = INTVAL (operands[2]);
     if (sign_extended_p (operands[0], extend_bits, insn))
       return "";
-    else if (zero_extended_p (operands[0], extend_bits, insn))
+    else if (extend_bits >= 18
+             && zero_extended_p (operands[0], extend_bits, insn))
       {
         int bitsize = BITS_PER_WORD - extend_bits;
         operands[1] = GEN_INT ((HOST_WIDE_INT)1 << (bitsize - 1));

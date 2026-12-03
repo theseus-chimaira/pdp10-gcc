@@ -10958,123 +10958,201 @@ pdp10_dest_last_set_from_right_half_p (destno, srcno, insn)
   return 0;
 }
 
-/* Return nonzero iff the last value X was set to before INSN had
-   BITS zero-extended bits.  */
+/* Prove leading zero bits or copies of the sign bit in a physical
+   accumulator.  These are final-output facts, not the logical width
+   of an RTL subreg.  Follow actual definitions, not REG_EQUAL notes:
+   a narrow logical equivalence need not describe the upper AC bits.
+   Stop at control flow and at unknown or partial writes.  AC0 may be
+   used by output sequences as an implicit scratch.  */
+static int
+pdp10_extension_bits_v28 (rtx x, int sign, rtx insn, int depth)
+{
+  rtx p, set, src, dest, count;
+  pdp10_word36 w;
+  int n, i, bound;
+  if (!x || depth == 0)
+    return 0;
+
+  if (REG_P (x))
+    {
+      rtx full;
+      if (!insn || REGNO (x) == 0 || REGNO (x) >= FIRST_PSEUDO_REGISTER
+          || GET_MODE_SIZE (GET_MODE (x)) > UNITS_PER_WORD)
+        return 0;
+      full = gen_rtx_REG (SImode, REGNO (x));
+      for (p = PREV_INSN (insn); p; p = PREV_INSN (p))
+        {
+          if (GET_CODE (p) == CODE_LABEL || GET_CODE (p) == BARRIER
+              || GET_CODE (p) == JUMP_INSN || GET_CODE (p) == CALL_INSN)
+            break;
+          if (!INSN_P (p))
+            continue;
+          if (GET_CODE (PATTERN (p)) == ASM_INPUT
+              || asm_noperands (PATTERN (p)) >= 0)
+            break;
+          set = PATTERN (p);
+          if (GET_CODE (set) == SET)
+            {
+              dest = SET_DEST (set);
+              src = SET_SRC (set);
+              if (REG_P (dest) && REGNO (dest) == REGNO (x))
+                {
+                  if (GET_MODE (dest) == SImode)
+                    return pdp10_extension_bits_v28 (src, sign, p, depth-1);
+                  /* Narrow register-to-register MOVE copies all 36 bits. */
+                  if ((GET_MODE (dest) == QImode || GET_MODE (dest) == HImode)
+                      && REG_P (src) && GET_MODE (src) == GET_MODE (dest))
+                    return pdp10_extension_bits_v28 (src, sign, p, depth-1);
+                  /* The ordinary QI load is an unsigned LDB/ILDB.  A
+                     valid byte pointer can select nine bits, not just six. */
+                  if (GET_MODE (dest) == QImode && GET_CODE (src) == MEM
+                      && GET_MODE (src) == QImode)
+                    return BITS_PER_WORD - BITS_PER_UNIT - sign;
+                  return 0;
+                }
+            }
+          if (reg_set_p (full, p))
+            break;
+        }
+      return 0;
+    }
+
+  if (GET_CODE (x) == CONST_INT)
+    {
+      w = (pdp10_word36) INTVAL (x) & PDP10_WORD36_MASK;
+      if (sign && (w & ((pdp10_word36) 1 << (BITS_PER_WORD-1))))
+        w ^= PDP10_WORD36_MASK;
+      for (i = BITS_PER_WORD-1; i >= 0; --i)
+        if (w & ((pdp10_word36) 1 << i))
+          break;
+      n = BITS_PER_WORD-1-i-sign;
+      return n > 0 ? n : 0;
+    }
+  if (GET_MODE (x) != SImode)
+    return 0;
+
+  switch (GET_CODE (x))
+    {
+    case AND:
+    case IOR:
+      if (GET_CODE (XEXP (x, 1)) != CONST_INT)
+        return 0;
+      w = (pdp10_word36) INTVAL (XEXP (x, 1)) & PDP10_WORD36_MASK;
+      /* A mask can force a run of leading zeros or ones.  It cannot
+         add its run length to an existing run.  Inherit only a run
+         which the mask leaves unchanged. */
+      if (GET_CODE (x) == AND)
+        {
+          for (i = BITS_PER_WORD-1; i >= 0; --i)
+            if (w & ((pdp10_word36) 1 << i))
+              break;
+          n = BITS_PER_WORD-1-i;
+          if (!sign)
+            {
+              bound = pdp10_extension_bits_v28 (XEXP (x, 0), 0,
+                                                insn, depth-1);
+              return MAX (n, bound);
+            }
+          if (n > 0)
+            return n-1;
+          w ^= PDP10_WORD36_MASK;
+        }
+      else if (sign)
+        {
+          for (i = BITS_PER_WORD-1; i >= 0; --i)
+            if (!(w & ((pdp10_word36) 1 << i)))
+              break;
+          n = BITS_PER_WORD-1-i;
+          if (n > 0)
+            return n-1;
+        }
+      for (i = BITS_PER_WORD-1; i >= 0; --i)
+        if (w & ((pdp10_word36) 1 << i))
+          break;
+      n = BITS_PER_WORD-1-i-sign;
+      if (n <= 0)
+        return 0;
+      bound = pdp10_extension_bits_v28 (XEXP (x, 0), sign, insn, depth-1);
+      return MIN (n, bound);
+
+    case LSHIFTRT:
+    case ASHIFTRT:
+      count = XEXP (x, 1);
+      if (GET_CODE (count) == NEG && GET_CODE (XEXP (count, 0)) == CONST_INT)
+        n = -INTVAL (XEXP (count, 0));
+      else if (GET_CODE (count) == CONST_INT)
+        n = INTVAL (count);
+      else
+        return 0;
+      if (n < 0 || n >= BITS_PER_WORD)
+        return 0;
+      if (GET_CODE (x) == LSHIFTRT)
+        {
+          bound = pdp10_extension_bits_v28 (XEXP (x, 0), 0, insn, depth-1);
+          n = MIN (BITS_PER_WORD, n + bound)-sign;
+          return MAX (n, 0);
+        }
+      if (sign)
+        return MIN (BITS_PER_WORD-1, n +
+                    pdp10_extension_bits_v28 (XEXP (x, 0), 1, insn, depth-1));
+      bound = pdp10_extension_bits_v28 (XEXP (x, 0), 0, insn, depth-1);
+      return bound ? MIN (BITS_PER_WORD, n+bound) : 0;
+
+    case ZERO_EXTRACT:
+    case SIGN_EXTRACT:
+      if (GET_CODE (XEXP (x, 1)) != CONST_INT)
+        return 0;
+      n = INTVAL (XEXP (x, 1));
+      if (n <= 0 || n > BITS_PER_WORD)
+        return 0;
+      if (GET_CODE (x) == SIGN_EXTRACT)
+        return sign ? BITS_PER_WORD-n : 0;
+      return MAX (0, BITS_PER_WORD-n-sign);
+
+    case ZERO_EXTEND:
+    case SIGN_EXTEND:
+      src = XEXP (x, 0);
+      /* Some SUBREG conversion templates are physical MOVE/no-op.
+         Do not infer their upper bits from their logical mode. */
+      if (GET_CODE (src) != REG && GET_CODE (src) != MEM)
+        return 0;
+      n = GET_MODE_BITSIZE (GET_MODE (src));
+      if (n != 9 && n != 18)
+        return 0;
+      if (GET_CODE (x) == SIGN_EXTEND)
+        return sign ? BITS_PER_WORD-n : 0;
+      return BITS_PER_WORD-n-sign;
+
+    case UNSPEC:
+      if (XVECLEN (x, 0) != 2 || GET_CODE (XVECEXP (x, 0, 1)) != CONST_INT)
+        return 0;
+      n = INTVAL (XVECEXP (x, 0, 1));
+      if (n <= 0 || n >= BITS_PER_WORD)
+        return 0;
+      if (XINT (x, 1) == UNSPEC_SIGN_EXTEND)
+        return sign ? n : 0;
+      if (XINT (x, 1) == UNSPEC_ZERO_EXTEND || XINT (x, 1) == UNSPEC_TRUNCATE)
+        return MAX (0, n-sign);
+      return 0;
+
+    default:
+      return 0;
+    }
+}
+
+/* BITS counts extension bits, excluding the retained sign bit. */
 int
 zero_extended_p (rtx x, int bits, rtx insn)
 {
-  HOST_WIDE_INT w;
-  int i, n;
-
-  do
-    {
-      while (REG_P (x))
-	{
-	  x = pdp10_find_last_value (x, &insn);
-	  if (x == NULL_RTX)
-	    return 0;
-	}
-
-      switch (GET_CODE (x))
-	{
-	case LSHIFTRT:
-	  n = INTVAL_OR_ELSE (XEXP (x, 1), 0);
-	  x = XEXP (x, 0);
-	  break;
-	case ZERO_EXTRACT:
-	  n = BITS_PER_WORD - INTVAL_OR_ELSE (XEXP (x, 1), BITS_PER_WORD);
-	  x = NULL_RTX;
-	  break;
-	case AND:
-	  w = INTVAL_OR_ELSE (XEXP (x, 1), HWINT (-1));
-	  for (i = BITS_PER_WORD - 1; i >= 0; i--)
-	    {
-	      if (w & ((HWINT (1)) << i))
-		break;
-	    }
-	  n = BITS_PER_WORD - i;
-	  x = XEXP (x, 0);
-	  break;
-	case SUBREG:
-	  n = BITS_PER_WORD - GET_MODE_BITSIZE (GET_MODE (x));
-	  break;
-#if 1
-	case MEM:
-	  /* A QI could be as small as 6 bits.  */
-	  n = GET_MODE (x) == QImode ? 30
-	    : BITS_PER_WORD - GET_MODE_BITSIZE (GET_MODE (x));
-	  return n >= bits;
-#endif
-	case UNSPEC:
-	  switch (XINT (x, 1))
-	    {
-	    case UNSPEC_ADDRESS:
-	      return TARGET_EXTENDED ? 0 : 18;
-	    }
-	  /* Fall through.  */
-	default:
-	  return 0;
-	}
-
-      if (n >= bits)
-	return 1;
-
-      bits -= n;
-    }
-  while (x);
-
-  return 0;
+  return bits >= 0 && bits <= BITS_PER_WORD
+    && pdp10_extension_bits_v28 (x, 0, insn, 16) >= bits;
 }
 
-/* Return nonzero iff the last value X was set to before INSN had
-   BITS sign-extended bits.  */
 int
 sign_extended_p (rtx x, int bits, rtx insn)
 {
-  HOST_WIDE_INT w;
-  int i, n;
-
-  do
-    {
-      while (REG_P (x))
-	{
-	  x = pdp10_find_last_value (x, &insn);
-	  if (x == NULL_RTX)
-	    return 0;
-	}
-
-      switch (GET_CODE (x))
-	{
-	case ASHIFTRT:
-	  n = INTVAL_OR_ELSE (XEXP (x, 1), 0);
-	  x = XEXP (x, 0);
-	  break;
-	case SIGN_EXTRACT:
-	  n = BITS_PER_WORD - INTVAL_OR_ELSE (XEXP (x, 1), BITS_PER_WORD);
-	  x = NULL_RTX;
-	  break;
-	case IOR:
-	  w = INTVAL_OR_ELSE (XEXP (x, 1), 0);
-	  for (i = BITS_PER_WORD - 1; i >= 0; i--)
-	    {
-	      if (!(w & ((HWINT (1)) << i)))
-		break;
-	    }
-	  n = BITS_PER_WORD - i;
-	  x = XEXP (x, 0);
-	  break;
-	default:
-	  return 0;
-	}
-
-      if (n >= bits)
-	return 1;
-
-      bits -= n;
-    }
-  while (x);
-
-  return 0;
+  return bits >= 0 && bits < BITS_PER_WORD
+    && pdp10_extension_bits_v28 (x, 1, insn, 16) >= bits;
 }
 
 /* Return or output to STREAM a single instruction, INSN, to move a
