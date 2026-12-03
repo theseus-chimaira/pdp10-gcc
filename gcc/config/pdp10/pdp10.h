@@ -1642,9 +1642,9 @@ do {								\
 /* A C expression for the cost of moving data of mode MODE from a
    register in class FROM to a register in class TO.
 
-   On the PDP-10, a register-to-register move is always one, fast
-   instruction.  */
-#define REGISTER_MOVE_COST(MODE, FROM, TO) 1
+   A word move is one fast instruction; a Type 166 pair needs two. */
+#define REGISTER_MOVE_COST(MODE, FROM, TO) \
+  pdp10_register_move_cost_v33 (MODE)
 
 /* A C expression for the cost of moving data of mode MODE from a
    register of class CLASS and memory; IN is zero if the value is to

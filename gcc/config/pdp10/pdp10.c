@@ -2780,6 +2780,18 @@ pdp10_memory_move_cost_v6 (enum machine_mode mode, int in)
   return (ticks + PDP6_MOVE_AC - 1) / PDP6_MOVE_AC;
 }
 
+/* Allocator costs are in units of one AC-to-AC MOVE.  Type 166
+   copies a DI or DF pair with two MOVEs, even when the pairs
+   overlap.  Keep the original policy for size and other CPUs. */
+int
+pdp10_register_move_cost_v33 (enum machine_mode mode)
+{
+  if (pdp10_pdp6_speed_active_v4 ()
+      && (mode == DImode || mode == DFmode))
+    return 2;
+  return 1;
+}
+
 static int pdp10_pdp6_pattern_mem_v8 (rtx, enum pdp6_core_request_v7);
 
 /* Explicit hardware shift RTL uses the raw effective count, not the
