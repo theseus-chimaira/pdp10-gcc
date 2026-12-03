@@ -2914,7 +2914,10 @@
 	    memory operands and their shorter ADD sequence.  */
 	 if (GET_CODE (operands[2]) == MEM
 	     && !offsettable_memref_p (operands[2]))
-	   operands[2] = force_reg (DImode, operands[2]);
+	   {
+	     rtx mem = pdp10_prepare_wide_mem_v11 (operands[2]);
+	     operands[2] = mem ? mem : force_reg (DImode, operands[2]);
+	   }
 	 emit_insn (gen_adddi3_71_no_dadd (operands[0], operands[1],
 					    operands[2]));
 	 DONE;
@@ -3053,7 +3056,10 @@
 	 if (!reg_or_mem_operand (operands[2], DImode)
 	     || (GET_CODE (operands[2]) == MEM
 	         && !offsettable_memref_p (operands[2])))
-	   operands[2] = force_reg (DImode, operands[2]);
+	   {
+	     rtx mem = pdp10_prepare_wide_mem_v11 (operands[2]);
+	     operands[2] = mem ? mem : force_reg (DImode, operands[2]);
+	   }
 	 emit_insn (gen_subdi3_71_no_dadd (operands[0], operands[1],
 					    operands[2]));
 	 DONE;
@@ -7754,6 +7760,35 @@
 	(plus:SI (reg:SI SP_REGNUM) (match_dup 3)))]
   "operands[3] = gen_int_mode (INTVAL (operands[1]) + INTVAL (operands[2]),
 			       Pmode);")
+
+;; Fold a dead materialized pair into the existing memory ADD/SUB
+;; template.  The helper checks adjacency, liveness, and address
+;; interference for both words before permitting the reordered reads.
+(define_peephole2
+  [(set (match_operand:SI 0 "register_operand" "")
+        (match_operand:SI 1 "memory_operand" ""))
+   (set (match_operand:SI 2 "register_operand" "")
+        (match_operand:SI 3 "memory_operand" ""))
+   (set (match_operand:DI 4 "register_operand" "")
+        (plus:DI (match_operand:DI 5 "register_operand" "")
+                 (match_operand:DI 6 "register_operand" "")))]
+  "pdp10_pdp6_speed_active_v4 () && TARGET_71BIT"
+  [(set (match_dup 4) (plus:DI (match_dup 5) (match_dup 7)))]
+  "operands[7] = pdp10_fold_pair_load_v11 (operands);
+   if (!operands[7]) FAIL;")
+
+(define_peephole2
+  [(set (match_operand:SI 0 "register_operand" "")
+        (match_operand:SI 1 "memory_operand" ""))
+   (set (match_operand:SI 2 "register_operand" "")
+        (match_operand:SI 3 "memory_operand" ""))
+   (set (match_operand:DI 4 "register_operand" "")
+        (minus:DI (match_operand:DI 5 "register_operand" "")
+                  (match_operand:DI 6 "register_operand" "")))]
+  "pdp10_pdp6_speed_active_v4 () && TARGET_71BIT"
+  [(set (match_dup 4) (minus:DI (match_dup 5) (match_dup 7)))]
+  "operands[7] = pdp10_fold_pair_load_v11 (operands);
+   if (!operands[7]) FAIL;")
 
 ;; AOS m
 ;; MOVE a,m			->	AOS a,m

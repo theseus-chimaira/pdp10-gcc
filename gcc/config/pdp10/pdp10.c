@@ -1938,6 +1938,134 @@ pdp10_pdp6_byte_outer_v7 (rtx address)
   return pdp10_pdp6_index_v7 (address);
 }
 
+/* Ordinary two-word memory operands.  %Z in the output templates
+   adds ONE target word, not UNITS_PER_WORD storage units.  Use the
+   same address convention without constructing or modifying RTL.
+   Exclude indirect, volatile, packed and unusual address forms.  */
+static int
+pdp10_pdp6_pair_mem_ticks_v11 (rtx operand, int word_ticks,
+                              enum pdp6_core_request_v7 request)
+{
+  rtx address, y;
+  int first, second;
+  if (GET_CODE (operand) != MEM
+      || (GET_MODE (operand) != DImode && GET_MODE (operand) != DFmode)
+      || MEM_ALIGN (operand) < BITS_PER_WORD || side_effects_p (operand))
+    return -1;
+  address = XEXP (operand, 0);
+  if (GET_CODE (address) == CONST_INT)
+    {
+      unsigned long a = (unsigned long) INTVAL (address) & 0777777UL;
+      if (a < 16 || a == 0777777UL)
+        return -1;
+      first = second = 0;
+    }
+  else if (CONSTANT_ADDRESS_P (address))
+    first = second = 0;
+  else
+    {
+      first = pdp10_pdp6_index_v7 (address);
+      if (first < 0)
+        return -1;
+      if (REG_P (address))
+        second = 645 + pdp6_known_half_carry_max_v7 (1);
+      else
+        {
+          y = XEXP (address, 1);
+          if (GET_CODE (y) == CONST_INT)
+            second = 645 + pdp6_known_half_carry_max_v7
+              (((unsigned long) INTVAL (y) + 1) & 0777777UL);
+          else
+            second = PDP6_INDEX_ALLOWANCE;
+        }
+    }
+  return 2 * word_ticks
+    + pdp6_core_extra_v7 (first, PDP6_NO_INDIRECT_V7, request)
+    + pdp6_core_extra_v7 (second, PDP6_NO_INDIRECT_V7, request);
+}
+
+/* Before reload the strict offsettable predicate rejects pseudos.
+   Preserve an ordinary offsettable source, or materialize just its
+   address if the generic offsettable check rejects the displacement.
+   The arithmetic template still has its original reload constraints. */
+rtx
+pdp10_prepare_wide_mem_v11 (rtx mem)
+{
+  rtx address, result;
+  if (!optimize || !pdp10_pdp6_speed_active_v4 () || no_new_pseudos
+      || pdp10_pdp6_pair_mem_ticks_v11
+         (mem, PDP6_ADD_CORE, PDP6_READ_BINARY_V7) < 0)
+    return NULL_RTX;
+  if (offsettable_nonstrict_memref_p (mem))
+    return mem;
+  address = force_reg (Pmode, XEXP (mem, 0));
+  result = gen_rtx_MEM (DImode, address);
+  MEM_COPY_ATTRIBUTES (result, mem);
+  return result;
+}
+
+/* Cost materializing an ordinary integer pair.  Small negative
+   constants use a special negation expander; leave those unpriced
+   rather than pretending they are always two literal loads.  */
+static int
+pdp10_pdp6_pair_load_ticks_v11 (rtx operand)
+{
+  if (GET_CODE (operand) == MEM)
+    return pdp10_pdp6_pair_mem_ticks_v11
+      (operand, PDP6_LOAD_CORE, PDP6_READ_WORD_V7);
+  if (GET_CODE (operand) == CONST_INT)
+    {
+      HOST_WIDE_INT n = INTVAL (operand);
+      if (n >= 0 && n <= 0777777)
+        return n ? 2 * PDP6_MOVEI : PDP6_SETZ_AC;
+      if (n < 0 && n >= -0777777)
+        return -1;
+      return 2 * PDP6_LOAD_CORE;
+    }
+  if (GET_CODE (operand) == CONST_DOUBLE && GET_MODE (operand) == VOIDmode)
+    return 2 * PDP6_LOAD_CORE;
+  return -1;
+}
+
+/* Fold two consecutive dead word loads into an ordinary 71-bit
+   ADD/SUB memory source.  CSE can prefer an already materialized
+   pair without accounting for the loads that disappear on folding.
+   Recheck hard-register interference after reload: the low-word
+   arithmetic writes its result before fetching the high word.
+   No volatile reads or address changes may be reordered.  */
+rtx
+pdp10_fold_pair_load_v11 (rtx *ops)
+{
+  rtx high = ops[1], low = ops[3], dest = ops[4];
+  rtx lhs = ops[5], rhs = ops[6], address = XEXP (high, 0), pair;
+  if (!pdp10_pdp6_speed_active_v4 () || !TARGET_71BIT
+      || REGNO (ops[0]) != REGNO (rhs)
+      || REGNO (ops[2]) != REGNO (rhs) + 1
+      || !peep2_reg_dead_p (3, rhs)
+      || side_effects_p (high) || side_effects_p (low)
+      || MEM_ALIGN (high) < BITS_PER_WORD || MEM_ALIGN (low) < BITS_PER_WORD
+      || reg_overlap_mentioned_p (rhs, lhs)
+      || reg_overlap_mentioned_p (rhs, dest)
+      || reg_overlap_mentioned_p (rhs, address)
+      || reg_overlap_mentioned_p (rhs, XEXP (low, 0))
+      || reg_overlap_mentioned_p (dest, address)
+      || reg_overlap_mentioned_p (dest, XEXP (low, 0))
+      || (!rtx_equal_p (dest, lhs) && reg_overlap_mentioned_p (dest, lhs))
+      || !rtx_equal_p (plus_constant (address, 1), XEXP (low, 0)))
+    return NULL_RTX;
+  /* Do not inherit single-word alias/size information.  The new MEM
+     describes both words; conservative attributes are sufficient
+     after reload.  */
+  pair = gen_rtx_MEM (DImode, address);
+  set_mem_align (pair, BITS_PER_WORD);
+  if (pdp10_pdp6_pair_mem_ticks_v11
+      (pair, PDP6_ADD_CORE, PDP6_READ_BINARY_V7) < 0
+      || !pdp10_legitimate_address_p (DImode, address, 1)
+      || !offsettable_memref_p (pair))
+    return NULL_RTX;
+  return pair;
+}
+
 /* The four SF register-result patterns use rounded single-word
    hardware instructions.  For unknown operands choose the largest
    verified sample in the corresponding direct operand class.
@@ -2037,30 +2165,69 @@ pdp10_pdp6_di_ticks_v4 (enum rtx_code code, rtx operand)
   int copies = 2 * PDP6_MOVE_AC;
   int sign_copy = PDP6_TLZ + PDP6_TLNE + PDP6_TLO;
   int mul = PDP6_MUL_AC + 18 * (PDP6_ADD_EXTRA + PDP6_SUB_EXTRA);
-  int n, pair;
+  int n, pair, extra = 0;
   switch (code)
     {
     case PLUS:
     case MINUS:
       if (!REG_P (operand))
-        return -1;
+        {
+          if (GET_CODE (operand) == MEM
+              && (offsettable_memref_p (operand)
+                  || (!reload_completed && optimize
+                      && offsettable_nonstrict_memref_p (operand))))
+            {
+              /* Direct memory ADD/SUB uses the same carry sequence,
+                 replacing each register arithmetic source with E. */
+              extra = pdp10_pdp6_pair_mem_ticks_v11
+                (operand, PDP6_ADD_CORE - PDP6_ADD_AC, PDP6_READ_BINARY_V7);
+            }
+          else if (code == PLUS && GET_CODE (operand) == CONST_INT
+                   && INTVAL (operand) >= 0 && INTVAL (operand) <= 0777777)
+            {
+              /* ADDI on the low limb, no high ADD. */
+              extra = PDP6_ADD_IMM - PDP6_CARRY_MAX
+                + pdp6_known_half_carry_max_v7 ((unsigned long) INTVAL (operand))
+                - 2 * PDP6_ADD_AC;
+              return copies + 2 * PDP6_JFCL + 2 * PDP6_ADD_AC
+                + PDP6_AOJA_SAMPLE_MAX + sign_copy + extra;
+            }
+          else if (code == PLUS && (GET_CODE (operand) == CONST_INT
+                   || (GET_CODE (operand) == CONST_DOUBLE
+                       && GET_MODE (operand) == VOIDmode)))
+            {
+              if (GET_CODE (operand) == CONST_INT && INTVAL (operand) < 0
+                  && INTVAL (operand) >= -0777777)
+                return -1;
+              /* Two core literal ADD operands. */
+              extra = 2 * (PDP6_ADD_CORE - PDP6_ADD_AC);
+            }
+          else
+            extra = pdp10_pdp6_pair_load_ticks_v11 (operand);
+          if (extra < 0)
+            return -1;
+        }
       if (code == PLUS)
         return copies + 2 * PDP6_JFCL + 2 * PDP6_ADD_AC
-          + PDP6_AOJA_SAMPLE_MAX + sign_copy;
+          + PDP6_AOJA_SAMPLE_MAX + sign_copy + extra;
       /* Include the longer portable complement/add sequence.
          This also covers the shorter native SUB sequence without
          depending on an uncommitted instruction-template change. */
       return copies + 2 * PDP6_JFCL + PDP6_ADD_AC + PDP6_SUB_AC
-        + PDP6_SUB_IMM + 2 * PDP6_LOGIC_AC + sign_copy;
+        + PDP6_SUB_IMM + 2 * PDP6_LOGIC_AC + sign_copy + extra;
 
     case MULT:
       if (!REG_P (operand))
-        return -1;
+        {
+          extra = pdp10_pdp6_pair_load_ticks_v11 (operand);
+          if (extra < 0)
+            return -1;
+        }
       /* Four MOVE, three MUL, two corrections, two ADD, three
          preliminary TLZ, AND/TRNE/TLC, final sign restoration. */
       return 4 * PDP6_MOVE_AC + 3 * mul + 2 * PDP6_MUL_CORRECT
         + 2 * PDP6_ADD_AC + 3 * PDP6_TLZ + PDP6_LOGIC_AC
-        + PDP6_TRNE + PDP6_TLC + sign_copy;
+        + PDP6_TRNE + PDP6_TLC + sign_copy + extra;
 
     case ASHIFT:
     case ASHIFTRT:
@@ -2100,8 +2267,13 @@ pdp10_pdp6_wide_div_ticks_v5 (enum rtx_code code, rtx operand)
   int rem = code == MOD || code == UMOD;
   int div = PDP6_DIV_AC + PDP6_DIV_AR_MAX;
 
+  int materialize = 0;
   if (!REG_P (operand) && GET_CODE (operand) != CONST_INT)
-    return -1;
+    {
+      materialize = pdp10_pdp6_pair_load_ticks_v11 (operand);
+      if (materialize < 0)
+        return -1;
+    }
   if (GET_CODE (operand) == CONST_INT && !INTVAL (operand))
     return -1;
 
@@ -2144,7 +2316,7 @@ pdp10_pdp6_wide_div_ticks_v5 (enum rtx_code code, rtx operand)
     }
   if (GET_CODE (operand) == CONST_INT)
     wrapper += 2 * PDP6_LOAD_CORE;
-  return core + wrapper;
+  return core + wrapper + materialize;
 }
 
 /* Simple QI loads and stores through an AC-held or core-held
@@ -2301,9 +2473,11 @@ pdp10_memory_move_cost_v6 (enum machine_mode mode, int in)
 {
   int ticks;
   if (!pdp10_pdp6_speed_active_v4 ()
-      || (mode != SImode && mode != SFmode))
+      || (mode != SImode && mode != SFmode && mode != DImode && mode != DFmode))
     return 1 + GET_MODE_SIZE (mode) / UNITS_PER_WORD;
   ticks = in ? PDP6_LOAD_CORE : PDP6_STORE_CORE;
+  if (mode == DImode || mode == DFmode)
+    ticks *= 2;
   return (ticks + PDP6_MOVE_AC - 1) / PDP6_MOVE_AC;
 }
 
@@ -2333,6 +2507,15 @@ pdp10_speed_cost_v6 (x, outer_code)
         }
       if (GET_CODE (dest) != MEM)
         return -1;
+      if ((GET_MODE (dest) == DImode || GET_MODE (dest) == DFmode)
+          && REG_P (src) && GET_MODE (src) == GET_MODE (dest))
+        {
+          ticks = pdp10_pdp6_pair_mem_ticks_v11
+            (dest, PDP6_STORE_CORE, PDP6_WRITE_WORD_V7);
+          if (ticks < 0)
+            return -1;
+          goto priced;
+        }
       if (GET_MODE (dest) == QImode && REG_P (src))
         ticks = pdp10_pdp6_byte_ticks_v6 (dest, 0, 1);
       else
@@ -2378,7 +2561,8 @@ pdp10_speed_cost_v6 (x, outer_code)
 
   if (outer_code != SET
       || (GET_MODE (x) != SImode && GET_MODE (x) != SFmode
-          && GET_MODE (x) != DImode && GET_MODE (x) != QImode))
+          && GET_MODE (x) != DImode && GET_MODE (x) != QImode
+          && GET_MODE (x) != DFmode))
     return -1;
 
   code = GET_CODE (x);
@@ -2400,6 +2584,14 @@ pdp10_speed_cost_v6 (x, outer_code)
     }
   if (code == MEM)
     {
+      if (GET_MODE (x) == DImode || GET_MODE (x) == DFmode)
+        {
+          ticks = pdp10_pdp6_pair_mem_ticks_v11
+            (x, PDP6_LOAD_CORE, PDP6_READ_WORD_V7);
+          if (ticks < 0)
+            return -1;
+          goto priced;
+        }
       if (GET_MODE (x) == QImode)
         {
           ticks = pdp10_pdp6_byte_ticks_v6 (x, 0, 0);
