@@ -107,6 +107,11 @@ static inline
 DWtype
 __negdi2 (DWtype u)
 {
+#if defined (__PDP10__) && !defined (__LONG_LONG_72BIT__)
+  /* PDP-10 native pairs have 35 low value bits, plus a copied sign.
+     Use the target arithmetic expansion rather than two 36-bit limbs. */
+  return (DWtype) -(UDWtype) u;
+#else
   DWunion w;
   DWunion uu;
 
@@ -116,6 +121,7 @@ __negdi2 (DWtype u)
   w.s.high = -uu.s.high - ((UWtype) w.s.low > 0);
 
   return w.ll;
+#endif
 }
 #endif
 
@@ -344,6 +350,11 @@ __mulvdi3 (DWtype u, DWtype v)
 DWtype
 __lshrdi3 (DWtype u, word_type b)
 {
+#if defined (__PDP10__) && !defined (__LONG_LONG_72BIT__)
+  /* PDP-10 native pairs have 35 low value bits, plus a copied sign.
+     Use the target arithmetic expansion rather than two 36-bit limbs. */
+  return (DWtype) ((UDWtype) u >> b);
+#else
   DWunion w;
   word_type bm;
   DWunion uu;
@@ -368,6 +379,7 @@ __lshrdi3 (DWtype u, word_type b)
     }
 
   return w.ll;
+#endif
 }
 #endif
 
@@ -375,6 +387,11 @@ __lshrdi3 (DWtype u, word_type b)
 DWtype
 __ashldi3 (DWtype u, word_type b)
 {
+#if defined (__PDP10__) && !defined (__LONG_LONG_72BIT__)
+  /* PDP-10 native pairs have 35 low value bits, plus a copied sign.
+     Use the target arithmetic expansion rather than two 36-bit limbs. */
+  return (DWtype) ((UDWtype) u << b);
+#else
   DWunion w;
   word_type bm;
   DWunion uu;
@@ -399,6 +416,7 @@ __ashldi3 (DWtype u, word_type b)
     }
 
   return w.ll;
+#endif
 }
 #endif
 
@@ -406,6 +424,11 @@ __ashldi3 (DWtype u, word_type b)
 DWtype
 __ashrdi3 (DWtype u, word_type b)
 {
+#if defined (__PDP10__) && !defined (__LONG_LONG_72BIT__)
+  /* PDP-10 native pairs have 35 low value bits, plus a copied sign.
+     Use the target arithmetic expansion rather than two 36-bit limbs. */
+  return u >> b;
+#else
   DWunion w;
   word_type bm;
   DWunion uu;
@@ -431,6 +454,7 @@ __ashrdi3 (DWtype u, word_type b)
     }
 
   return w.ll;
+#endif
 }
 #endif
 
@@ -438,6 +462,28 @@ __ashrdi3 (DWtype u, word_type b)
 DWtype
 __ffsdi2 (DWtype u)
 {
+#if defined (__PDP10__) && !defined (__LONG_LONG_72BIT__)
+  /* Ignore the copied sign bit and count the 35-bit low limb. */
+  DWunion uu;
+  UWtype limb;
+  word_type count = 1;
+
+  uu.ll = u;
+  limb = (UWtype) uu.s.low & (((UWtype) 1 << 35) - 1);
+  if (!limb)
+    {
+      limb = (UWtype) uu.s.high;
+      if (!limb)
+        return 0;
+      count += 35;
+    }
+  while (!(limb & 1))
+    {
+      limb >>= 1;
+      ++count;
+    }
+  return count;
+#else
   DWunion uu;
   UWtype word, count, add;
 
@@ -451,6 +497,7 @@ __ffsdi2 (DWtype u)
 
   count_trailing_zeros (count, word);
   return count + add + 1;
+#endif
 }
 #endif
 
@@ -458,6 +505,11 @@ __ffsdi2 (DWtype u)
 DWtype
 __muldi3 (DWtype u, DWtype v)
 {
+#if defined (__PDP10__) && !defined (__LONG_LONG_72BIT__)
+  /* PDP-10 native pairs have 35 low value bits, plus a copied sign.
+     Use the target arithmetic expansion rather than two 36-bit limbs. */
+  return (DWtype) ((UDWtype) u * (UDWtype) v);
+#else
   DWunion w;
   DWunion uu, vv;
 
@@ -469,6 +521,7 @@ __muldi3 (DWtype u, DWtype v)
 	       + (UWtype) uu.s.high * (UWtype) vv.s.low);
 
   return w.ll;
+#endif
 }
 #endif
 
