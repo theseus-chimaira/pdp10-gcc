@@ -89,7 +89,7 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 #include "function.h"
 #include "ggc.h"
 #include "pdp10-protos.h"
-#include "pdp6-prices-v8.h"
+#include "pdp6-prices-v10.h"
 #include "pdp6-cost-model-v7.h"
 #include "c-tree.h"
 #include "hash.h"
@@ -2180,6 +2180,118 @@ pdp10_pdp6_byte_ticks_v6 (rtx operand, int sign, int store)
   return ticks;
 }
 
+/* A known local POINT S,Y,P literal has a direct core pointer fetch.
+   Keep the byte position in the cost; a nine-bit envelope is not
+   appropriate for a known selector.  Do not price ambiguous scalar
+   slots, packed offsets or pointer-construction sequences here.  */
+static int
+pdp10_pdp6_field_ticks_v10 (rtx field, int store)
+{
+  rtx operand, addr;
+  HOST_WIDE_INT size, pos, off;
+  int sign, core, index = 0, extra = 0, a, b, ticks, shift;
+  int unsignedp;
+  if ((GET_CODE (field) != ZERO_EXTRACT && GET_CODE (field) != SIGN_EXTRACT)
+      || GET_MODE (field) != SImode
+      || GET_CODE (XEXP (field, 1)) != CONST_INT
+      || GET_CODE (XEXP (field, 2)) != CONST_INT)
+    return -1;
+  sign = GET_CODE (field) == SIGN_EXTRACT;
+  if (store && sign)
+    return -1;
+  size = INTVAL (XEXP (field, 1));
+  pos = INTVAL (XEXP (field, 2));
+  if (size < 1 || size > 36 || pos < 0 || pos > 36 - size)
+    return -1;
+  operand = XEXP (field, 0);
+  if (GET_MODE (operand) != SImode || side_effects_p (operand))
+    return -1;
+  core = GET_CODE (operand) == MEM;
+  if (core)
+    {
+      if (MEM_ALIGN (operand) < BITS_PER_WORD
+          || pdp10_qi_mem_logical_offset (operand, &off, &unsignedp))
+        return -1;
+      addr = XEXP (operand, 0);
+      /* Nine-bit left-field output can instead use the encoded
+         pointer or source FIELD_DECL.  Leave it unpriced.  */
+      if (size == 9 && pos == 0)
+        return -1;
+      if (GET_CODE (addr) == CONST_INT)
+        return -1;
+      if (!CONSTANT_ADDRESS_P (addr))
+        {
+          index = pdp10_pdp6_index_v7 (addr);
+          if (index < 0)
+            return -1;
+        }
+      extra = pdp10_pdp6_memory_extra_v7 (operand, PDP6_READ_WORD_V7);
+      if (extra < 0)
+        return -1;
+      /* HRRE can be rewritten for narrower scalar metadata.  */
+      if (sign && size == 18 && pos == 18 && MEM_EXPR (operand))
+        return -1;
+    }
+  else if (!REG_P (operand))
+    return -1;
+
+  if (size == 36 && (store || sign || !core))
+    {
+      if (!core)
+        return PDP6_MOVE_AC;
+      if (store)
+        return PDP6_STORE_CORE
+          + pdp10_pdp6_memory_extra_v7 (operand, PDP6_WRITE_WORD_V7);
+      return PDP6_LOAD_CORE + extra;
+    }
+  if (size == 18 && (pos == 0 || pos == 18))
+    {
+      if (core)
+        return (store ? PDP6_HALF_STORE_CORE : PDP6_HALF_LOAD_CORE)
+          + pdp10_pdp6_memory_extra_v7 (operand, PDP6_READ_BINARY_V7);
+      return store ? PDP6_HALF_INSERT_AC : PDP6_HALF_LOAD_AC;
+    }
+  /* The non-XKL signed output, and the unsigned width-16 / left
+     register output, use MOVE and explicit shifts/masking.  Assume
+     an untied destination: reload may eliminate the MOVE.  */
+  if (!store && (sign || size == 16 || (!core && pos == 0)))
+    {
+      ticks = core ? PDP6_LOAD_CORE + extra : PDP6_MOVE_AC;
+      if (sign)
+        return ticks + 4650 + 75 * (36 - size)
+          + (pos ? 4650 + 75 * pos : 0);
+      shift = 36 - size - pos;
+      if (shift)
+        ticks += 4650 + 75 * shift;
+      if (pos)
+        ticks += size <= 18 ? PDP6_LOGIC_IMM_SAMPLE_MAX : PDP6_TLZ;
+      return ticks;
+    }
+
+  /* The ordinary literal-pointer path. For an indexed target use
+     the measured indexed class, with an additional carry allowance
+     for the unknown full-width index.  This is an estimate, not an
+     exact model of arbitrary byte-address chains.  */
+  if (core && index)
+    {
+      a = store ? PDP6_DPB_LITERAL_CORE_INDEXED_A : PDP6_LDB_LITERAL_CORE_INDEXED_A;
+      b = store ? PDP6_DPB_LITERAL_CORE_INDEXED_B : PDP6_LDB_LITERAL_CORE_INDEXED_B;
+    }
+  else if (core)
+    {
+      a = store ? PDP6_DPB_LITERAL_CORE_A : PDP6_LDB_LITERAL_CORE_A;
+      b = store ? PDP6_DPB_LITERAL_CORE_B : PDP6_LDB_LITERAL_CORE_B;
+    }
+  else
+    {
+      a = store ? PDP6_DPB_LITERAL_AC_A : PDP6_LDB_LITERAL_AC_A;
+      b = store ? PDP6_DPB_LITERAL_AC_B : PDP6_LDB_LITERAL_AC_B;
+    }
+  a += 75 * (size - 1);
+  return 75 * (36 - pos - size) + (a > b ? a : b)
+    + (index ? PDP6_CARRY_MAX : 0);
+}
+
 /* Register allocator move costs use units of one register move,
    not RTX_COSTS units.  Word loads/stores round to the same two
    units as the old heuristic.  Do not assume a QI spill is a packed
@@ -2211,6 +2323,14 @@ pdp10_speed_cost_v6 (x, outer_code)
   if (GET_CODE (x) == SET)
     {
       rtx dest = SET_DEST (x), src = SET_SRC (x);
+      if (GET_CODE (dest) == ZERO_EXTRACT && REG_P (src)
+          && GET_MODE (src) == SImode)
+        {
+          ticks = pdp10_pdp6_field_ticks_v10 (dest, 1);
+          if (ticks < 0)
+            return -1;
+          goto priced;
+        }
       if (GET_CODE (dest) != MEM)
         return -1;
       if (GET_MODE (dest) == QImode && REG_P (src))
@@ -2262,6 +2382,13 @@ pdp10_speed_cost_v6 (x, outer_code)
     return -1;
 
   code = GET_CODE (x);
+  if (code == ZERO_EXTRACT || code == SIGN_EXTRACT)
+    {
+      ticks = pdp10_pdp6_field_ticks_v10 (x, 0);
+      if (ticks < 0)
+        return -1;
+      goto priced;
+    }
   if (code == ZERO_EXTEND || code == SIGN_EXTEND)
     {
       if (GET_MODE (x) != SImode)
@@ -2287,6 +2414,10 @@ pdp10_speed_cost_v6 (x, outer_code)
       goto priced;
     }
 
+  /* Only binary expressions reach the operand-pair code below.  */
+  if (GET_RTX_LENGTH (code) != 2 || GET_RTX_FORMAT (code)[0] != 'e'
+      || GET_RTX_FORMAT (code)[1] != 'e')
+    return -1;
   a = XEXP (x, 0);
   b = XEXP (x, 1);
   if (!REG_P (a))
@@ -2616,6 +2747,17 @@ pdp10_combine_pattern_ticks_v8 (rtx pat, int memory_result_only)
     return -1;
   dest = SET_DEST (pat);
   src = SET_SRC (pat);
+  if (!both && GET_CODE (dest) == ZERO_EXTRACT && REG_P (src)
+      && GET_MODE (src) == SImode)
+    {
+      if (memory_result_only && GET_CODE (XEXP (dest, 0)) != MEM)
+        return -1;
+      return pdp10_pdp6_field_ticks_v10 (dest, 1);
+    }
+  if (!both && !memory_result_only && REG_P (dest)
+      && GET_MODE (dest) == SImode
+      && (GET_CODE (src) == ZERO_EXTRACT || GET_CODE (src) == SIGN_EXTRACT))
+    return pdp10_pdp6_field_ticks_v10 (src, 0);
   if (GET_MODE (dest) != SImode && GET_MODE (dest) != SFmode)
     return -1;
   if (memory_result_only && GET_CODE (dest) != MEM)
