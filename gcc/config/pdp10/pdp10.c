@@ -89,7 +89,8 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 #include "function.h"
 #include "ggc.h"
 #include "pdp10-protos.h"
-#include "pdp6-prices-v6.h"
+#include "pdp6-prices-v7.h"
+#include "pdp6-cost-model-v7.h"
 #include "c-tree.h"
 #include "hash.h"
 #include "target.h"
@@ -1864,7 +1865,7 @@ pdp10_pdp6_div_ticks_v2 (rtx operand)
 {
   int setup = 3 * PDP6_MOVE_AC + PDP6_ASH35;
   if (REG_P (operand))
-    return setup + PDP6_SETZ_AC + PDP6_CAIN
+    return setup + PDP6_SETZ_AC + PDP6_CAIN_BOUND
       + PDP6_DIV_AC + PDP6_DIV_AR_MAX;
   if (GET_CODE (operand) != CONST_INT || INTVAL (operand) == 0)
     return -1;
@@ -1875,46 +1876,66 @@ pdp10_pdp6_div_ticks_v2 (rtx operand)
        ? PDP6_DIV_IMM : PDP6_DIV_CORE);
 }
 
-/* Address estimates for direct, indexed and single indirect
-   local words.  The pointer's runtime contents are unknown; this
-   prices one ordinary indirect level, not an arbitrary chain.
-   A known hard AC0 word address prints as @0, not as indexing. */
+/* Classify the ordinary word address separately from the operand
+   fetch or store.  Pseudo registers cannot be allocated to AC0,
+   which is fixed.  Retain the full carry bound for symbolic Y.  */
 static int
-pdp10_pdp6_local_address_ticks_v6 (rtx address, int indirect_ok)
+pdp10_pdp6_index_v7 (rtx address)
 {
-  rtx ptr;
-  if (CONSTANT_ADDRESS_P (address))
-    return 0;
-  if (REG_P (address))
-    return REGNO (address) == 0 ? PDP6_INDIRECT_ALLOWANCE
-      : PDP6_INDEX_ALLOWANCE;
+  if (REG_P (address) && REGNO (address) != 0)
+    return 645;
   if (GET_CODE (address) == PLUS
       && REG_P (XEXP (address, 0))
       && REGNO (XEXP (address, 0)) != 0
       && CONSTANT_ADDRESS_P (XEXP (address, 1))
       && pdp10_legitimate_address_p (SImode, address, 0))
-    return PDP6_INDEX_ALLOWANCE;
-  if (indirect_ok && GET_CODE (address) == MEM
-      && GET_MODE (address) == Pmode
-      && pdp10_legitimate_address_p (SImode, address, 0))
     {
-      ptr = XEXP (address, 0);
-      if ((REG_P (ptr) && REGNO (ptr) != 0)
-          || (GET_CODE (ptr) == PLUS && REG_P (XEXP (ptr, 0))
-              && REGNO (XEXP (ptr, 0)) != 0
-              && CONSTANT_ADDRESS_P (XEXP (ptr, 1))))
-        return PDP6_INDIRECT_ALLOWANCE + PDP6_INDEX_ALLOWANCE;
+      rtx y = XEXP (address, 1);
+      return GET_CODE (y) == CONST_INT
+        ? 645 + pdp6_known_half_carry_max_v7 ((unsigned long) INTVAL (y))
+        : PDP6_INDEX_ALLOWANCE;
     }
   return -1;
 }
 
 static int
-pdp10_pdp6_memory_extra_v6 (rtx operand)
+pdp10_pdp6_memory_extra_v7 (rtx operand, enum pdp6_core_request_v7 request)
 {
+  rtx address;
+  int index;
+  enum pdp6_indirect_v7 indirect = PDP6_NO_INDIRECT_V7;
   if (GET_CODE (operand) != MEM || MEM_ALIGN (operand) < BITS_PER_WORD
       || (GET_MODE (operand) != SImode && GET_MODE (operand) != SFmode))
     return -1;
-  return pdp10_pdp6_local_address_ticks_v6 (XEXP (operand, 0), 1);
+  address = XEXP (operand, 0);
+  if (CONSTANT_ADDRESS_P (address))
+    return 0;
+  if (REG_P (address) && REGNO (address) == 0)
+    {
+      indirect = PDP6_AC_INDIRECT_V7;
+      index = 0;
+    }
+  else if (GET_CODE (address) == MEM && GET_MODE (address) == Pmode
+           && pdp10_legitimate_address_p (SImode, address, 0))
+    {
+      indirect = PDP6_CORE_INDIRECT_V7;
+      index = pdp10_pdp6_index_v7 (XEXP (address, 0));
+    }
+  else
+    index = pdp10_pdp6_index_v7 (address);
+  return index < 0 ? -1 : pdp6_core_extra_v7 (index, indirect, request);
+}
+
+/* Byte pointer fetches retain a separate additive outer EA estimate.
+   They do not have the ordinary word operand request schedule.  */
+static int
+pdp10_pdp6_byte_outer_v7 (rtx address)
+{
+  if (CONSTANT_ADDRESS_P (address))
+    return 0;
+  if (REG_P (address) && REGNO (address) == 0)
+    return PDP6_INDIRECT_ALLOWANCE;
+  return pdp10_pdp6_index_v7 (address);
 }
 
 /* The four SF register-result patterns use rounded single-word
@@ -1928,7 +1949,7 @@ pdp10_pdp6_sf_ticks_v3 (enum rtx_code code, rtx operand)
   int extra = 0, core = 0, ticks;
   if (GET_CODE (operand) == MEM)
     {
-      extra = pdp10_pdp6_memory_extra_v6 (operand);
+      extra = pdp10_pdp6_memory_extra_v7 (operand, PDP6_READ_BINARY_V7);
       if (extra < 0)
         return -1;
       core = 1;
@@ -1941,10 +1962,10 @@ pdp10_pdp6_sf_ticks_v3 (enum rtx_code code, rtx operand)
   switch (code)
     {
     case PLUS:
-      ticks = core ? PDP6_FADR_CORE_SAMPLE_MAX : PDP6_FADR_AC_SAMPLE_MAX;
+      ticks = core ? PDP6_FADR_CORE_DOMAIN_MAX : PDP6_FADR_AC_DOMAIN_MAX;
       break;
     case MINUS:
-      ticks = core ? PDP6_FSBR_CORE_SAMPLE_MAX : PDP6_FSBR_AC_SAMPLE_MAX;
+      ticks = core ? PDP6_FSBR_CORE_DOMAIN_MAX : PDP6_FSBR_AC_DOMAIN_MAX;
       break;
     case MULT:
       ticks = core ? PDP6_FMPR_CORE_SAMPLE_MAX : PDP6_FMPR_AC_SAMPLE_MAX;
@@ -1979,7 +2000,7 @@ pdp10_pdp6_udiv_ticks_v4 (enum rtx_code code, rtx operand)
   HOST_WIDE_INT n;
   positive = 3 * PDP6_MOVE_AC + PDP6_SHIFT35 + PDP6_TLZ
     + PDP6_DIV_AR_MAX;
-  compare = 3 * PDP6_MOVE_AC + 2 * PDP6_TLC + PDP6_CAMGE
+  compare = 3 * PDP6_MOVE_AC + 2 * PDP6_TLC + PDP6_CAMGE_BOUND
     + PDP6_MOVEI + PDP6_SUB_AC + 2 * PDP6_JRST;
   if (GET_CODE (operand) == CONST_INT)
     {
@@ -1993,16 +2014,16 @@ pdp10_pdp6_udiv_ticks_v4 (enum rtx_code code, rtx operand)
                            ? PDP6_DIV_IMM : PDP6_DIV_CORE);
       /* A negative RTL constant represents a high-bit unsigned
          divisor, which is loaded before the general expansion.  */
-      return PDP6_LOAD_CORE + PDP6_CAIN + PDP6_JUMPGE + compare;
+      return PDP6_LOAD_CORE + PDP6_CAIN_BOUND + PDP6_JUMPGE + compare;
     }
   if (REG_P (operand))
-    return PDP6_CAIN + PDP6_JUMPGE
+    return PDP6_CAIN_BOUND + PDP6_JUMPGE
       + (positive + PDP6_DIV_AC + PDP6_JRST > compare
          ? positive + PDP6_DIV_AC + PDP6_JRST : compare);
-  extra = pdp10_pdp6_memory_extra_v6 (operand);
+  extra = pdp10_pdp6_memory_extra_v7 (operand, PDP6_READ_WORD_V7);
   if (extra < 0)
     return -1;
-  return PDP6_LOAD_CORE + extra + PDP6_CAIN + PDP6_JUMPGE
+  return PDP6_LOAD_CORE + extra + PDP6_CAIN_BOUND + PDP6_JUMPGE
     + positive + PDP6_DIV_AC + PDP6_JRST;
 }
 
@@ -2072,8 +2093,8 @@ pdp10_pdp6_di_ticks_v4 (enum rtx_code code, rtx operand)
 static int
 pdp10_pdp6_wide_div_ticks_v5 (enum rtx_code code, rtx operand)
 {
-  int call = PDP6_PUSHJ_SAMPLE_MAX, ret = PDP6_POPJ_SAMPLE_MAX;
-  int stack = PDP6_PUSH_SAMPLE_MAX + PDP6_POP_SAMPLE_MAX;
+  int call = PDP6_PUSHJ_DIRECT_BOUND, ret = PDP6_POPJ_DIRECT_BOUND;
+  int stack = PDP6_PUSH_DIRECT_BOUND + PDP6_POP_DIRECT_BOUND;
   int loop, core, wrapper, neg;
   int sign = code == DIV || code == MOD;
   int rem = code == MOD || code == UMOD;
@@ -2089,7 +2110,7 @@ pdp10_pdp6_wide_div_ticks_v5 (enum rtx_code code, rtx operand)
   loop = 2 * PDP6_MOVE_AC + PDP6_SHIFT35 + 4 * PDP6_SHIFT1
     + 2 * PDP6_SKIP_SAMPLE_MAX + 3 * PDP6_LOGIC_IMM_SAMPLE_MAX
     + 2 * PDP6_TLZ + PDP6_LOGIC_AC + 3 * PDP6_TLC
-    + 3 * PDP6_CAML_SAMPLE_MAX + 4 * PDP6_JRST
+    + 3 * PDP6_CAML_BOUND + 4 * PDP6_JRST
     + 2 * PDP6_SUB_AC + PDP6_JUMPGE + PDP6_SUB_IMM
     + PDP6_SOJG_SAMPLE_MAX;
   core = 2 * PDP6_TLZ + 2 * PDP6_JUMPN_SAMPLE_MAX + ret
@@ -2102,7 +2123,7 @@ pdp10_pdp6_wide_div_ticks_v5 (enum rtx_code code, rtx operand)
   if (GET_CODE (operand) == CONST_INT && INTVAL (operand) > 0
       && (unsigned HOST_WIDE_INT) INTVAL (operand)
          < ((unsigned HOST_WIDE_INT) 1 << 35))
-    core = 2 * PDP6_TLZ + 3 * PDP6_JUMPN_SAMPLE_MAX + PDP6_CAIN
+    core = 2 * PDP6_TLZ + 3 * PDP6_JUMPN_SAMPLE_MAX + PDP6_CAIN_BOUND
       + PDP6_JRST + ret
       + (INTVAL (operand) == 1 ? PDP6_SETZ_AC
          : 7 * PDP6_MOVE_AC + PDP6_SHIFT35 + PDP6_TLZ + 2 * div);
@@ -2114,7 +2135,7 @@ pdp10_pdp6_wide_div_ticks_v5 (enum rtx_code code, rtx operand)
     wrapper += 2 * PDP6_MOVE_AC;
   if (sign)
     {
-      neg = 2 * PDP6_MOVN_ESTIMATE + PDP6_SKIP_SAMPLE_MAX
+      neg = 2 * PDP6_MOVN_BOUND + PDP6_SKIP_SAMPLE_MAX
         + PDP6_SUB_IMM + PDP6_LOGIC_CORE + ret;
       wrapper += stack + PDP6_SETZ_AC + 2 * PDP6_LOGIC_CORE
         + 2 * PDP6_TLNE + 2 * (2 * call + ret + PDP6_MOVEI + neg)
@@ -2141,16 +2162,16 @@ pdp10_pdp6_byte_ticks_v6 (rtx operand, int sign, int store)
     return -1;
   address = XEXP (operand, 0);
   if (REG_P (address))
-    ticks = store ? PDP6_DPB_ACPTR_SAMPLE_MAX : PDP6_LDB_ACPTR_SAMPLE_MAX;
+    ticks = store ? PDP6_DPB_ACPTR_DOMAIN_MAX : PDP6_LDB_ACPTR_DOMAIN_MAX;
   else if (GET_CODE (address) == PRE_INC && REG_P (XEXP (address, 0)))
-    ticks = store ? PDP6_IDPB_ACPTR_SAMPLE_MAX : PDP6_ILDB_ACPTR_SAMPLE_MAX;
+    ticks = store ? PDP6_IDPB_ACPTR_DOMAIN_MAX : PDP6_ILDB_ACPTR_DOMAIN_MAX;
   else if (GET_CODE (address) == MEM && GET_MODE (address) == Pmode)
     {
-      extra = pdp10_pdp6_local_address_ticks_v6 (XEXP (address, 0), 0);
+      extra = pdp10_pdp6_byte_outer_v7 (XEXP (address, 0));
       if (extra < 0 || !pdp10_legitimate_address_p (QImode, address, 0))
         return -1;
-      ticks = (store ? PDP6_DPB_COREPTR_SAMPLE_MAX
-               : PDP6_LDB_COREPTR_SAMPLE_MAX) + extra;
+      ticks = (store ? PDP6_DPB_COREPTR_DOMAIN_MAX
+               : PDP6_LDB_COREPTR_DOMAIN_MAX) + extra;
     }
   else
     return -1;
@@ -2196,7 +2217,8 @@ pdp10_speed_cost_v6 (x, outer_code)
         ticks = pdp10_pdp6_byte_ticks_v6 (dest, 0, 1);
       else
         {
-          extra = pdp10_pdp6_memory_extra_v6 (dest);
+          extra = pdp10_pdp6_memory_extra_v7
+            (dest, REG_P (src) ? PDP6_WRITE_WORD_V7 : PDP6_READ_BINARY_V7);
           if (extra < 0)
             return -1;
           if (REG_P (src))
@@ -2258,7 +2280,7 @@ pdp10_speed_cost_v6 (x, outer_code)
             return -1;
           goto priced;
         }
-      extra = pdp10_pdp6_memory_extra_v6 (x);
+      extra = pdp10_pdp6_memory_extra_v7 (x, PDP6_READ_WORD_V7);
       if (extra < 0)
         return -1;
       ticks = PDP6_LOAD_CORE + extra;
@@ -2299,7 +2321,7 @@ pdp10_speed_cost_v6 (x, outer_code)
     case MULT:
       if (GET_CODE (b) == MEM)
         {
-          extra = pdp10_pdp6_memory_extra_v6 (b);
+          extra = pdp10_pdp6_memory_extra_v7 (b, PDP6_READ_BINARY_V7);
           if (extra < 0)
             return -1;
           ticks = PDP6_MUL_CORE + 18 * (PDP6_ADD_EXTRA + PDP6_SUB_EXTRA)
@@ -2324,7 +2346,7 @@ pdp10_speed_cost_v6 (x, outer_code)
     case MOD:
       if (GET_CODE (b) == MEM)
         {
-          extra = pdp10_pdp6_memory_extra_v6 (b);
+          extra = pdp10_pdp6_memory_extra_v7 (b, PDP6_READ_WORD_V7);
           if (extra < 0)
             return -1;
           /* divsi3 forces a memory divisor into a register.  */
@@ -2342,10 +2364,10 @@ pdp10_speed_cost_v6 (x, outer_code)
     case IOR:
     case XOR:
       if (REG_P (b))
-        ticks = code == PLUS ? 5701 : code == MINUS ? 5901 : 4831;
+        ticks = code == PLUS ? PDP6_ADD_AC : code == MINUS ? PDP6_SUB_AC : PDP6_LOGIC_AC;
       else if (GET_CODE (b) == MEM)
         {
-          extra = pdp10_pdp6_memory_extra_v6 (b);
+          extra = pdp10_pdp6_memory_extra_v7 (b, PDP6_READ_BINARY_V7);
           if (extra < 0)
             return -1;
           ticks = (code == PLUS ? PDP6_ADD_CORE
@@ -2358,9 +2380,12 @@ pdp10_speed_cost_v6 (x, outer_code)
           if (code == MINUS)
             return -1;
           if (code == PLUS && n < 0 && n >= -0777777)
-            ticks = 5521; /* SUBI */
+            ticks = PDP6_SUB_IMM - PDP6_CARRY_MAX
+              + pdp6_known_half_carry_max_v7 ((unsigned long) -n);
           else if (n >= 0 && n <= 0777777)
-            ticks = code == PLUS ? 5321 : 4451;
+            ticks = code == PLUS ? PDP6_ADD_IMM - PDP6_CARRY_MAX
+              + pdp6_known_half_carry_max_v7 ((unsigned long) n)
+              : PDP6_LOGIC_IMM_SAMPLE_MAX;
           else
             return -1;
         }
