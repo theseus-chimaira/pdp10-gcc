@@ -7,4 +7,5 @@ USER_H += $(srcdir)/ginclude/ctype.h
 # Generated execution-price constants used by the target cost adapter.
 pdp10.o: $(srcdir)/config/pdp10/pdp6-prices-v2.h \
          $(srcdir)/config/pdp10/pdp6-prices-v3.h \
-         $(srcdir)/config/pdp10/pdp6-prices-v4.h
+         $(srcdir)/config/pdp10/pdp6-prices-v4.h \
+         $(srcdir)/config/pdp10/pdp6-prices-v5.h

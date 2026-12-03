@@ -1498,7 +1498,7 @@ do {								\
    OUTER_CODE is the code of the expression in which X is contained.  */
 #define RTX_COSTS(X, CODE, OUTER_CODE)					     \
   case MEM:                                                  \
-    { int price = pdp10_speed_cost_v4 ((X), (OUTER_CODE));       \
+    { int price = pdp10_speed_cost_v5 ((X), (OUTER_CODE));       \
       if (price >= 0) return price; }                          \
     break;                                                   \
   case PLUS:								     \
@@ -1506,7 +1506,7 @@ do {								\
   case AND:								     \
   case IOR:								     \
   case XOR:								     \
-    { int price = pdp10_speed_cost_v4 ((X), (OUTER_CODE));       \
+    { int price = pdp10_speed_cost_v5 ((X), (OUTER_CODE));       \
       if (price >= 0) return price; }                          \
     return								     \
       (GET_MODE (X) == SImode						     \
@@ -1541,15 +1541,18 @@ do {								\
   case LSHIFTRT:							     \
   case ROTATE:								     \
   case ROTATERT:							     \
-    { int price = pdp10_speed_cost_v4 ((X), (OUTER_CODE));       \
+    { int price = pdp10_speed_cost_v5 ((X), (OUTER_CODE));       \
       if (price >= 0) return price; }                          \
     return COSTS_N_INSNS (1);						     \
   case ZERO_EXTEND:							     \
   case SIGN_EXTEND:							     \
+    { int price = pdp10_speed_cost_v5 ((X), (OUTER_CODE));       \
+      if (price >= 0) return price; }                          \
+    return pdp10_operand_cost (X, OUTER_CODE);                 \
   case TRUNCATE:							     \
     return pdp10_operand_cost (X, OUTER_CODE);			     \
   case MULT:								     \
-    { int price = pdp10_speed_cost_v4 ((X), (OUTER_CODE));       \
+    { int price = pdp10_speed_cost_v5 ((X), (OUTER_CODE));       \
       if (price >= 0) return price; }                          \
     if (optimize_size)							     \
       /* PDP-10 MUL/MULI produces a doubleword result and can clobber	     \
@@ -1566,7 +1569,7 @@ do {								\
       return COSTS_N_INSNS (20);					     \
   case UDIV:								     \
   case UMOD:								     \
-    { int price = pdp10_speed_cost_v4 ((X), (OUTER_CODE));       \
+    { int price = pdp10_speed_cost_v5 ((X), (OUTER_CODE));       \
       if (price >= 0) return price; }                          \
     if (GET_MODE (X) == SImode					     \
 	&& GET_CODE (XEXP ((X), 1)) == CONST_INT			     \
@@ -1582,7 +1585,7 @@ do {								\
     /* Fall through.  */						     \
   case DIV:								     \
   case MOD:								     \
-    { int price = pdp10_speed_cost_v4 ((X), (OUTER_CODE));       \
+    { int price = pdp10_speed_cost_v5 ((X), (OUTER_CODE));       \
       if (price >= 0) return price; }                          \
     if (optimize_size)							     \
       /* Shift instructions are preferred, so divisions are slightly	     \

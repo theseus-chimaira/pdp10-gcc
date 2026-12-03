@@ -89,7 +89,7 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 #include "function.h"
 #include "ggc.h"
 #include "pdp10-protos.h"
-#include "pdp6-prices-v4.h"
+#include "pdp6-prices-v5.h"
 #include "c-tree.h"
 #include "hash.h"
 #include "target.h"
@@ -2047,8 +2047,95 @@ pdp10_pdp6_di_ticks_v4 (enum rtx_code code, rtx operand)
     }
 }
 
+/* Price the libgcc1.s 71-bit restoring divider and its wrappers.
+   This estimate counts the longer loop path, including even mutually
+   exclusive carry/compare operations for a conservative scalar
+   policy. Sample maxima are not certified hardware bounds.
+   There are 71 iterations (0107 octal), not 70. */
+static int
+pdp10_pdp6_wide_div_ticks_v5 (enum rtx_code code, rtx operand)
+{
+  int call = PDP6_PUSHJ_SAMPLE_MAX, ret = PDP6_POPJ_SAMPLE_MAX;
+  int stack = PDP6_PUSH_SAMPLE_MAX + PDP6_POP_SAMPLE_MAX;
+  int loop, core, wrapper, neg;
+  int sign = code == DIV || code == MOD;
+  int rem = code == MOD || code == UMOD;
+  int div = PDP6_DIV_AC + PDP6_DIV_AR_MAX;
+
+  if (!REG_P (operand) && GET_CODE (operand) != CONST_INT)
+    return -1;
+  if (GET_CODE (operand) == CONST_INT && !INTVAL (operand))
+    return -1;
+
+  /* Numerator/remainder shifts, two sign-bit tests, compare,
+     the longest subtraction branch, and loop control. */
+  loop = 2 * PDP6_MOVE_AC + PDP6_SHIFT35 + 4 * PDP6_SHIFT1
+    + 2 * PDP6_SKIP_SAMPLE_MAX + 3 * PDP6_LOGIC_IMM_SAMPLE_MAX
+    + 2 * PDP6_TLZ + PDP6_LOGIC_AC + 3 * PDP6_TLC
+    + 3 * PDP6_CAML_SAMPLE_MAX + 4 * PDP6_JRST
+    + 2 * PDP6_SUB_AC + PDP6_JUMPGE + PDP6_SUB_IMM
+    + PDP6_SOJG_SAMPLE_MAX;
+  core = 2 * PDP6_TLZ + 2 * PDP6_JUMPN_SAMPLE_MAX + ret
+    + PDP6_TLC + 2 * PDP6_SETZ_AC + PDP6_MOVEI
+    + 71 * loop + 2 * PDP6_MOVE_AC;
+
+  /* A known positive divisor that fits the low 35-bit limb uses
+     either the divisor-one path or the hardware narrow path.
+     Include both DIV operations, even when IDIV alone suffices. */
+  if (GET_CODE (operand) == CONST_INT && INTVAL (operand) > 0
+      && (unsigned HOST_WIDE_INT) INTVAL (operand)
+         < ((unsigned HOST_WIDE_INT) 1 << 35))
+    core = 2 * PDP6_TLZ + 3 * PDP6_JUMPN_SAMPLE_MAX + PDP6_CAIN
+      + PDP6_JRST + ret
+      + (INTVAL (operand) == 1 ? PDP6_SETZ_AC
+         : 7 * PDP6_MOVE_AC + PDP6_SHIFT35 + PDP6_TLZ + 2 * div);
+
+  /* Call-site argument/result copies, public entry and inner call,
+     saved registers, and optional remainder result moves. */
+  wrapper = 6 * PDP6_MOVE_AC + 2 * call + ret + 4 * stack;
+  if (rem)
+    wrapper += 2 * PDP6_MOVE_AC;
+  if (sign)
+    {
+      neg = 2 * PDP6_MOVN_ESTIMATE + PDP6_SKIP_SAMPLE_MAX
+        + PDP6_SUB_IMM + PDP6_LOGIC_CORE + ret;
+      wrapper += stack + PDP6_SETZ_AC + 2 * PDP6_LOGIC_CORE
+        + 2 * PDP6_TLNE + 2 * (2 * call + ret + PDP6_MOVEI + neg)
+        + PDP6_JUMPN_SAMPLE_MAX + call + neg
+        + call + PDP6_TLZ + PDP6_TLNE + PDP6_TLO + ret;
+    }
+  if (GET_CODE (operand) == CONST_INT)
+    wrapper += 2 * PDP6_LOAD_CORE;
+  return core + wrapper;
+}
+
+/* Plain QI pointer in an AC, with no object/field metadata that
+   would select a different output_bitfield_move expansion.
+   The measured sample maximum includes inner address classes,
+   but not arbitrary pointer contents or multi-level indirection. */
+static int
+pdp10_pdp6_byte_ticks_v5 (rtx operand, int sign)
+{
+  rtx address;
+  int ticks;
+  if (GET_CODE (operand) != MEM || GET_MODE (operand) != QImode
+      || MEM_EXPR (operand) || MEM_SCALAR_P (operand)
+      || MEM_ALIGN (operand) >= BITS_PER_WORD)
+    return -1;
+  address = XEXP (operand, 0);
+  if (REG_P (address))
+    ticks = PDP6_LDB_ACPTR_SAMPLE_MAX;
+  else if (GET_CODE (address) == PRE_INC && REG_P (XEXP (address, 0)))
+    ticks = PDP6_ILDB_ACPTR_SAMPLE_MAX;
+  else
+    return -1;
+  if (sign)
+    ticks += PDP6_TRNE + PDP6_LOGIC_IMM_SAMPLE_MAX;
+  return ticks;
+}
+
 int
-pdp10_speed_cost_v4 (x, outer_code)
+pdp10_speed_cost_v5 (x, outer_code)
      rtx x;
      enum rtx_code outer_code;
 {
@@ -2059,12 +2146,28 @@ pdp10_speed_cost_v4 (x, outer_code)
 
   if (!pdp10_pdp6_speed_active_v4 () || outer_code != SET
       || (GET_MODE (x) != SImode && GET_MODE (x) != SFmode
-          && GET_MODE (x) != DImode))
+          && GET_MODE (x) != DImode && GET_MODE (x) != QImode))
     return -1;
 
   code = GET_CODE (x);
+  if (code == ZERO_EXTEND || code == SIGN_EXTEND)
+    {
+      if (GET_MODE (x) != SImode)
+        return -1;
+      ticks = pdp10_pdp6_byte_ticks_v5 (XEXP (x, 0), code == SIGN_EXTEND);
+      if (ticks < 0)
+        return -1;
+      goto priced;
+    }
   if (code == MEM)
     {
+      if (GET_MODE (x) == QImode)
+        {
+          ticks = pdp10_pdp6_byte_ticks_v5 (x, 0);
+          if (ticks < 0)
+            return -1;
+          goto priced;
+        }
       extra = pdp10_pdp6_memory_extra_v3 (x);
       if (extra < 0)
         return -1;
@@ -2081,7 +2184,10 @@ pdp10_speed_cost_v4 (x, outer_code)
     {
       if (!TARGET_71BIT)
         return -1;
-      ticks = pdp10_pdp6_di_ticks_v4 (code, b);
+      if (code == DIV || code == MOD || code == UDIV || code == UMOD)
+        ticks = pdp10_pdp6_wide_div_ticks_v5 (code, b);
+      else
+        ticks = pdp10_pdp6_di_ticks_v4 (code, b);
       if (ticks < 0)
         return -1;
       goto priced;
@@ -2094,6 +2200,9 @@ pdp10_speed_cost_v4 (x, outer_code)
         return -1;
       goto priced;
     }
+
+  if (GET_MODE (x) != SImode)
+    return -1;
 
   switch (code)
     {
