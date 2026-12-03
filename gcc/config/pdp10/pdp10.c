@@ -89,7 +89,7 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 #include "function.h"
 #include "ggc.h"
 #include "pdp10-protos.h"
-#include "pdp6-prices-v5.h"
+#include "pdp6-prices-v6.h"
 #include "c-tree.h"
 #include "hash.h"
 #include "target.h"
@@ -1875,29 +1875,46 @@ pdp10_pdp6_div_ticks_v2 (rtx operand)
        ? PDP6_DIV_IMM : PDP6_DIV_CORE);
 }
 
-/* Return the nominal address surcharge for an ordinary aligned
-   word load.  Index costs include the conservative full-width
-   carry allowance; direct core reads already include memory service.
-   Do not infer the final indirect word contents from RTL.  */
+/* Address estimates for direct, indexed and single indirect
+   local words.  The pointer's runtime contents are unknown; this
+   prices one ordinary indirect level, not an arbitrary chain.
+   A known hard AC0 word address prints as @0, not as indexing. */
 static int
-pdp10_pdp6_memory_extra_v3 (rtx operand)
+pdp10_pdp6_local_address_ticks_v6 (rtx address, int indirect_ok)
 {
-  rtx address;
-  if (GET_CODE (operand) != MEM || MEM_ALIGN (operand) < BITS_PER_WORD
-      || (GET_MODE (operand) != SImode && GET_MODE (operand) != SFmode))
-    return -1;
-
-  address = XEXP (operand, 0);
+  rtx ptr;
   if (CONSTANT_ADDRESS_P (address))
     return 0;
   if (REG_P (address))
-    return PDP6_INDEX_ALLOWANCE;
+    return REGNO (address) == 0 ? PDP6_INDIRECT_ALLOWANCE
+      : PDP6_INDEX_ALLOWANCE;
   if (GET_CODE (address) == PLUS
       && REG_P (XEXP (address, 0))
+      && REGNO (XEXP (address, 0)) != 0
       && CONSTANT_ADDRESS_P (XEXP (address, 1))
-      && pdp10_legitimate_address_p (GET_MODE (operand), address, 0))
+      && pdp10_legitimate_address_p (SImode, address, 0))
     return PDP6_INDEX_ALLOWANCE;
+  if (indirect_ok && GET_CODE (address) == MEM
+      && GET_MODE (address) == Pmode
+      && pdp10_legitimate_address_p (SImode, address, 0))
+    {
+      ptr = XEXP (address, 0);
+      if ((REG_P (ptr) && REGNO (ptr) != 0)
+          || (GET_CODE (ptr) == PLUS && REG_P (XEXP (ptr, 0))
+              && REGNO (XEXP (ptr, 0)) != 0
+              && CONSTANT_ADDRESS_P (XEXP (ptr, 1))))
+        return PDP6_INDIRECT_ALLOWANCE + PDP6_INDEX_ALLOWANCE;
+    }
   return -1;
+}
+
+static int
+pdp10_pdp6_memory_extra_v6 (rtx operand)
+{
+  if (GET_CODE (operand) != MEM || MEM_ALIGN (operand) < BITS_PER_WORD
+      || (GET_MODE (operand) != SImode && GET_MODE (operand) != SFmode))
+    return -1;
+  return pdp10_pdp6_local_address_ticks_v6 (XEXP (operand, 0), 1);
 }
 
 /* The four SF register-result patterns use rounded single-word
@@ -1911,7 +1928,7 @@ pdp10_pdp6_sf_ticks_v3 (enum rtx_code code, rtx operand)
   int extra = 0, core = 0, ticks;
   if (GET_CODE (operand) == MEM)
     {
-      extra = pdp10_pdp6_memory_extra_v3 (operand);
+      extra = pdp10_pdp6_memory_extra_v6 (operand);
       if (extra < 0)
         return -1;
       core = 1;
@@ -1982,7 +1999,7 @@ pdp10_pdp6_udiv_ticks_v4 (enum rtx_code code, rtx operand)
     return PDP6_CAIN + PDP6_JUMPGE
       + (positive + PDP6_DIV_AC + PDP6_JRST > compare
          ? positive + PDP6_DIV_AC + PDP6_JRST : compare);
-  extra = pdp10_pdp6_memory_extra_v3 (operand);
+  extra = pdp10_pdp6_memory_extra_v6 (operand);
   if (extra < 0)
     return -1;
   return PDP6_LOAD_CORE + extra + PDP6_CAIN + PDP6_JUMPGE
@@ -2109,24 +2126,32 @@ pdp10_pdp6_wide_div_ticks_v5 (enum rtx_code code, rtx operand)
   return core + wrapper;
 }
 
-/* Plain QI pointer in an AC, with no object/field metadata that
-   would select a different output_bitfield_move expansion.
-   The measured sample maximum includes inner address classes,
-   but not arbitrary pointer contents or multi-level indirection. */
+/* Simple QI loads and stores through an AC-held or core-held
+   pointer.  Field/scalar metadata can select other expansions,
+   and is deliberately excluded.  A core-held pointer is a
+   byte-pointer fetch, not the extra indirect level of a word MEM. */
 static int
-pdp10_pdp6_byte_ticks_v5 (rtx operand, int sign)
+pdp10_pdp6_byte_ticks_v6 (rtx operand, int sign, int store)
 {
   rtx address;
-  int ticks;
+  int ticks, extra;
   if (GET_CODE (operand) != MEM || GET_MODE (operand) != QImode
       || MEM_EXPR (operand) || MEM_SCALAR_P (operand)
       || MEM_ALIGN (operand) >= BITS_PER_WORD)
     return -1;
   address = XEXP (operand, 0);
   if (REG_P (address))
-    ticks = PDP6_LDB_ACPTR_SAMPLE_MAX;
+    ticks = store ? PDP6_DPB_ACPTR_SAMPLE_MAX : PDP6_LDB_ACPTR_SAMPLE_MAX;
   else if (GET_CODE (address) == PRE_INC && REG_P (XEXP (address, 0)))
-    ticks = PDP6_ILDB_ACPTR_SAMPLE_MAX;
+    ticks = store ? PDP6_IDPB_ACPTR_SAMPLE_MAX : PDP6_ILDB_ACPTR_SAMPLE_MAX;
+  else if (GET_CODE (address) == MEM && GET_MODE (address) == Pmode)
+    {
+      extra = pdp10_pdp6_local_address_ticks_v6 (XEXP (address, 0), 0);
+      if (extra < 0 || !pdp10_legitimate_address_p (QImode, address, 0))
+        return -1;
+      ticks = (store ? PDP6_DPB_COREPTR_SAMPLE_MAX
+               : PDP6_LDB_COREPTR_SAMPLE_MAX) + extra;
+    }
   else
     return -1;
   if (sign)
@@ -2134,8 +2159,23 @@ pdp10_pdp6_byte_ticks_v5 (rtx operand, int sign)
   return ticks;
 }
 
+/* Register allocator move costs use units of one register move,
+   not RTX_COSTS units.  Word loads/stores round to the same two
+   units as the old heuristic.  Do not assume a QI spill is a packed
+   byte deposit: scalar slots and packed objects share the mode. */
 int
-pdp10_speed_cost_v5 (x, outer_code)
+pdp10_memory_move_cost_v6 (enum machine_mode mode, int in)
+{
+  int ticks;
+  if (!pdp10_pdp6_speed_active_v4 ()
+      || (mode != SImode && mode != SFmode))
+    return 1 + GET_MODE_SIZE (mode) / UNITS_PER_WORD;
+  ticks = in ? PDP6_LOAD_CORE : PDP6_STORE_CORE;
+  return (ticks + PDP6_MOVE_AC - 1) / PDP6_MOVE_AC;
+}
+
+int
+pdp10_speed_cost_v6 (x, outer_code)
      rtx x;
      enum rtx_code outer_code;
 {
@@ -2144,7 +2184,57 @@ pdp10_speed_cost_v5 (x, outer_code)
   HOST_WIDE_INT n;
   int ticks, extra;
 
-  if (!pdp10_pdp6_speed_active_v4 () || outer_code != SET
+  if (!pdp10_pdp6_speed_active_v4 ())
+    return -1;
+
+  if (GET_CODE (x) == SET)
+    {
+      rtx dest = SET_DEST (x), src = SET_SRC (x);
+      if (GET_CODE (dest) != MEM)
+        return -1;
+      if (GET_MODE (dest) == QImode && REG_P (src))
+        ticks = pdp10_pdp6_byte_ticks_v6 (dest, 0, 1);
+      else
+        {
+          extra = pdp10_pdp6_memory_extra_v6 (dest);
+          if (extra < 0)
+            return -1;
+          if (REG_P (src))
+            ticks = PDP6_STORE_CORE + extra;
+          else if (GET_MODE (dest) == SImode
+                   && (GET_CODE (src) == PLUS || GET_CODE (src) == MINUS
+                       || GET_CODE (src) == AND || GET_CODE (src) == IOR
+                       || GET_CODE (src) == XOR))
+            {
+              a = XEXP (src, 0);
+              b = XEXP (src, 1);
+              if (REG_P (a) && rtx_equal_p (b, dest))
+                ;
+              else if (GET_CODE (src) != MINUS
+                       && REG_P (b) && rtx_equal_p (a, dest))
+                ;
+              else
+                return -1;
+              switch (GET_CODE (src))
+                {
+                case PLUS: ticks = PDP6_ADDM_CORE; break;
+                case MINUS: ticks = PDP6_SUBM_CORE; break;
+                case AND: ticks = PDP6_ANDM_CORE; break;
+                case IOR: ticks = PDP6_IORM_CORE; break;
+                case XOR: ticks = PDP6_XORM_CORE; break;
+                default: return -1;
+                }
+              ticks += extra;
+            }
+          else
+            return -1;
+        }
+      if (ticks < 0)
+        return -1;
+      goto priced;
+    }
+
+  if (outer_code != SET
       || (GET_MODE (x) != SImode && GET_MODE (x) != SFmode
           && GET_MODE (x) != DImode && GET_MODE (x) != QImode))
     return -1;
@@ -2154,7 +2244,7 @@ pdp10_speed_cost_v5 (x, outer_code)
     {
       if (GET_MODE (x) != SImode)
         return -1;
-      ticks = pdp10_pdp6_byte_ticks_v5 (XEXP (x, 0), code == SIGN_EXTEND);
+      ticks = pdp10_pdp6_byte_ticks_v6 (XEXP (x, 0), code == SIGN_EXTEND, 0);
       if (ticks < 0)
         return -1;
       goto priced;
@@ -2163,12 +2253,12 @@ pdp10_speed_cost_v5 (x, outer_code)
     {
       if (GET_MODE (x) == QImode)
         {
-          ticks = pdp10_pdp6_byte_ticks_v5 (x, 0);
+          ticks = pdp10_pdp6_byte_ticks_v6 (x, 0, 0);
           if (ticks < 0)
             return -1;
           goto priced;
         }
-      extra = pdp10_pdp6_memory_extra_v3 (x);
+      extra = pdp10_pdp6_memory_extra_v6 (x);
       if (extra < 0)
         return -1;
       ticks = PDP6_LOAD_CORE + extra;
@@ -2209,7 +2299,7 @@ pdp10_speed_cost_v5 (x, outer_code)
     case MULT:
       if (GET_CODE (b) == MEM)
         {
-          extra = pdp10_pdp6_memory_extra_v3 (b);
+          extra = pdp10_pdp6_memory_extra_v6 (b);
           if (extra < 0)
             return -1;
           ticks = PDP6_MUL_CORE + 18 * (PDP6_ADD_EXTRA + PDP6_SUB_EXTRA)
@@ -2234,7 +2324,7 @@ pdp10_speed_cost_v5 (x, outer_code)
     case MOD:
       if (GET_CODE (b) == MEM)
         {
-          extra = pdp10_pdp6_memory_extra_v3 (b);
+          extra = pdp10_pdp6_memory_extra_v6 (b);
           if (extra < 0)
             return -1;
           /* divsi3 forces a memory divisor into a register.  */
@@ -2255,7 +2345,7 @@ pdp10_speed_cost_v5 (x, outer_code)
         ticks = code == PLUS ? 5701 : code == MINUS ? 5901 : 4831;
       else if (GET_CODE (b) == MEM)
         {
-          extra = pdp10_pdp6_memory_extra_v3 (b);
+          extra = pdp10_pdp6_memory_extra_v6 (b);
           if (extra < 0)
             return -1;
           ticks = (code == PLUS ? PDP6_ADD_CORE
