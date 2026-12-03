@@ -1502,7 +1502,7 @@ do {								\
   case AND:								     \
   case IOR:								     \
   case XOR:								     \
-    { int price = pdp10_speed_cost_v1 ((X), (OUTER_CODE));       \
+    { int price = pdp10_speed_cost_v2 ((X), (OUTER_CODE));       \
       if (price >= 0) return price; }                          \
     return								     \
       (GET_MODE (X) == SImode						     \
@@ -1537,7 +1537,7 @@ do {								\
   case LSHIFTRT:							     \
   case ROTATE:								     \
   case ROTATERT:							     \
-    { int price = pdp10_speed_cost_v1 ((X), (OUTER_CODE));       \
+    { int price = pdp10_speed_cost_v2 ((X), (OUTER_CODE));       \
       if (price >= 0) return price; }                          \
     return COSTS_N_INSNS (1);						     \
   case ZERO_EXTEND:							     \
@@ -1545,6 +1545,8 @@ do {								\
   case TRUNCATE:							     \
     return pdp10_operand_cost (X, OUTER_CODE);			     \
   case MULT:								     \
+    { int price = pdp10_speed_cost_v2 ((X), (OUTER_CODE));       \
+      if (price >= 0) return price; }                          \
     if (optimize_size)							     \
       /* PDP-10 MUL/MULI produces a doubleword result and can clobber	     \
 	 the next AC.  Treat it as more expensive than a simple		     \
@@ -1574,6 +1576,8 @@ do {								\
     /* Fall through.  */						     \
   case DIV:								     \
   case MOD:								     \
+    { int price = pdp10_speed_cost_v2 ((X), (OUTER_CODE));       \
+      if (price >= 0) return price; }                          \
     if (optimize_size)							     \
       /* Shift instructions are preferred, so divisions are slightly	     \
 	 more costly than one instruction.  */				     \

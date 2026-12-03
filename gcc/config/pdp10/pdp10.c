@@ -89,6 +89,7 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 #include "function.h"
 #include "ggc.h"
 #include "pdp10-protos.h"
+#include "pdp6-prices-v2.h"
 #include "c-tree.h"
 #include "hash.h"
 #include "target.h"
@@ -1807,27 +1808,75 @@ pdp10_const_double_costs (x, code, outer_code)
   return COSTS_N_INSNS (1);
 }
 
-/* Initial Type 166 execution-price adapter.  Prices are nominal
-   IT0-to-IT0 ticks from pdp10-testkit's versioned PDP6-PRICE-FORMS,
-   PRICE-CONTROL and PRICE-ADDSUB-MODEL 20261203 V1 manifests.
-   Normalize to GCC's four cost units per fast instruction, using
-   the measured AC-to-AC MOVE (4351 ticks) and rounding upward.
+/* Type 166 speed cost adapter.  Fixed path prices are generated
+   from the testkit timing manifests.  Unknown arithmetic operands
+   use conservative model-derived costs, not workload averages.
 
-   Unknown ADD/SUB operands use the modeled maximum arithmetic
-   carry term, 705 ticks.  The fixed register and immediate logical
-   paths and the constant single-word shift formula have independent
-   measurements.  This is a cost for a simple register-result
-   expression, not a general post-reload instruction price.  Extra
-   moves, packed byte accesses, combined patterns and unmodeled
-   operand forms must retain the existing selection heuristics.
+   Costs describe ordinary register-result RTL expressions.  MUL
+   and signed DIV include their current word-mode expansions, with
+   allowances for the two register copies that reload may eliminate.
+   Costs do not predict spills, exceptional arithmetic or packed
+   byte accesses.  Keep the legacy unsigned division selection
+   guard, size mode, other processors and unsupported expressions.
 
-   Restrict the initial model to explicit PDP-6 architecture/tuning.
-   Do not change the default portable profile, other processors or
-   size optimization.  In particular leave the separate MULT and
-   DIV guards alone: they also protect the 71-bit expansion rules.
    Return -1 when there is no supported price.  */
+
+/* Bound the Booth transition costs for an unknown multiplicand.
+   Every add or subtract can incur at most one full carry chain.
+   An unknown 36-bit multiplier has at most 18 transitions of each
+   kind.  This is a conservative nominal model, not an expectation.  */
+static int
+pdp10_pdp6_mul_ticks_v2 (rtx operand)
+{
+  unsigned HOST_WIDE_INT word;
+  unsigned int i, bit, previous;
+  int ticks;
+
+  if (REG_P (operand))
+    return PDP6_MUL_AC + 18 * (PDP6_ADD_EXTRA + PDP6_SUB_EXTRA)
+      + PDP6_MUL_CORRECT + 2 * PDP6_MOVE_AC;
+
+  if (GET_CODE (operand) != CONST_INT)
+    return -1;
+
+  ticks = CONST_OK_FOR_LETTER_P (INTVAL (operand), 'I')
+    ? PDP6_MUL_IMM : PDP6_MUL_CORE;
+  word = (unsigned HOST_WIDE_INT) INTVAL (operand);
+  previous = 0;
+  for (i = 0; i < 36; ++i)
+    {
+      bit = (word >> i) & 1;
+      if (bit != previous)
+        ticks += bit ? PDP6_SUB_EXTRA : PDP6_ADD_EXTRA;
+      previous = bit;
+    }
+  return ticks + PDP6_MUL_CORRECT + 2 * PDP6_MOVE_AC;
+}
+
+/* Signed word division expands to the full DIV pair.  For a
+   register divisor the SETZ/CAIN test protects the special +1
+   path.  Count the longer ordinary path, not the skipped JRST.
+   The 37 possible arithmetic operations, four negations and
+   sign overhead give an upper estimate within the ordinary model.
+   Unsigned DIV/MOD deliberately do not use this function.  */
+static int
+pdp10_pdp6_div_ticks_v2 (rtx operand)
+{
+  int setup = 3 * PDP6_MOVE_AC + PDP6_ASH35;
+  if (REG_P (operand))
+    return setup + PDP6_SETZ_AC + PDP6_CAIN
+      + PDP6_DIV_AC + PDP6_DIV_AR_MAX;
+  if (GET_CODE (operand) != CONST_INT || INTVAL (operand) == 0)
+    return -1;
+  if (INTVAL (operand) == 1)
+    return 2 * PDP6_MOVE_AC + PDP6_SETZ_AC;
+  return setup + PDP6_DIV_AR_MAX
+    + (CONST_OK_FOR_LETTER_P (INTVAL (operand), 'I')
+       ? PDP6_DIV_IMM : PDP6_DIV_CORE);
+}
+
 int
-pdp10_speed_cost_v1 (x, outer_code)
+pdp10_speed_cost_v2 (x, outer_code)
      rtx x;
      enum rtx_code outer_code;
 {
@@ -1850,6 +1899,19 @@ pdp10_speed_cost_v1 (x, outer_code)
 
   switch (code)
     {
+    case MULT:
+      ticks = pdp10_pdp6_mul_ticks_v2 (b);
+      if (ticks < 0)
+        return -1;
+      break;
+
+    case DIV:
+    case MOD:
+      ticks = pdp10_pdp6_div_ticks_v2 (b);
+      if (ticks < 0)
+        return -1;
+      break;
+
     case PLUS:
     case MINUS:
     case AND:
@@ -1893,7 +1955,8 @@ pdp10_speed_cost_v1 (x, outer_code)
       return -1;
     }
 
-  return (ticks * COSTS_N_INSNS (1) + 4350) / 4351;
+  return (ticks * COSTS_N_INSNS (1) + PDP6_MOVE_AC - 1)
+    / PDP6_MOVE_AC;
 }
 
 /* Called by the RTX_COSTS macro.
