@@ -1611,6 +1611,8 @@ do {								\
   case GEU: case GTU: case LEU: case LTU:				     \
     return COSTS_N_INSNS (optimize_size ? 3 : 2);			     \
   case UNSPEC:								     \
+    { int price = pdp10_speed_cost_v6 ((X), (OUTER_CODE));       \
+      if (price >= 0) return price; }                          \
     return pdp10_operand_cost (X, OUTER_CODE);
 
 /* The 71-bit widening mode cannot represent a full 72-bit product.

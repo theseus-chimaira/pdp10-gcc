@@ -2782,6 +2782,63 @@ pdp10_memory_move_cost_v6 (enum machine_mode mode, int in)
 
 static int pdp10_pdp6_pattern_mem_v8 (rtx, enum pdp6_core_request_v7);
 
+/* Explicit hardware shift RTL uses the raw effective count, not the
+   direction or precision of the C value.  The 166 uses the low eight
+   bits and the sign of the 18-bit effective address; the intervening
+   nine bits are ignored.  Restrict these UNSPEC prices to the
+   register/immediate alternatives: a general indirect word can have
+   additional I/X fields that we cannot bound from its RTL alone.  */
+static int
+pdp10_pdp6_raw_shift_ticks_v24 (enum machine_mode mode, rtx count)
+{
+  int pair = mode == DImode;
+  int ticks, extra;
+  if (mode != SImode && !pair)
+    return -1;
+  if (GET_CODE (count) == CONST_INT
+      && CONST_OK_FOR_LETTER_P (INTVAL (count), 'K'))
+    {
+      int n = (int) (INTVAL (count) & 0377);
+      if (INTVAL (count) & 0400000)
+        n -= 0400;
+      ticks = (pair ? PDP6_SHIFT_PAIR_BASE : 4650)
+        + PDP6_SHIFT_PAIR_STEP * (n < 0 ? -n : n);
+    }
+  else if (GET_MODE (count) == SImode)
+    {
+      extra = pdp10_pdp6_index_v7 (count);
+      if (extra < 0)
+        return -1;
+      ticks = (pair ? PDP6_SHIFT_PAIR_BOUND_V23 : PDP6_SHIFT_WORD_BOUND_V23)
+        + extra;
+    }
+  else
+    return -1;
+  /* The caller can require a copy before the destructive shift.  */
+  return ticks + (pair ? 2 * PDP6_MOVE_AC : 0);
+}
+
+static int
+pdp10_pdp6_unspec_shift_ticks_v24 (rtx x)
+{
+  enum machine_mode mode = GET_MODE (x);
+  int op = XINT (x, 1);
+  if (XVECLEN (x, 0) != 2 || !REG_P (XVECEXP (x, 0, 0))
+      || GET_MODE (XVECEXP (x, 0, 0)) != mode)
+    return -1;
+  if (op == UNSPEC_REAL_ASHIFT
+      && (mode == SImode || (mode == DImode && TARGET_71BIT)))
+    ;
+  else if (op == UNSPEC_LSHC && mode == DImode && TARGET_71BIT)
+    ;
+  else if (op == UNSPEC_ASHC && mode == DImode && !TARGET_71BIT
+           && GET_CODE (XVECEXP (x, 0, 1)) == CONST_INT)
+    ;
+  else
+    return -1;
+  return pdp10_pdp6_raw_shift_ticks_v24 (mode, XVECEXP (x, 0, 1));
+}
+
 /* Ordinary variable shifts use the full measured effective-count
    domain rather than an assumed average C count.  A NEG inside a
    right shift is the already-negated machine count; otherwise the
@@ -3004,6 +3061,13 @@ pdp10_speed_cost_v6 (x, outer_code)
     return -1;
 
   code = GET_CODE (x);
+  if (code == UNSPEC)
+    {
+      ticks = pdp10_pdp6_unspec_shift_ticks_v24 (x);
+      if (ticks < 0)
+        return -1;
+      goto priced;
+    }
   if (code == ZERO_EXTRACT || code == SIGN_EXTRACT)
     {
       ticks = pdp10_pdp6_field_ticks_v10 (x, 0);
@@ -3092,7 +3156,21 @@ pdp10_speed_cost_v6 (x, outer_code)
   if (GET_MODE (x) == DImode)
     {
       if (!TARGET_71BIT)
-        return -1;
+        {
+          /* A full-width pair has no packing/sign-copy sequence.
+             Arithmetic right shift is expanded separately.  */
+          if ((code != ASHIFT && code != LSHIFTRT
+               && code != ROTATE && code != ROTATERT)
+              || GET_CODE (b) != CONST_INT
+              || INTVAL (b) < 0 || INTVAL (b) > 71)
+            return -1;
+          n = INTVAL (b);
+          if ((code == ROTATE || code == ROTATERT) && n > 36)
+            n = 72 - n;
+          ticks = PDP6_SHIFT_PAIR_BASE + PDP6_SHIFT_PAIR_STEP * n
+            + 2 * PDP6_MOVE_AC;
+          goto priced;
+        }
       if (code == DIV || code == MOD || code == UDIV || code == UMOD)
         ticks = pdp10_pdp6_wide_div_ticks_v5 (code, b);
       else
