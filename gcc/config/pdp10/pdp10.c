@@ -89,7 +89,7 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 #include "function.h"
 #include "ggc.h"
 #include "pdp10-protos.h"
-#include "pdp6-prices-v13.h"
+#include "pdp6-prices-v14.h"
 #include "pdp6-cost-model-v7.h"
 #include "c-tree.h"
 #include "hash.h"
@@ -2004,9 +2004,38 @@ pdp10_prepare_wide_mem_v11 (rtx mem)
   return result;
 }
 
-/* Cost materializing an ordinary integer pair.  Small negative
-   constants use a special negation expander; leave those unpriced
-   rather than pretending they are always two literal loads.  */
+/* The normalized 71-bit NEG template clears the redundant sign,
+   complements the high word, propagates the low-word borrow and
+   restores the copied sign.  Count the longer, untied path; the
+   tied alternative replaces SETCM/MOVE by SETCA.  All arithmetic
+   and skip prices are conservative operand-domain bounds.  */
+static int
+pdp10_pdp6_negdi_reg_ticks_v14 (void)
+{
+  return PDP6_LOGIC_AC + PDP6_MOVE_AC + 2 * PDP6_TLZ
+    + PDP6_SKIP_SAMPLE_MAX + PDP6_ADD_IMM + PDP6_MOVN_BOUND
+    + PDP6_TLNE + PDP6_TLO;
+}
+
+static int
+pdp10_pdp6_negdi_ticks_v14 (rtx operand)
+{
+  int extra = 0;
+  if (!REG_P (operand))
+    {
+      extra = pdp10_pdp6_pair_mem_ticks_v11
+        (operand, PDP6_LOAD_CORE - PDP6_LOGIC_AC, PDP6_READ_WORD_V7);
+      if (extra < 0)
+        return -1;
+      /* SETCM and MOVE each cost 3640 extra ticks in core.  The
+         MOVE register baseline is cheaper than SETCM. */
+      extra += PDP6_LOGIC_AC - PDP6_MOVE_AC;
+    }
+  return pdp10_pdp6_negdi_reg_ticks_v14 () + extra;
+}
+
+/* Cost materializing an ordinary integer pair. Small negative
+   constants use the positive pair followed by normalized NEG. */
 static int
 pdp10_pdp6_pair_load_ticks_v11 (rtx operand)
 {
@@ -2017,9 +2046,9 @@ pdp10_pdp6_pair_load_ticks_v11 (rtx operand)
     {
       HOST_WIDE_INT n = INTVAL (operand);
       if (n >= 0 && n <= 0777777)
-        return n ? 2 * PDP6_MOVEI : PDP6_SETZ_AC;
+        return n ? 2 * PDP6_MOVEI : PDP6_SETZB_AC_V14;
       if (n < 0 && n >= -0777777)
-        return -1;
+        return 2 * PDP6_MOVEI + pdp10_pdp6_negdi_reg_ticks_v14 ();
       return 2 * PDP6_LOAD_CORE;
     }
   if (GET_CODE (operand) == CONST_DOUBLE && GET_MODE (operand) == VOIDmode)
@@ -2186,11 +2215,10 @@ pdp10_pdp6_di_ticks_v4 (enum rtx_code code, rtx operand)
                    && INTVAL (operand) >= 0 && INTVAL (operand) <= 0777777)
             {
               /* ADDI on the low limb, no high ADD. */
-              extra = PDP6_ADD_IMM - PDP6_CARRY_MAX
+              return copies + PDP6_JFCL + PDP6_JRST
+                + PDP6_ADD_IMM - PDP6_CARRY_MAX
                 + pdp6_known_half_carry_max_v7 ((unsigned long) INTVAL (operand))
-                - 2 * PDP6_ADD_AC;
-              return copies + 2 * PDP6_JFCL + 2 * PDP6_ADD_AC
-                + PDP6_AOJA_SAMPLE_MAX + sign_copy + extra;
+                + PDP6_AOJA_SAMPLE_MAX + sign_copy;
             }
           else if (code == PLUS && (GET_CODE (operand) == CONST_INT
                    || (GET_CODE (operand) == CONST_DOUBLE
@@ -2198,7 +2226,19 @@ pdp10_pdp6_di_ticks_v4 (enum rtx_code code, rtx operand)
             {
               if (GET_CODE (operand) == CONST_INT && INTVAL (operand) < 0
                   && INTVAL (operand) >= -0777777)
-                return -1;
+                {
+                  /* Native 166 uses SUBI with the PDP-6 borrow
+                     polarity. The portable base uses a literal ADD. */
+                  if (pdp10_arch && strcmp (pdp10_arch, "166") == 0)
+                    return copies + PDP6_JFCL + PDP6_JRST
+                      + PDP6_SUB_IMM - PDP6_CARRY_MAX
+                      + pdp6_known_half_carry_max_v7
+                        ((unsigned long) -INTVAL (operand))
+                      + PDP6_SUB_IMM - PDP6_CARRY_MAX
+                      + pdp6_known_half_carry_max_v7 (1) + sign_copy;
+                  return copies + PDP6_JFCL + PDP6_JRST + PDP6_ADD_CORE
+                    + PDP6_SUB_IMM + sign_copy;
+                }
               /* Two core literal ADD operands. */
               extra = 2 * (PDP6_ADD_CORE - PDP6_ADD_AC);
             }
@@ -2315,7 +2355,7 @@ pdp10_pdp6_wide_div_ticks_v5 (enum rtx_code code, rtx operand)
         + call + PDP6_TLZ + PDP6_TLNE + PDP6_TLO + ret;
     }
   if (GET_CODE (operand) == CONST_INT)
-    wrapper += 2 * PDP6_LOAD_CORE;
+    wrapper += pdp10_pdp6_pair_load_ticks_v11 (operand);
   return core + wrapper + materialize;
 }
 
@@ -2694,6 +2734,14 @@ pdp10_speed_cost_v6 (x, outer_code)
       if (extra < 0)
         return -1;
       ticks = PDP6_LOAD_CORE + extra;
+      goto priced;
+    }
+
+  if (code == NEG && GET_MODE (x) == DImode && TARGET_71BIT)
+    {
+      ticks = pdp10_pdp6_negdi_ticks_v14 (XEXP (x, 0));
+      if (ticks < 0)
+        return -1;
       goto priced;
     }
 
