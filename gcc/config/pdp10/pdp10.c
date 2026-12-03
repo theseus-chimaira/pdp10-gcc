@@ -89,7 +89,7 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 #include "function.h"
 #include "ggc.h"
 #include "pdp10-protos.h"
-#include "pdp6-prices-v23.h"
+#include "pdp6-prices-v26.h"
 #include "pdp6-cost-model-v7.h"
 #include "c-tree.h"
 #include "hash.h"
@@ -2839,6 +2839,28 @@ pdp10_pdp6_unspec_shift_ticks_v24 (rtx x)
   return pdp10_pdp6_raw_shift_ticks_v24 (mode, XVECEXP (x, 0, 1));
 }
 
+/* Ordinary FSC uses the exponent calculation path, not the shift
+   loop.  Its sampled normalized-operand price is independent of the
+   scale count.  Restrict the estimate to the actual SF instruction
+   alternatives; DF scaling and general indirect words are different
+   operations.  */
+static int
+pdp10_pdp6_fsc_ticks_v26 (rtx x)
+{
+  rtx count;
+  if (GET_MODE (x) != SFmode || XVECLEN (x, 0) != 2
+      || !REG_P (XVECEXP (x, 0, 0))
+      || GET_MODE (XVECEXP (x, 0, 0)) != SFmode)
+    return -1;
+  count = XVECEXP (x, 0, 1);
+  if (GET_CODE (count) == CONST_INT
+      && CONST_OK_FOR_LETTER_P (INTVAL (count), 'K'))
+    return PDP6_FSC_BASE_V26;
+  if (REG_P (count) && GET_MODE (count) == SImode && REGNO (count) != 0)
+    return PDP6_FSC_BASE_V26 + 645;
+  return -1;
+}
+
 /* HImode shifts have a right-half preparation instruction followed
    by a full-word shift.  Unlike the ordinary word shift, the source
    and destination need not be tied.  Do not assume that a memory
@@ -3109,7 +3131,9 @@ pdp10_speed_cost_v6 (x, outer_code)
   code = GET_CODE (x);
   if (code == UNSPEC)
     {
-      ticks = pdp10_pdp6_unspec_shift_ticks_v24 (x);
+      ticks = XINT (x, 1) == UNSPEC_FSC
+        ? pdp10_pdp6_fsc_ticks_v26 (x)
+        : pdp10_pdp6_unspec_shift_ticks_v24 (x);
       if (ticks < 0)
         return -1;
       goto priced;
