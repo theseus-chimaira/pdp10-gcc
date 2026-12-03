@@ -89,7 +89,7 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 #include "function.h"
 #include "ggc.h"
 #include "pdp10-protos.h"
-#include "pdp6-prices-v10.h"
+#include "pdp6-prices-v12.h"
 #include "pdp6-cost-model-v7.h"
 #include "c-tree.h"
 #include "hash.h"
@@ -13004,6 +13004,43 @@ expand_blt (destination, source, length)
   return 1;
 }
 
+/* For an ordinary core block, the two memory cycles per word dominate
+   BLT. Compare only alternatives that also fit the existing word budget.
+   Unknown addresses, nonzero fills and other CPU profiles keep the old
+   threshold. The core envelope excludes AC aliases and address wrap. */
+static int
+pdp10_pdp6_block_blt_v12 (HOST_WIDE_INT words, rtx dst, rtx src,
+                         unsigned HOST_WIDE_INT fill)
+{
+  int old = words > 3;
+  HOST_WIDE_INT blt, scalar;
+  int direct = CONSTANT_ADDRESS_P (dst) && GET_CODE (dst) != CONST_INT;
+  if (!pdp10_pdp6_speed_active_v4 () || words < 2 || words > 4)
+    return old;
+  if (src)
+    {
+      /* Three direct words: three BLT instructions versus six
+         scalar instructions, including both control-word loads. */
+      if (words != 3 || !direct || !CONSTANT_ADDRESS_P (src)
+          || GET_CODE (src) == CONST_INT)
+        return old;
+      blt = PDP6_MOVEI + PDP6_HRLI_DIRECT + PDP6_BLT_CORE_TAIL_MAX
+        + words * PDP6_BLT_CORE_STEP;
+      scalar = words * (PDP6_LOAD_CORE + PDP6_STORE_CORE);
+      return blt < scalar ? 1 : old;
+    }
+  if (fill || words != 4 || (!direct && pdp10_pdp6_index_v7 (dst) < 0))
+    return old;
+  /* Four SETZM instructions replace a seed, two setup instructions
+     and BLT (and any separate end-address calculation). Even with
+     the full index allowance the scalar upper estimate is smaller
+     than the BLT lower estimate. */
+  scalar = words * (PDP6_SETZM_CORE + (direct ? 0 : PDP6_INDEX_ALLOWANCE));
+  blt = PDP6_SETZM_CORE + PDP6_MOVEI + PDP6_HRLI_DIRECT
+    + PDP6_BLT_CORE_TAIL_MIN + (words - 1) * PDP6_BLT_CORE_STEP;
+  return scalar < blt ? 0 : old;
+}
+
 /* The caller has established first-byte alignment and a constant C-byte
    count.  Work exclusively in physical word addresses.  In particular a
    two-character tail is 18 bits, not the language's exact16 HImode.
@@ -13030,7 +13067,7 @@ pdp10_expand_aligned_memop (destination, source, length, fill)
 
   /* Small copies need no BLT setup.  Large fills seed one word and
      propagate it with forward BLT, which is defined for this overlap. */
-  if (words > 3)
+  if (pdp10_pdp6_block_blt_v12 (words, dst, src, fill))
     {
       if (src)
         expand_blt (dst, src, GEN_INT (words * UNITS_PER_WORD));
