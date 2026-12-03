@@ -2839,6 +2839,44 @@ pdp10_pdp6_unspec_shift_ticks_v24 (rtx x)
   return pdp10_pdp6_raw_shift_ticks_v24 (mode, XVECEXP (x, 0, 1));
 }
 
+/* HImode shifts have a right-half preparation instruction followed
+   by a full-word shift.  Unlike the ordinary word shift, the source
+   and destination need not be tied.  Do not assume that a memory
+   count is a plain indirect word for these estimates.  */
+static int
+pdp10_pdp6_half_shift_ticks_v25 (rtx x)
+{
+  enum rtx_code code = GET_CODE (x);
+  rtx value, count;
+  int negate = 0, ticks;
+  if (code != ASHIFT && code != ASHIFTRT && code != LSHIFTRT)
+    return -1;
+  value = XEXP (x, 0);
+  count = XEXP (x, 1);
+  if (GET_MODE (value) != HImode || !register_operand (value, HImode))
+    return -1;
+  if (code != ASHIFT)
+    {
+      if (GET_CODE (count) == NEG)
+        count = XEXP (count, 0);
+      else if (GET_CODE (count) != CONST_INT)
+        negate = 1;
+    }
+  /* A generic positive constant and its negated machine encoding
+     have the same shift duration in the defined halfword domain.  */
+  if (GET_CODE (count) == CONST_INT)
+    {
+      if (INTVAL (count) < -17 || INTVAL (count) > 17)
+        return -1;
+    }
+  else if (!REG_P (count) || GET_MODE (count) != SImode)
+    return -1;
+  ticks = pdp10_pdp6_raw_shift_ticks_v24 (SImode, count);
+  if (ticks < 0)
+    return -1;
+  return PDP6_HALF_LOAD_AC + ticks + (negate ? PDP6_NEG_AC_V22 : 0);
+}
+
 /* Ordinary variable shifts use the full measured effective-count
    domain rather than an assumed average C count.  A NEG inside a
    right shift is the already-negated machine count; otherwise the
@@ -3049,6 +3087,14 @@ pdp10_speed_cost_v6 (x, outer_code)
           else
             return -1;
         }
+      if (ticks < 0)
+        return -1;
+      goto priced;
+    }
+
+  if (outer_code == SET && GET_MODE (x) == HImode)
+    {
+      ticks = pdp10_pdp6_half_shift_ticks_v25 (x);
       if (ticks < 0)
         return -1;
       goto priced;
