@@ -303,6 +303,9 @@ extern void pedwarn_c99				PARAMS ((const char *, ...))
 extern tree c_start_case                        PARAMS ((tree));
 extern void c_finish_case                       PARAMS ((void));
 extern tree simple_asm_stmt			PARAMS ((tree));
+#ifdef __PDP10_H__
+extern tree pdp10_asm_string PARAMS ((tree));
+#endif
 extern tree build_asm_stmt			PARAMS ((tree, tree, tree,
 							 tree, tree));
 extern tree c_convert_parm_for_inlining		PARAMS ((tree, tree, tree));

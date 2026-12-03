@@ -319,7 +319,14 @@ extdef:
 		  if ((TREE_CODE ($3) == ADDR_EXPR
 		       && TREE_CODE (TREE_OPERAND ($3, 0)) == STRING_CST)
 		      || TREE_CODE ($3) == STRING_CST)
-		    assemble_asm ($3);
+		    {
+#ifdef __PDP10_H__
+		      if (TREE_CODE ($3) == ADDR_EXPR)
+			$3 = TREE_OPERAND ($3, 0);
+		      $3 = pdp10_asm_string ($3);
+#endif
+		      assemble_asm ($3);
+		    }
 		  else
 		    error ("argument of `asm' is not a constant string"); }
 	| extension extdef
@@ -1314,6 +1321,12 @@ maybeasm:
 		{ $$ = NULL_TREE; }
 	| ASM_KEYWORD '(' string ')'
 		{ if (TREE_CHAIN ($3)) $3 = combine_strings ($3);
+#ifdef __PDP10_H__
+		  /* A declaration's asm name is compiler metadata, not data
+		     in the target character representation.  Decode it before
+		     either the initializer or declaration consumes it.  */
+		  $3 = pdp10_asm_string ($3);
+#endif
 		  $$ = $3;
 		}
 	;

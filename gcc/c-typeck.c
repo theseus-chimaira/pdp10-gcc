@@ -81,7 +81,6 @@ static tree digest_init			PARAMS ((tree, tree, int));
 static HOST_WIDE_INT pdp10_string_cst_logical_length PARAMS ((tree));
 static tree pdp10_char6_string_v1 PARAMS ((tree));
 static void pdp10_complete_array_type_from_string PARAMS ((tree, tree));
-static tree pdp10_asm_string PARAMS ((tree));
 static void pdp10_normalize_asm_operands PARAMS ((tree));
 static void pdp10_normalize_asm_clobbers PARAMS ((tree));
 static int pdp10_preserve_component_address_p PARAMS ((tree));
@@ -5219,13 +5218,13 @@ pdp10_complete_array_type_from_string (type, str)
 /* Return STR in ordinary host-byte form for compiler metadata uses.
    PDP-10 narrow string literals may use a two-host-byte representation
    so that 9-bit target characters survive lexing.  That is correct for
-   C object data, but asm templates, constraints, operand names, and
-   clobber names are interpreted by the compiler itself using host string
+   C object data, but assembler names, asm templates, constraints, operand
+   names, and clobber names are interpreted using host string
    routines such as strchr and strlen.  Decode those metadata strings at
    the front-end boundary instead of teaching every later asm path about
    PDP-10 string storage.  */
 
-static tree
+tree
 pdp10_asm_string (str)
      tree str;
 {
@@ -5240,6 +5239,12 @@ pdp10_asm_string (str)
   if (TREE_CHAIN (str))
     str = combine_strings (str);
 
+  if (PDP10_STRING_WIDE_P (str))
+    {
+      error ("wide string is not allowed in asm");
+      return build_string (1, "");
+    }
+
   if (!PDP10_STRING_CST_9BIT_P (str))
     return str;
 
@@ -5249,7 +5254,11 @@ pdp10_asm_string (str)
   buf = (char *) alloca (out_len ? out_len : 1);
 
   for (i = 0, j = 0; i + 1 < in_len; i += 2)
-    buf[j++] = p[i + 1];
+    {
+      if (p[i] != 0)
+        error ("asm string character cannot be represented in a host byte");
+      buf[j++] = p[i + 1];
+    }
 
   /* A well-formed PDP-10 9-bit STRING_CST has an even host length,
      including the two-byte terminating zero.  Be conservative if an

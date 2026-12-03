@@ -7,6 +7,13 @@
 #undef ASM_SPEC
 #define ASM_SPEC "-c"
 
+/* DAS parses ordinary source and inline assembly identically.  Unlike
+   GNU as, it has no APP preprocessing mode to enable or disable.  */
+#undef ASM_APP_ON
+#define ASM_APP_ON ""
+#undef ASM_APP_OFF
+#define ASM_APP_OFF ""
+
 /* The bare target uses the DOBJ/DARC linker from pdp10-tools.  Do not route
    links through collect2/host ld: those tools do not understand PDP-10 DOBJ
    objects.  dlink also has no -L/-l search syntax, so have the GCC driver
