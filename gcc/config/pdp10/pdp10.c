@@ -11456,7 +11456,13 @@ pdp10_static_packed_si_fragment (mem, bitposp, fragp, basep)
 
       if (TREE_CODE (field) != FIELD_DECL
           || !DECL_PACKED (field)
-          || int_size_in_bytes (TREE_TYPE (field)) != 4)
+          || int_size_in_bytes (TREE_TYPE (field)) != UNITS_PER_WORD
+          /* A bit-field may have a word-sized declared type but
+             occupy fewer bits.  Its physical word slices are not
+             the four logical fragments of a full-width scalar.  */
+          || !DECL_SIZE (field)
+          || !host_integerp (DECL_SIZE (field), 1)
+          || tree_low_cst (DECL_SIZE (field), 1) != BITS_PER_WORD)
         continue;
       bitpos = int_bit_position (field);
       if ((bitpos % BITS_PER_WORD) == 0)
