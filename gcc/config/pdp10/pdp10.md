@@ -2323,6 +2323,8 @@
         if (GET_CODE (operands[1]) == REG
             && REGNO (operands[0]) == REGNO (operands[1]) + 1)
           return "move %Z0,%Z1%; movdf\;move %0,%1%; movdf";
+        if (pdp10_pair_load_low_first_v14 (operands[0], operands[1]))
+          return "move %Z0,%Z1%; movdf\;move %0,%1%; movdf";
         return "move %0,%1%; movdf\;move %Z0,%Z1%; movdf";
       case 1: return "setzb %0,%Z0%; movdf";
       case 2: return "move %0,[%A1]%; movdf\;movei %Z0,0%; movdf";

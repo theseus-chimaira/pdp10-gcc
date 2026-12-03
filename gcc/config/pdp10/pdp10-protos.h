@@ -202,6 +202,7 @@ extern const char *
 		pdp10_output_movdi PARAMS ((rtx insn, rtx *operands,
 					       int which_alternative, int have_dmove));
 extern int	pdp10_expand_dmove PARAMS ((rtx destination, rtx source));
+extern int	pdp10_pair_load_low_first_v14 PARAMS ((rtx, rtx));
 extern int	pdp10_expand_move_4 PARAMS ((rtx destination, rtx source));
 extern int	pdp10_expand_movstrsi PARAMS ((rtx *operands));
 extern int	pdp10_expand_memmove_words PARAMS ((rtx destination, rtx source, rtx length));

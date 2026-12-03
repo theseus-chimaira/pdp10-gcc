@@ -8720,6 +8720,25 @@ pdp10_movdi_unused_parts (insn, destination, source)
   return unused;
 }
 
+/* Two-word loads are simultaneous in RTL.  When the high destination
+   AC is also the address register, fetch the low word first.  A local
+   PDP-10 effective address has at most one index register; the low AC
+   therefore cannot also be needed to evaluate this same address.  Use
+   this test both in reload's split expansion and in final output. */
+int
+pdp10_pair_load_low_first_v14 (rtx dest, rtx src)
+{
+  rtx high;
+  if (GET_CODE (src) != MEM
+      || (GET_CODE (dest) != REG && GET_CODE (dest) != SUBREG))
+    return 0;
+  high = simplify_gen_subreg (SImode, dest, GET_MODE (dest), 0);
+  return high != NULL_RTX
+    && (REG_P (high)
+        || (GET_CODE (high) == SUBREG && REG_P (SUBREG_REG (high))))
+    && reg_overlap_mentioned_p (high, XEXP (src, 0));
+}
+
 /* Output a DImode move.  HAVE_DMOVE is nonzero for KI10-and-later targets
    where the live full-width move can use DMOVE/DMOVEM.  If reload/flow has
    proved one destination word dead with REG_UNUSED, avoid copying that word
@@ -8751,6 +8770,9 @@ pdp10_output_movdi (insn, operands, which_alternative, have_dmove)
 	  rtx src = operands[1];
 	  int dstno = -1;
 	  int srcno = -1;
+
+          if (pdp10_pair_load_low_first_v14 (dst, src))
+            return "move %Z0,%Z1\n\tmove %0,%1";
 
 	  if (GET_CODE (dst) == SUBREG)
 	    dst = SUBREG_REG (dst);
@@ -12753,7 +12775,7 @@ pdp10_output_movsi (insn, which_alternative)
 }
 
 /* If necessary, expand a double-word move without using DMOVE.
-   Return zero if no expansion was made, or else zero.  */
+   Return nonzero if an expansion was made.  */
 int
 pdp10_expand_dmove (destination, source)
      rtx destination;
@@ -12830,8 +12852,20 @@ pdp10_expand_dmove (destination, source)
       source1 = gen_rtx_SUBREG (mode1, source, 4);
     }
 
-  emit_move_insn (destination0, source0);
-  emit_move_insn (destination1, source1);
+  /* Reload may allocate the input address to the high destination AC
+     when reloading a tied DI/DF operand.  Do not destroy that address
+     before evaluating the second source word.  Decide here, while
+     the two scalar moves still describe a single pair transfer. */
+  if (pdp10_pair_load_low_first_v14 (destination, source))
+    {
+      emit_move_insn (destination1, source1);
+      emit_move_insn (destination0, source0);
+    }
+  else
+    {
+      emit_move_insn (destination0, source0);
+      emit_move_insn (destination1, source1);
+    }
 
   return 1;
 }
