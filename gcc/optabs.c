@@ -1762,6 +1762,23 @@ expand_binop (mode, binoptab, op0, op1, target, unsignedp, methods)
 	  && GET_MODE (op0) != mode)
 	op0 = convert_to_mode (mode, op0, unsignedp);
 
+      /* Checked integer operations have an observable overflow path.
+         A const libcall with an ordinary PLUS/MINUS/MULT REG_EQUAL
+         note can be replaced by the corresponding unchecked RTL.  */
+      if (class == MODE_INT
+          && (binoptab == addv_optab || binoptab == subv_optab
+              || binoptab == smulv_optab || binoptab == sdivv_optab))
+        {
+          target = gen_reg_rtx (mode);
+          emit_library_call_value (binoptab->handlers[(int) mode].libfunc,
+                                   target, LCT_NORMAL, mode, 2,
+                                   op0, mode, op1x, op1_mode);
+          insns = get_insns ();
+          end_sequence ();
+          emit_insns (insns);
+          return target;
+        }
+
       /* Pass 1 for NO_QUEUE so we don't lose any increments
 	 if the libcall is cse'd or moved.  */
       value = emit_library_call_value (binoptab->handlers[(int) mode].libfunc,
@@ -2259,6 +2276,17 @@ expand_unop (mode, unoptab, op0, target, unsignedp)
     {
       rtx insns;
       rtx value;
+
+      /* Preserve the overflow failure path even when the value is dead
+         or the corresponding ordinary unary operation is available.  */
+      if (class == MODE_INT
+          && (unoptab == negv_optab || unoptab == absv_optab))
+        {
+          target = gen_reg_rtx (mode);
+          emit_library_call_value (unoptab->handlers[(int) mode].libfunc,
+                                   target, LCT_NORMAL, mode, 1, op0, mode);
+          return target;
+        }
 
       start_sequence ();
 
@@ -5008,6 +5036,7 @@ init_optabs ()
   init_floating_libfuncs (neg_optab, "neg", '2');
   init_integral_libfuncs (negv_optab, "negv", '2');
   init_floating_libfuncs (negv_optab, "neg", '2');
+  init_integral_libfuncs (absv_optab, "absv", '2');
   init_integral_libfuncs (one_cmpl_optab, "one_cmpl", '2');
   init_integral_libfuncs (ffs_optab, "ffs", '2');
 

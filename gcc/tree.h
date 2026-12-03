@@ -600,6 +600,14 @@ extern void tree_class_check_failed PARAMS ((const tree, int,
 #define TYPE_TRAP_SIGNED(NODE) \
   (flag_trapv && ! TREE_UNSIGNED (TYPE_CHECK (NODE)))
 
+/* A signed arithmetic operation whose overflow is observable under
+   -ftrapv.  Pointer arithmetic is not signed integer arithmetic.  */
+#define TRAP_SIGNED_ARITHMETIC_P(CODE, TYPE) \
+  ((TYPE) && INTEGRAL_TYPE_P (TYPE) && TYPE_TRAP_SIGNED (TYPE) \
+   && ((CODE) == PLUS_EXPR || (CODE) == MINUS_EXPR \
+       || (CODE) == MULT_EXPR || (CODE) == NEGATE_EXPR \
+       || (CODE) == ABS_EXPR))
+
 /* Nonzero in a VAR_DECL means assembler code has been written.
    Nonzero in a FUNCTION_DECL means that the function has been compiled.
    This is interesting in an inline function, since it might not need

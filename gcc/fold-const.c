@@ -4469,6 +4469,12 @@ fold (expr)
 	}
     }
 
+  /* Preserve the original intermediate overflow checks.  Reassociation,
+     factoring and cancellation are not generally valid for trapping
+     signed arithmetic.  Literal constant expressions still fold.  */
+  if (!wins && TRAP_SIGNED_ARITHMETIC_P (code, type))
+    return t;
+
   /* If this is a commutative operation, and ARG0 is a constant, move it
      to ARG1 to reduce the number of tests below.  */
   if ((code == PLUS_EXPR || code == MULT_EXPR || code == MIN_EXPR

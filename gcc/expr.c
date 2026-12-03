@@ -8939,6 +8939,13 @@ expand_expr (exp, target, tmode, modifier)
      not call expand_expr with anything but const0_rtx in case this
      is an initial expansion of a size that contains a PLACEHOLDER_EXPR.  */
 
+  /* A discarded checked result still has an observable overflow path. */
+  if (ignore && TRAP_SIGNED_ARITHMETIC_P (code, type))
+    {
+      ignore = 0;
+      original_target = target = subtarget = NULL_RTX;
+    }
+
   if (ignore)
     {
       if (! TREE_SIDE_EFFECTS (exp))

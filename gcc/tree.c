@@ -2304,6 +2304,8 @@ build VPARAMS ((enum tree_code code, tree tt, ...))
   VA_CLOSE (p);
 
   TREE_CONSTANT (t) = constant;
+  if (TRAP_SIGNED_ARITHMETIC_P (code, tt) && !constant)
+    TREE_SIDE_EFFECTS (t) = 1;
   return t;
 }
 
@@ -2387,6 +2389,8 @@ build1 (code, type, node)
       break;
     }
 
+  if (TRAP_SIGNED_ARITHMETIC_P (code, type) && !TREE_CONSTANT (t))
+    TREE_SIDE_EFFECTS (t) = 1;
   return t;
 }
 

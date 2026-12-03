@@ -53,7 +53,51 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
    public bare-target abort symbol is provided separately by
    config/pdp10/abort.asm.  */
 #if defined (inhibit_libc) && defined (__PDP10__)
+#if defined (L_addvsi3) || defined (L_subvsi3) || defined (L_mulvsi3) \
+ || defined (L_negvsi2) || defined (L_absvsi2) \
+ || defined (L_addvdi3) || defined (L_subvdi3) || defined (L_mulvdi3) \
+ || defined (L_negvdi2) || defined (L_absvdi2)
+/* Relocatable DOBJ members can reference the public abort routine.
+   A checked arithmetic failure must terminate, not spin forever.  */
+extern void abort (void) __attribute__ ((__noreturn__));
+#else
 #define abort() do { for (;;) ; } while (0)
+#endif
+#endif
+
+#ifdef __PDP10__
+/* DImode has 71 value/sign bits in the native ABI, not 72.  Use the
+   selected target precision rather than twice the storage word size.
+   Check before performing signed arithmetic, including multiplication
+   whose wrapped result may have the expected sign.  None of these
+   bound calculations can itself overflow.  */
+#ifdef __LONG_LONG_72BIT__
+#define PDP10_DW_PRECISION 72
+#else
+#define PDP10_DW_PRECISION 71
+#endif
+#define PDP10_DW_MAX \
+  ((DWtype) (((UDWtype) 1 << (PDP10_DW_PRECISION - 1)) - 1))
+#define PDP10_DW_MIN (-PDP10_DW_MAX - 1)
+#define PDP10_CHECK_ADD(A, B, MAX, MIN) \
+  do { if (((B) > 0 && (A) > (MAX) - (B)) \
+           || ((B) < 0 && (A) < (MIN) - (B))) abort (); } while (0)
+#define PDP10_CHECK_SUB(A, B, MAX, MIN) \
+  do { if (((B) > 0 && (A) < (MIN) + (B)) \
+           || ((B) < 0 && (A) > (MAX) + (B))) abort (); } while (0)
+#define PDP10_CHECK_MUL(A, B, MAX, MIN) \
+  do { \
+    if ((A) > 0) \
+      { \
+        if (((B) > 0 && (A) > (MAX) / (B)) \
+            || ((B) < 0 && (B) < (MIN) / (A))) abort (); \
+      } \
+    else if ((A) < 0) \
+      { \
+        if (((B) > 0 && (A) < (MIN) / (B)) \
+            || ((B) < 0 && (A) < (MAX) / (B))) abort (); \
+      } \
+  } while (0)
 #endif
 
 #if defined (L_negdi2) || defined (L_divdi3) || defined (L_moddi3)
@@ -79,6 +123,10 @@ __negdi2 (DWtype u)
 Wtype
 __addvsi3 (Wtype a, Wtype b)
 {
+#ifdef __PDP10__
+  PDP10_CHECK_ADD (a, b, Wtype_MAX, Wtype_MIN);
+  return a + b;
+#else
   Wtype w;
 
   w = a + b;
@@ -87,6 +135,7 @@ __addvsi3 (Wtype a, Wtype b)
     abort ();
 
   return w;
+#endif
 }
 #endif
 
@@ -94,6 +143,10 @@ __addvsi3 (Wtype a, Wtype b)
 DWtype
 __addvdi3 (DWtype a, DWtype b)
 {
+#ifdef __PDP10__
+  PDP10_CHECK_ADD (a, b, PDP10_DW_MAX, PDP10_DW_MIN);
+  return a + b;
+#else
   DWtype w;
 
   w = a + b;
@@ -102,6 +155,7 @@ __addvdi3 (DWtype a, DWtype b)
     abort ();
 
   return w;
+#endif
 }
 #endif
 
@@ -109,7 +163,10 @@ __addvdi3 (DWtype a, DWtype b)
 Wtype
 __subvsi3 (Wtype a, Wtype b)
 {
-#ifdef L_addvsi3
+#ifdef __PDP10__
+  PDP10_CHECK_SUB (a, b, Wtype_MAX, Wtype_MIN);
+  return a - b;
+#elif defined (L_addvsi3)
   return __addvsi3 (a, (-b));
 #else
   DWtype w;
@@ -128,7 +185,10 @@ __subvsi3 (Wtype a, Wtype b)
 DWtype
 __subvdi3 (DWtype a, DWtype b)
 {
-#ifdef L_addvdi3
+#ifdef __PDP10__
+  PDP10_CHECK_SUB (a, b, PDP10_DW_MAX, PDP10_DW_MIN);
+  return a - b;
+#elif defined (L_addvdi3)
   return (a, (-b));
 #else
   DWtype w;
@@ -147,6 +207,10 @@ __subvdi3 (DWtype a, DWtype b)
 Wtype
 __mulvsi3 (Wtype a, Wtype b)
 {
+#ifdef __PDP10__
+  PDP10_CHECK_MUL (a, b, Wtype_MAX, Wtype_MIN);
+  return a * b;
+#else
   DWtype w;
 
   w = a * b;
@@ -155,6 +219,7 @@ __mulvsi3 (Wtype a, Wtype b)
     abort ();
 
   return w;
+#endif
 }
 #endif
 
@@ -162,6 +227,11 @@ __mulvsi3 (Wtype a, Wtype b)
 Wtype
 __negvsi2 (Wtype a)
 {
+#ifdef __PDP10__
+  if (a == Wtype_MIN)
+    abort ();
+  return -a;
+#else
    Wtype w;
 
    w  = -a;
@@ -170,6 +240,7 @@ __negvsi2 (Wtype a)
     abort ();
 
    return w;
+#endif
 }
 #endif
 
@@ -177,6 +248,11 @@ __negvsi2 (Wtype a)
 DWtype
 __negvdi2 (DWtype a)
 {
+#ifdef __PDP10__
+  if (a == PDP10_DW_MIN)
+    abort ();
+  return -a;
+#else
    DWtype w;
 
    w  = -a;
@@ -185,6 +261,7 @@ __negvdi2 (DWtype a)
     abort ();
 
    return w;
+#endif
 }
 #endif
 
@@ -192,6 +269,11 @@ __negvdi2 (DWtype a)
 Wtype
 __absvsi2 (Wtype a)
 {
+#ifdef __PDP10__
+  if (a == Wtype_MIN)
+    abort ();
+  return a < 0 ? -a : a;
+#else
    Wtype w = a;
 
    if (a < 0)
@@ -205,6 +287,7 @@ __absvsi2 (Wtype a)
 #endif
 
    return w;
+#endif
 }
 #endif
 
@@ -212,6 +295,11 @@ __absvsi2 (Wtype a)
 DWtype
 __absvdi2 (DWtype a)
 {
+#ifdef __PDP10__
+  if (a == PDP10_DW_MIN)
+    abort ();
+  return a < 0 ? -a : a;
+#else
    DWtype w = a;
 
    if (a < 0)
@@ -225,6 +313,7 @@ __absvdi2 (DWtype a)
 #endif
 
    return w;
+#endif
 }
 #endif
 
@@ -232,6 +321,10 @@ __absvdi2 (DWtype a)
 DWtype
 __mulvdi3 (DWtype u, DWtype v)
 {
+#ifdef __PDP10__
+  PDP10_CHECK_MUL (u, v, PDP10_DW_MAX, PDP10_DW_MIN);
+  return u * v;
+#else
    DWtype w;
 
   w = u * v;
@@ -240,6 +333,7 @@ __mulvdi3 (DWtype u, DWtype v)
     abort ();
 
   return w;
+#endif
 }
 #endif
 
