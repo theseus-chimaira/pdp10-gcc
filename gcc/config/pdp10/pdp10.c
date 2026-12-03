@@ -89,7 +89,7 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 #include "function.h"
 #include "ggc.h"
 #include "pdp10-protos.h"
-#include "pdp6-prices-v3.h"
+#include "pdp6-prices-v4.h"
 #include "c-tree.h"
 #include "hash.h"
 #include "target.h"
@@ -1941,8 +1941,114 @@ pdp10_pdp6_sf_ticks_v3 (enum rtx_code code, rtx operand)
   return ticks + extra;
 }
 
+/* Keep the target selection in one place.  The high-product
+   legality guard must agree with the new division cost consumer.  */
 int
-pdp10_speed_cost_v3 (x, outer_code)
+pdp10_pdp6_speed_active_v4 (void)
+{
+  return !optimize_size && TARGET_166 && !TARGET_EXTENDED
+    && (pdp10_tune ? strcmp (pdp10_tune, "166") == 0
+        : pdp10_arch && strcmp (pdp10_arch, "166") == 0);
+}
+
+/* Price the positive and general unsigned DIV expansions.  The
+   longest general path is the positive-divisor DIV path.  Also
+   account for the unsigned compare path for high-bit divisors.
+   These are conservative estimates before register allocation.  */
+static int
+pdp10_pdp6_udiv_ticks_v4 (enum rtx_code code, rtx operand)
+{
+  int positive, compare, extra;
+  HOST_WIDE_INT n;
+  positive = 3 * PDP6_MOVE_AC + PDP6_SHIFT35 + PDP6_TLZ
+    + PDP6_DIV_AR_MAX;
+  compare = 3 * PDP6_MOVE_AC + 2 * PDP6_TLC + PDP6_CAMGE
+    + PDP6_MOVEI + PDP6_SUB_AC + 2 * PDP6_JRST;
+  if (GET_CODE (operand) == CONST_INT)
+    {
+      n = INTVAL (operand);
+      if (!n)
+        return -1;
+      if (n == 1)
+        return code == UDIV ? PDP6_MOVE_AC : PDP6_SETZ_AC;
+      if (n > 0)
+        return positive + (CONST_OK_FOR_LETTER_P (n, 'I')
+                           ? PDP6_DIV_IMM : PDP6_DIV_CORE);
+      /* A negative RTL constant represents a high-bit unsigned
+         divisor, which is loaded before the general expansion.  */
+      return PDP6_LOAD_CORE + PDP6_CAIN + PDP6_JUMPGE + compare;
+    }
+  if (REG_P (operand))
+    return PDP6_CAIN + PDP6_JUMPGE
+      + (positive + PDP6_DIV_AC + PDP6_JRST > compare
+         ? positive + PDP6_DIV_AC + PDP6_JRST : compare);
+  extra = pdp10_pdp6_memory_extra_v3 (operand);
+  if (extra < 0)
+    return -1;
+  return PDP6_LOAD_CORE + extra + PDP6_CAIN + PDP6_JUMPGE
+    + positive + PDP6_DIV_AC + PDP6_JRST;
+}
+
+/* 71-bit arithmetic templates in pdp10.md.  Count the longer
+   executed branch of the carry and sign-copy sequences; allow
+   two copies for untied destinations.  Only register pairs and
+   ordinary constant shifts are priced here.  */
+static int
+pdp10_pdp6_di_ticks_v4 (enum rtx_code code, rtx operand)
+{
+  int copies = 2 * PDP6_MOVE_AC;
+  int sign_copy = PDP6_TLZ + PDP6_TLNE + PDP6_TLO;
+  int mul = PDP6_MUL_AC + 18 * (PDP6_ADD_EXTRA + PDP6_SUB_EXTRA);
+  int n, pair;
+  switch (code)
+    {
+    case PLUS:
+    case MINUS:
+      if (!REG_P (operand))
+        return -1;
+      if (code == PLUS)
+        return copies + 2 * PDP6_JFCL + 2 * PDP6_ADD_AC
+          + PDP6_AOJA_SAMPLE_MAX + sign_copy;
+      if (TARGET_166_NATIVE)
+        return copies + 2 * PDP6_JFCL + 2 * PDP6_SUB_AC
+          + PDP6_SUB_IMM + sign_copy;
+      return copies + 2 * PDP6_JFCL + PDP6_ADD_AC + PDP6_SUB_AC
+        + PDP6_SUB_IMM + 2 * PDP6_LOGIC_AC + sign_copy;
+
+    case MULT:
+      if (!REG_P (operand))
+        return -1;
+      /* Four MOVE, three MUL, two corrections, two ADD, three
+         preliminary TLZ, AND/TRNE/TLC, final sign restoration. */
+      return 4 * PDP6_MOVE_AC + 3 * mul + 2 * PDP6_MUL_CORRECT
+        + 2 * PDP6_ADD_AC + 3 * PDP6_TLZ + PDP6_LOGIC_AC
+        + PDP6_TRNE + PDP6_TLC + sign_copy;
+
+    case ASHIFT:
+    case ASHIFTRT:
+    case LSHIFTRT:
+      if (GET_CODE (operand) != CONST_INT
+          || INTVAL (operand) < 0 || INTVAL (operand) > 70)
+        return -1;
+      n = (int) INTVAL (operand);
+      pair = PDP6_SHIFT_PAIR_BASE + PDP6_SHIFT_PAIR_STEP * n;
+      if (code == ASHIFTRT)
+        return copies + pair;
+      if (code == LSHIFTRT)
+        return copies + (n >= 36 ? pair + PDP6_SHIFT_PAIR_STEP
+                         : n <= 18 ? pair + 2 * PDP6_TLZ
+                         : pair + 2 * PDP6_SHIFT1);
+      return copies + PDP6_TLNE + PDP6_TLO
+        + (n >= 36 ? pair + PDP6_SHIFT_PAIR_STEP
+           : pair + PDP6_TLNE + PDP6_TLZ);
+
+    default:
+      return -1;
+    }
+}
+
+int
+pdp10_speed_cost_v4 (x, outer_code)
      rtx x;
      enum rtx_code outer_code;
 {
@@ -1951,11 +2057,9 @@ pdp10_speed_cost_v3 (x, outer_code)
   HOST_WIDE_INT n;
   int ticks, extra;
 
-  if (optimize_size || !TARGET_166 || TARGET_EXTENDED
-      || outer_code != SET
-      || (GET_MODE (x) != SImode && GET_MODE (x) != SFmode)
-      || !(pdp10_tune ? strcmp (pdp10_tune, "166") == 0
-           : pdp10_arch && strcmp (pdp10_arch, "166") == 0))
+  if (!pdp10_pdp6_speed_active_v4 () || outer_code != SET
+      || (GET_MODE (x) != SImode && GET_MODE (x) != SFmode
+          && GET_MODE (x) != DImode))
     return -1;
 
   code = GET_CODE (x);
@@ -1972,6 +2076,16 @@ pdp10_speed_cost_v3 (x, outer_code)
   b = XEXP (x, 1);
   if (!REG_P (a))
     return -1;
+
+  if (GET_MODE (x) == DImode)
+    {
+      if (!TARGET_71BIT)
+        return -1;
+      ticks = pdp10_pdp6_di_ticks_v4 (code, b);
+      if (ticks < 0)
+        return -1;
+      goto priced;
+    }
 
   if (GET_MODE (x) == SFmode)
     {
@@ -1994,6 +2108,15 @@ pdp10_speed_cost_v3 (x, outer_code)
         }
       else
         ticks = pdp10_pdp6_mul_ticks_v2 (b);
+      if (ticks < 0)
+        return -1;
+      break;
+
+    case UDIV:
+    case UMOD:
+      if (!TARGET_71BIT || TARGET_XKL2)
+        return -1;
+      ticks = pdp10_pdp6_udiv_ticks_v4 (code, b);
       if (ticks < 0)
         return -1;
       break;

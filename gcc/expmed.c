@@ -73,6 +73,10 @@ static int sdiv_pow2_cheap, smod_pow2_cheap;
 #define MAX_BITS_PER_WORD BITS_PER_WORD
 #endif
 
+#ifndef TARGET_NO_RECIPROCAL_HIGH_PART
+#define TARGET_NO_RECIPROCAL_HIGH_PART(MODE) 0
+#endif
+
 #ifndef TARGET_USE_DIVSI_FOR_CONST_UDIV
 #define TARGET_USE_DIVSI_FOR_CONST_UDIV(MODE, OP1) 0
 #endif
@@ -3080,6 +3084,11 @@ expand_mult_highpart (mode, op0, cnst1, target, unsignedp, max_cost)
   rtx tem;
   int size = GET_MODE_BITSIZE (mode);
   rtx op1, wide_op1;
+
+  /* A target can reject the reciprocal high-product expansion on
+     semantic grounds, independently of its execution price.  */
+  if (TARGET_NO_RECIPROCAL_HIGH_PART (mode))
+    return 0;
 
   /* We can't support modes wider than HOST_BITS_PER_INT.  */
   if (size > HOST_BITS_PER_WIDE_INT)

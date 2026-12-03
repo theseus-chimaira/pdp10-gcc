@@ -1498,7 +1498,7 @@ do {								\
    OUTER_CODE is the code of the expression in which X is contained.  */
 #define RTX_COSTS(X, CODE, OUTER_CODE)					     \
   case MEM:                                                  \
-    { int price = pdp10_speed_cost_v3 ((X), (OUTER_CODE));       \
+    { int price = pdp10_speed_cost_v4 ((X), (OUTER_CODE));       \
       if (price >= 0) return price; }                          \
     break;                                                   \
   case PLUS:								     \
@@ -1506,7 +1506,7 @@ do {								\
   case AND:								     \
   case IOR:								     \
   case XOR:								     \
-    { int price = pdp10_speed_cost_v3 ((X), (OUTER_CODE));       \
+    { int price = pdp10_speed_cost_v4 ((X), (OUTER_CODE));       \
       if (price >= 0) return price; }                          \
     return								     \
       (GET_MODE (X) == SImode						     \
@@ -1541,7 +1541,7 @@ do {								\
   case LSHIFTRT:							     \
   case ROTATE:								     \
   case ROTATERT:							     \
-    { int price = pdp10_speed_cost_v3 ((X), (OUTER_CODE));       \
+    { int price = pdp10_speed_cost_v4 ((X), (OUTER_CODE));       \
       if (price >= 0) return price; }                          \
     return COSTS_N_INSNS (1);						     \
   case ZERO_EXTEND:							     \
@@ -1549,7 +1549,7 @@ do {								\
   case TRUNCATE:							     \
     return pdp10_operand_cost (X, OUTER_CODE);			     \
   case MULT:								     \
-    { int price = pdp10_speed_cost_v3 ((X), (OUTER_CODE));       \
+    { int price = pdp10_speed_cost_v4 ((X), (OUTER_CODE));       \
       if (price >= 0) return price; }                          \
     if (optimize_size)							     \
       /* PDP-10 MUL/MULI produces a doubleword result and can clobber	     \
@@ -1566,6 +1566,8 @@ do {								\
       return COSTS_N_INSNS (20);					     \
   case UDIV:								     \
   case UMOD:								     \
+    { int price = pdp10_speed_cost_v4 ((X), (OUTER_CODE));       \
+      if (price >= 0) return price; }                          \
     if (GET_MODE (X) == SImode					     \
 	&& GET_CODE (XEXP ((X), 1)) == CONST_INT			     \
 	&& INTVAL (XEXP ((X), 1)) > 0					     \
@@ -1580,7 +1582,7 @@ do {								\
     /* Fall through.  */						     \
   case DIV:								     \
   case MOD:								     \
-    { int price = pdp10_speed_cost_v3 ((X), (OUTER_CODE));       \
+    { int price = pdp10_speed_cost_v4 ((X), (OUTER_CODE));       \
       if (price >= 0) return price; }                          \
     if (optimize_size)							     \
       /* Shift instructions are preferred, so divisions are slightly	     \
@@ -1595,6 +1597,13 @@ do {								\
     return COSTS_N_INSNS (optimize_size ? 3 : 2);			     \
   case UNSPEC:								     \
     return pdp10_operand_cost (X, OUTER_CODE);
+
+/* The 71-bit widening mode cannot represent a full 72-bit product.
+   Do not rely on a low DIV cost to prevent this illegal reciprocal
+   expansion when using measured Type 166 speed prices.  */
+#define TARGET_NO_RECIPROCAL_HIGH_PART(MODE) \
+  ((MODE) == SImode && TARGET_71BIT && !TARGET_XKL2 \
+   && pdp10_pdp6_speed_active_v4 ())
 
 #define TARGET_USE_DIVSI_FOR_CONST_UDIV(MODE, OP1)		     \
   ((MODE) == SImode						     \
