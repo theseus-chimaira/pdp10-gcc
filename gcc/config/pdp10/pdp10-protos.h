@@ -238,7 +238,6 @@ extern int	pdp10_const_word36_byte_pointer_p PARAMS ((rtx x));
 
 /* Unconditional Jumps.  */
 extern int	pdp10_output_call_as_jrst_p PARAMS ((rtx insn));
-extern int	pdp10_output_call_as_jsp_p PARAMS ((rtx sym));
 
 /* Conditional Jumps.  */
 extern int	pdp10_generate_cbranchdi PARAMS ((Rcode, rtx op0, rtx op1));

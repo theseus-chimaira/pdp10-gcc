@@ -4788,25 +4788,20 @@ pdp10_handle_size_attribute (node, name, args, flags, no_add_attrs)
   return NULL_TREE;
 }
 
+/* No fastcall ABI has been implemented.  In particular there is no
+   assigned return-address register or matching caller/callee convention.
+   Reject the attribute instead of emitting the old JSP/JRST placeholders
+   or silently using a different ABI. */
 static tree
 pdp10_handle_fastcall_attribute (node, name, args, flags, no_add_attrs)
-     tree *node;
+     tree *node ATTRIBUTE_UNUSED;
      tree name ATTRIBUTE_UNUSED;
      tree args ATTRIBUTE_UNUSED;
      int flags ATTRIBUTE_UNUSED;
      bool *no_add_attrs;
 {
-  if (TREE_CODE (*node) != FUNCTION_TYPE
-      && TREE_CODE (*node) != METHOD_TYPE
-      && TREE_CODE (*node) != FIELD_DECL
-      && TREE_CODE (*node) != TYPE_DECL)
-    {
-      warning ("`%s' attribute only applies to functions",
-	       IDENTIFIER_POINTER (name));
-      *no_add_attrs = true;
-      return NULL_TREE;
-    }
-
+  error ("fastcall calling convention is not implemented for PDP-10");
+  *no_add_attrs = true;
   return NULL_TREE;
 }
 
@@ -14930,21 +14925,6 @@ pdp10_output_call_as_jrst_p (insn)
   return SIBLING_CALL_P (insn) || find_reg_note (insn, REG_NORETURN, 0);
 }
 
-int
-pdp10_output_call_as_jsp_p (sym)
-     rtx sym;
-{
-  tree id = maybe_get_identifier (XSTR (sym, 0));
-  tree fn, type, attr;
-
-  return
-    id != NULL_TREE
-    && (fn = IDENTIFIER_GLOBAL_VALUE (id)) != NULL_TREE
-    && TREE_CODE (TREE_TYPE (fn)) == FUNCTION_DECL
-    && (type = TREE_TYPE (fn)) != NULL_TREE
-    && (attr = TYPE_ATTRIBUTES (type)) != NULL_TREE
-    && lookup_attribute ("fastcall", attr);
-}
 
 
 /**********************************************************************
@@ -15579,11 +15559,7 @@ pdp10_expand_epilogue (popj)
 const char *
 pdp10_output_return ()
 {
-  if (lookup_attribute ("fastcall",
-			TYPE_ATTRIBUTES (TREE_TYPE (current_function_decl))))
-    return "jrst (?)";
-  else
-    return "popj 17,";
+  return "popj 17,";
 }
 
 

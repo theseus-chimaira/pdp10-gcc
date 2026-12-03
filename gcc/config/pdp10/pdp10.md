@@ -365,7 +365,7 @@
 ;; CODE_LABEL.  Do not add a peephole for this without a helper that proves the
 ;; return-label identity after final block layout.
 
-;; Use JSP to call functions with __attribute__ ((fastcall)) or similar.
+;; A JSP-based fastcall ABI is not implemented.
 
 ;; Historical: KA10 software double precision floating-point.
 
@@ -6452,8 +6452,6 @@
   {
     if (pdp10_output_call_as_jrst_p (insn))
       return "jrst %L1";
-    else if (pdp10_output_call_as_jsp_p (operands[1]))
-      return "jsp ?,%L1";
     else
       return "pushj 17,%L1";
   })
