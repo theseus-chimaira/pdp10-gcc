@@ -2861,6 +2861,61 @@ pdp10_pdp6_fsc_ticks_v26 (rtx x)
   return -1;
 }
 
+/* Register conversions may be eliminated after allocation if the
+   physical extension is proven.  Before allocation, price the full
+   ordinary instruction sequence, not a guessed successful proof. */
+static int
+pdp10_pdp6_conversion_ticks_v28 (rtx x)
+{
+  enum rtx_code code = GET_CODE (x);
+  rtx a;
+  int n, op;
+  if (code == UNSPEC)
+    {
+      op = XINT (x, 1);
+      if (op != UNSPEC_ZERO_EXTEND && op != UNSPEC_SIGN_EXTEND
+          && op != UNSPEC_TRUNCATE)
+        return -1;
+      if (GET_MODE (x) != SImode || XVECLEN (x, 0) != 2
+          || !REG_P (XVECEXP (x, 0, 0))
+          || GET_MODE (XVECEXP (x, 0, 0)) != SImode
+          || GET_CODE (XVECEXP (x, 0, 1)) != CONST_INT)
+        return -1;
+      n = INTVAL (XVECEXP (x, 0, 1));
+      if (n <= 0 || n >= BITS_PER_WORD)
+        return -1;
+      if (op == UNSPEC_SIGN_EXTEND)
+        return 2 * (4650 + 75 * n);
+      if (n > 18)
+        return PDP6_LOGIC_IMM_SAMPLE_MAX;
+      if (n == 18 && op == UNSPEC_ZERO_EXTEND)
+        return PDP6_HALF_LOAD_AC;
+      return PDP6_TLZ;
+    }
+  if (code != SIGN_EXTEND && code != ZERO_EXTEND && code != TRUNCATE)
+    return -1;
+  a = XEXP (x, 0);
+  if (!REG_P (a))
+    return -1;
+  if (code == TRUNCATE && GET_MODE (a) == SImode)
+    {
+      if (GET_MODE (x) == QImode)
+        return PDP6_LOGIC_IMM_SAMPLE_MAX;
+      if (GET_MODE (x) == HImode)
+        return PDP6_HALF_INSERT_AC;
+    }
+  else if (GET_MODE (x) == SImode)
+    {
+      if (GET_MODE (a) == QImode)
+        return code == ZERO_EXTEND ? PDP6_LOGIC_IMM_SAMPLE_MAX
+          : 2 * (4650 + 75 * 27);
+      if (GET_MODE (a) == HImode)
+        return code == ZERO_EXTEND ? PDP6_LOGIC_IMM_SAMPLE_MAX + 645
+          : PDP6_HALF_LOAD_AC;
+    }
+  return -1;
+}
+
 /* HImode shifts have a right-half preparation instruction followed
    by a full-word shift.  Unlike the ordinary word shift, the source
    and destination need not be tied.  Do not assume that a memory
@@ -3118,6 +3173,8 @@ pdp10_speed_cost_v6 (x, outer_code)
     {
       ticks = pdp10_pdp6_half_shift_ticks_v25 (x);
       if (ticks < 0)
+        ticks = pdp10_pdp6_conversion_ticks_v28 (x);
+      if (ticks < 0)
         return -1;
       goto priced;
     }
@@ -3131,9 +3188,11 @@ pdp10_speed_cost_v6 (x, outer_code)
   code = GET_CODE (x);
   if (code == UNSPEC)
     {
-      ticks = XINT (x, 1) == UNSPEC_FSC
-        ? pdp10_pdp6_fsc_ticks_v26 (x)
-        : pdp10_pdp6_unspec_shift_ticks_v24 (x);
+      ticks = pdp10_pdp6_conversion_ticks_v28 (x);
+      if (ticks < 0)
+        ticks = XINT (x, 1) == UNSPEC_FSC
+          ? pdp10_pdp6_fsc_ticks_v26 (x)
+          : pdp10_pdp6_unspec_shift_ticks_v24 (x);
       if (ticks < 0)
         return -1;
       goto priced;
@@ -3150,6 +3209,15 @@ pdp10_speed_cost_v6 (x, outer_code)
       if (GET_MODE (x) != SImode)
         return -1;
       ticks = pdp10_pdp6_byte_ticks_v6 (XEXP (x, 0), code == SIGN_EXTEND, 0);
+      if (ticks < 0)
+        ticks = pdp10_pdp6_conversion_ticks_v28 (x);
+      if (ticks < 0)
+        return -1;
+      goto priced;
+    }
+  if (code == TRUNCATE)
+    {
+      ticks = pdp10_pdp6_conversion_ticks_v28 (x);
       if (ticks < 0)
         return -1;
       goto priced;
