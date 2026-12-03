@@ -5289,7 +5289,7 @@
    (set (match_operand:SI 1 "register_operand" "=r")
 	(not:SI (match_dup 0)))]
   ""
-  "setcmb %0,%1")
+  "setcmb %1,%0")
 
 ;; SETCMI is done with ORCBI.
 
