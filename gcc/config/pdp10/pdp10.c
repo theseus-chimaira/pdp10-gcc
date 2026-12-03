@@ -13636,7 +13636,7 @@ expand_blt_clear (destination, length)
   HOST_WIDE_INT last;
   rtx ac, e;
 
-  if (GET_CODE (length) != CONST_INT
+  if (GET_CODE (length) != CONST_INT || INTVAL (length) < 0
       || INTVAL (length) % UNITS_PER_WORD != 0)
     return 0;
 
@@ -13651,6 +13651,30 @@ expand_blt_clear (destination, length)
      BLT_SETUP address operand for virtual-register instantiation.  */
   if (GET_CODE (destination) == MEM)
     destination = force_reg (Pmode, destination);
+
+  /* The seed is the entire clear when there is just one word. BLT
+     always transfers at least one word, even if its first destination
+     lies beyond the final address. Never emit an empty propagation.
+     For the Type 166 speed profile, the same small-block policy as
+     the aligned builtin also avoids slower seed-and-copy sequences.
+     Keep unknown address forms and other profiles on their old path. */
+  if (words == 1
+      || (pdp10_pdp6_speed_active_v4 () && words <= 4
+          && ((CONSTANT_ADDRESS_P (destination)
+               && GET_CODE (destination) != CONST_INT)
+              || pdp10_pdp6_index_v7 (destination) >= 0)
+          && !pdp10_pdp6_block_blt_v12 (words, destination, NULL_RTX, 0)))
+    {
+      HOST_WIDE_INT i;
+      for (i = 0; i < words; i++)
+        {
+          rtx mem = gen_rtx_MEM (SImode, memory_address
+                                (SImode, plus_constant (destination, i)));
+          set_mem_align (mem, BITS_PER_WORD);
+          emit_move_insn (mem, const0_rtx);
+        }
+      return 1;
+    }
 
   ac = gen_reg_rtx (Pmode);
 
