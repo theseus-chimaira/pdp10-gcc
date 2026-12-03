@@ -89,7 +89,7 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 #include "function.h"
 #include "ggc.h"
 #include "pdp10-protos.h"
-#include "pdp6-prices-v14.h"
+#include "pdp6-prices-v15.h"
 #include "pdp6-cost-model-v7.h"
 #include "c-tree.h"
 #include "hash.h"
@@ -2417,6 +2417,125 @@ pdp10_pdp6_literal_byte_ticks_v13 (int size, int pos, int store, int index)
     + (index ? PDP6_CARRY_MAX : 0);
 }
 
+/* In-word correction for the fallback register-addressed DPB path.
+   The caller has already checked the history-dependent literal path. */
+static int
+pdp10_qi_store_fixup_v15 (rtx mem, HOST_WIDE_INT logicaloff)
+{
+  HOST_WIDE_INT byteoff;
+
+  byteoff = logicaloff % UNITS_PER_WORD;
+  if (byteoff < 0)
+    {
+      byteoff += UNITS_PER_WORD;
+    }
+
+  /* Dynamic stores to a local 9-bit array field can reach final
+     with MEM_EXPR naming only the array FIELD_DECL while the REG
+     address was already built by the expander as the exact
+     element byte pointer.  In that shape an additional in-word
+     correction stores field[i] into field[i + byteoff].  */
+  if (MEM_EXPR (mem) != 0
+      && MEM_OFFSET (mem) == 0
+      && TREE_CODE (MEM_EXPR (mem)) == COMPONENT_REF
+      && TREE_CODE (TREE_TYPE (MEM_EXPR (mem))) == ARRAY_TYPE)
+    {
+      pdp10_word36 exprbit;
+
+      /* Only suppress the logical in-word offset when the array
+         field itself starts on a word boundary.  If it starts
+         after an earlier packed field, such as short h; char
+         data[], the register address may still be a byte pointer
+         to byte zero of the containing word and needs the field
+         byte displacement.  */
+      if (pdp10_output_qi_tree_bitpos (MEM_EXPR (mem),
+                                       &exprbit)
+          && (exprbit % BITS_PER_WORD) == 0)
+        byteoff = 0;
+    }
+
+  /* Late reload can leave stores into a 9-bit array field
+     whose field starts exactly on a PDP-10 word boundary with a
+     REG address that is already an adjusted byte pointer to the
+     target element.  A typical form is src.b[1]/src.b[2] in a
+     structure whose preceding SImode member ends at the previous
+     word.  MEM_OFFSET is then negative because GCC describes the
+     element relative to the field base, but the REG already carries
+     the needed IBP/address adjustment.  In that specific shape do
+     not add more IBPs.  Do not apply this to fields that start in
+     the middle of a word, such as q[5] followed by uq[0]: those
+     still need the normal in-word byte offset.  */
+  if (MEM_OFFSET (mem) != 0
+      && GET_CODE (MEM_OFFSET (mem)) == CONST_INT
+      && INTVAL (MEM_OFFSET (mem)) < 0
+      && MEM_EXPR (mem) != 0)
+    {
+      tree expr = MEM_EXPR (mem);
+      tree field = NULL_TREE;
+
+      if (TREE_CODE (expr) == COMPONENT_REF)
+        field = TREE_OPERAND (expr, 1);
+      else if (TREE_CODE (expr) == ARRAY_REF
+               && TREE_CODE (TREE_OPERAND (expr, 0)) == COMPONENT_REF)
+        field = TREE_OPERAND (TREE_OPERAND (expr, 0), 1);
+
+      if (field != NULL_TREE
+          && TREE_CODE (field) == FIELD_DECL)
+        {
+          HOST_WIDE_INT fieldbit = int_bit_position (field);
+          HOST_WIDE_INT fieldbyte;
+          fieldbyte = (fieldbit + BITS_PER_UNIT - 1)
+            / BITS_PER_UNIT;
+          if ((fieldbyte % UNITS_PER_WORD) == 0)
+            byteoff = 0;
+        }
+    }
+
+  return (int) byteoff;
+}
+
+/* Return the number of explicit IBPs before DPB, or -1 for IDPB.
+   Keep the metadata-dependent PRE_INC output decision in one place. */
+static int
+pdp10_qi_preinc_store_fixup_v15 (rtx mem)
+{
+  HOST_WIDE_INT off;
+  int unsignedp;
+  if (!pdp10_qi_mem_logical_offset (mem, &off, &unsignedp))
+    return -1;
+  if (MEM_OFFSET (mem) && GET_CODE (MEM_OFFSET (mem)) == CONST_INT
+      && INTVAL (MEM_OFFSET (mem)) < 0)
+    return UNITS_PER_WORD;
+  if (off == 6 || off == 9)
+    return off == 6 ? 2 : 5;
+  return -1;
+}
+
+/* Return the number of IBPs in the unsigned register-addressed load
+   sequence, or -1 when that sequence is not selected. Scalar field
+   reconstruction has priority and is tested by the caller. */
+static int
+pdp10_qi_load_fixup_v15 (rtx mem)
+{
+  tree expr = MEM_EXPR (mem);
+  pdp10_word36 bitpos;
+  HOST_WIDE_INT off;
+  int unsignedp;
+  if (GET_MODE (mem) != QImode || !REG_P (XEXP (mem, 0)) || !expr)
+    return -1;
+  if (TREE_CODE (expr) == COMPONENT_REF
+      && TREE_CODE (TREE_TYPE (expr)) == ARRAY_TYPE
+      && pdp10_output_qi_tree_bitpos (expr, &bitpos)
+      && bitpos % BITS_PER_WORD != 0)
+    return (int) ((bitpos % BITS_PER_WORD) / BITS_PER_UNIT);
+  if (!pdp10_qi_mem_logical_offset (mem, &off, &unsignedp))
+    return -1;
+  off %= UNITS_PER_WORD;
+  if (off < 0)
+    off += UNITS_PER_WORD;
+  return off ? (int) off : -1;
+}
+
 /* QI loads and stores through an AC-held or core-held pointer,
    including the explicit component forms above.  Other metadata
    forms remain excluded.  A core-held pointer is a
@@ -2443,6 +2562,35 @@ pdp10_pdp6_byte_ticks_v6 (rtx operand, int sign, int store)
   if (!sign && pos >= 0)
     return PDP6_HALF_LOAD_AC + PDP6_TLO
       + pdp10_pdp6_rebuilt_byte_ticks_v13 (9, pos, store);
+  /* These paths depend on a pre-existing runtime byte pointer, not
+     necessarily a nine-bit selector. Use full-width finite-domain
+     envelopes rather than the nine-bit direct-pointer price. */
+  if (store && GET_CODE (address) == PRE_INC
+      && REG_P (XEXP (address, 0)) && MEM_EXPR (operand))
+    {
+      int n = pdp10_qi_preinc_store_fixup_v15 (operand);
+      return n < 0 ? PDP6_IDPB_ACPTR_ALL_V15
+        : n * PDP6_IBP_AC_BOUND_V15 + PDP6_DPB_ACPTR_ALL_V15;
+    }
+  if (!sign && !store && REG_P (address))
+    {
+      int n = pdp10_qi_load_fixup_v15 (operand);
+      if (n >= 0)
+        return PDP6_MOVE_AC + n * PDP6_IBP_AC_BOUND_V15
+          + PDP6_LDB_ACPTR_ALL_V15;
+    }
+  if (store && REG_P (address) && MEM_EXPR (operand)
+      && TREE_CODE (MEM_EXPR (operand)) == COMPONENT_REF
+      && TREE_CODE (TREE_TYPE (MEM_EXPR (operand))) == ARRAY_TYPE)
+    {
+      HOST_WIDE_INT off;
+      int unsignedp;
+      /* Array COMPONENT_REFs bypass the history-dependent DPB branch. */
+      if (pdp10_qi_mem_logical_offset (operand, &off, &unsignedp))
+        return PDP6_MOVE_AC
+          + pdp10_qi_store_fixup_v15 (operand, off) * PDP6_IBP_AC_BOUND_V15
+          + PDP6_DPB_ACPTR_ALL_V15;
+    }
   if (MEM_EXPR (operand) || MEM_SCALAR_P (operand)
       || MEM_ALIGN (operand) >= BITS_PER_WORD)
     return -1;
@@ -9060,35 +9208,6 @@ pdp10_output_load_unsigned_byte (insn, operands)
         }
 
       if (GET_MODE (operands[1]) == QImode
-          && REG_P (addr)
-          && MEM_EXPR (operands[1]) != 0
-          && TREE_CODE (MEM_EXPR (operands[1])) == COMPONENT_REF
-          && TREE_CODE (TREE_TYPE (MEM_EXPR (operands[1]))) == ARRAY_TYPE)
-        {
-          pdp10_word36 bitpos;
-
-          if (pdp10_output_qi_tree_bitpos (MEM_EXPR (operands[1]), &bitpos)
-              && (bitpos % BITS_PER_WORD) != 0)
-            {
-              HOST_WIDE_INT byteoff;
-              HOST_WIDE_INT i;
-              rtx ops[3];
-              rtx scratch = gen_rtx_REG (SImode, 0);
-
-              byteoff = (HOST_WIDE_INT)
-                ((bitpos % BITS_PER_WORD) / BITS_PER_UNIT);
-              ops[0] = operands[0];
-              ops[1] = scratch;
-              ops[2] = addr;
-              output_asm_insn ("move %1,%2", ops);
-              for (i = 0; i < byteoff; i++)
-                output_asm_insn ("ibp %1", ops);
-              output_asm_insn ("ldb %0,%1", ops);
-              return "";
-            }
-        }
-
-      if (GET_MODE (operands[1]) == QImode
           && MEM_EXPR (operands[1]) != 0
           && TREE_CODE (MEM_EXPR (operands[1])) == COMPONENT_REF
           && TREE_CODE (TREE_TYPE (MEM_EXPR (operands[1]))) != ARRAY_TYPE)
@@ -9104,37 +9223,22 @@ pdp10_output_load_unsigned_byte (insn, operands)
             }
         }
 
-      if (GET_MODE (operands[1]) == QImode
-          && REG_P (addr)
-          && MEM_EXPR (operands[1]) != 0)
-        {
-          HOST_WIDE_INT logicaloff;
-          int unsignedp;
-
-          if (pdp10_qi_mem_logical_offset (operands[1], &logicaloff, &unsignedp))
-            {
-              HOST_WIDE_INT byteoff = logicaloff % UNITS_PER_WORD;
-              HOST_WIDE_INT i;
-
-              (void) unsignedp;
-              if (byteoff < 0)
-                byteoff += UNITS_PER_WORD;
-              if (byteoff != 0)
-                {
-                  rtx ops[3];
-                  rtx scratch = gen_rtx_REG (SImode, 0);
-
-                  ops[0] = operands[0];
-                  ops[1] = scratch;
-                  ops[2] = addr;
-                  output_asm_insn ("move %1,%2", ops);
-                  for (i = 0; i < byteoff; i++)
-                    output_asm_insn ("ibp %1", ops);
-                  output_asm_insn ("ldb %0,%1", ops);
-                  return "";
-                }
-            }
-        }
+      {
+        int n = pdp10_qi_load_fixup_v15 (operands[1]);
+        if (n >= 0)
+          {
+            int i;
+            rtx ops[3];
+            ops[0] = operands[0];
+            ops[1] = gen_rtx_REG (SImode, 0);
+            ops[2] = addr;
+            output_asm_insn ("move %1,%2", ops);
+            for (i = 0; i < n; i++)
+              output_asm_insn ("ibp %1", ops);
+            output_asm_insn ("ldb %0,%1", ops);
+            return "";
+          }
+      }
 
       if (pos == -1
           && MEM_ALIGN (operands[1]) >= BITS_PER_WORD
@@ -9251,31 +9355,16 @@ pdp10_output_store_byte (insn, operands)
           && REG_P (XEXP (XEXP (operands[0], 0), 0)))
         {
           rtx ops[2];
-          HOST_WIDE_INT logicaloff;
-          int unsignedp;
+          int i, n = pdp10_qi_preinc_store_fixup_v15 (operands[0]);
 
           ops[0] = XEXP (XEXP (operands[0], 0), 0);
           ops[1] = operands[1];
-
-          if (pdp10_qi_mem_logical_offset (operands[0], &logicaloff, &unsignedp))
+          if (n >= 0)
             {
-              int i, n;
-              (void) unsignedp;
-              n = -1;
-              if (MEM_OFFSET (operands[0]) != 0
-                  && GET_CODE (MEM_OFFSET (operands[0])) == CONST_INT
-                  && INTVAL (MEM_OFFSET (operands[0])) < 0)
-                n = UNITS_PER_WORD;
-              else if (logicaloff == 6 || logicaloff == 9)
-                n = (logicaloff == 6) ? 2 : 5;
-
-              if (n >= 0)
-                {
-                  for (i = 0; i < n; i++)
-                    output_asm_insn ("ibp %0", ops);
-                  output_asm_insn ("dpb %1,%0", ops);
-                  return "";
-                }
+              for (i = 0; i < n; i++)
+                output_asm_insn ("ibp %0", ops);
+              output_asm_insn ("dpb %1,%0", ops);
+              return "";
             }
 
           output_asm_insn ("idpb %1,%0", ops);
@@ -9409,87 +9498,16 @@ pdp10_output_store_byte (insn, operands)
           if (pdp10_qi_mem_logical_offset (operands[0], &logicaloff, &unsignedp))
             {
               rtx ops[2];
-              HOST_WIDE_INT wordoff;
               HOST_WIDE_INT byteoff;
-              HOST_WIDE_INT corr;
               HOST_WIDE_INT i;
               rtx scratch = gen_rtx_REG (SImode, 0);
 
               (void) unsignedp;
-              wordoff = logicaloff / UNITS_PER_WORD;
-              byteoff = logicaloff % UNITS_PER_WORD;
-              if (byteoff < 0)
-                {
-                  byteoff += UNITS_PER_WORD;
-                  wordoff -= 1;
-                }
-
-              /* Dynamic stores to a local 9-bit array field can reach final
-                 with MEM_EXPR naming only the array FIELD_DECL while the REG
-                 address was already built by the expander as the exact
-                 element byte pointer.  In that shape an additional in-word
-                 correction stores field[i] into field[i + byteoff].  */
-              if (MEM_EXPR (operands[0]) != 0
-                  && MEM_OFFSET (operands[0]) == 0
-                  && TREE_CODE (MEM_EXPR (operands[0])) == COMPONENT_REF
-                  && TREE_CODE (TREE_TYPE (MEM_EXPR (operands[0]))) == ARRAY_TYPE)
-                {
-                  pdp10_word36 exprbit;
-
-                  /* Only suppress the logical in-word offset when the array
-                     field itself starts on a word boundary.  If it starts
-                     after an earlier packed field, such as short h; char
-                     data[], the register address may still be a byte pointer
-                     to byte zero of the containing word and needs the field
-                     byte displacement.  */
-                  if (pdp10_output_qi_tree_bitpos (MEM_EXPR (operands[0]),
-                                                   &exprbit)
-                      && (exprbit % BITS_PER_WORD) == 0)
-                    byteoff = 0;
-                }
-
-              /* Late reload can leave stores into a 9-bit array field
-                 whose field starts exactly on a PDP-10 word boundary with a
-                 REG address that is already an adjusted byte pointer to the
-                 target element.  A typical form is src.b[1]/src.b[2] in a
-                 structure whose preceding SImode member ends at the previous
-                 word.  MEM_OFFSET is then negative because GCC describes the
-                 element relative to the field base, but the REG already carries
-                 the needed IBP/address adjustment.  In that specific shape do
-                 not add more IBPs.  Do not apply this to fields that start in
-                 the middle of a word, such as q[5] followed by uq[0]: those
-                 still need the normal in-word byte offset.  */
-              if (MEM_OFFSET (operands[0]) != 0
-                  && GET_CODE (MEM_OFFSET (operands[0])) == CONST_INT
-                  && INTVAL (MEM_OFFSET (operands[0])) < 0
-                  && MEM_EXPR (operands[0]) != 0)
-                {
-                  tree expr = MEM_EXPR (operands[0]);
-                  tree field = NULL_TREE;
-
-                  if (TREE_CODE (expr) == COMPONENT_REF)
-                    field = TREE_OPERAND (expr, 1);
-                  else if (TREE_CODE (expr) == ARRAY_REF
-                           && TREE_CODE (TREE_OPERAND (expr, 0)) == COMPONENT_REF)
-                    field = TREE_OPERAND (TREE_OPERAND (expr, 0), 1);
-
-                  if (field != NULL_TREE
-                      && TREE_CODE (field) == FIELD_DECL)
-                    {
-                      HOST_WIDE_INT fieldbit = int_bit_position (field);
-                      HOST_WIDE_INT fieldbyte;
-                      fieldbyte = (fieldbit + BITS_PER_UNIT - 1)
-                        / BITS_PER_UNIT;
-                      if ((fieldbyte % UNITS_PER_WORD) == 0)
-                        byteoff = 0;
-                    }
-                }
+              byteoff = pdp10_qi_store_fixup_v15 (operands[0], logicaloff);
 
               /* Here the REG address has already been forced to the
                  containing PDP-10 word by the generic address expander.  Use
                  MEM_EXPR/MEM_OFFSET only to choose the in-word byte. */
-              (void) wordoff;
-              (void) corr;
               ops[0] = scratch;
               ops[1] = XEXP (operands[0], 0);
               output_asm_insn ("move %0,%1", ops);
