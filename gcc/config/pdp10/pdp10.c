@@ -2536,6 +2536,47 @@ pdp10_qi_load_fixup_v15 (rtx mem)
   return off ? (int) off : -1;
 }
 
+/* Recover the bit position used by the late history-dependent DPB.
+   The register-history walk supplies the word adjustment separately.
+   Array COMPONENT_REFs deliberately bypass this output path. */
+static int
+pdp10_qi_history_bitpos_v16 (rtx mem, pdp10_word36 *bitpos)
+{
+  tree expr = MEM_EXPR (mem);
+  if (!expr
+      || (TREE_CODE (expr) == COMPONENT_REF
+          && TREE_CODE (TREE_TYPE (expr)) == ARRAY_TYPE)
+      || !pdp10_output_qi_tree_bitpos (expr, bitpos)
+      || *bitpos % BITS_PER_UNIT != 0)
+    return 0;
+  if (MEM_OFFSET (mem) && GET_CODE (MEM_OFFSET (mem)) == CONST_INT)
+    *bitpos += (pdp10_word36) INTVAL (MEM_OFFSET (mem)) * BITS_PER_UNIT;
+  return *bitpos % BITS_PER_UNIT == 0;
+}
+
+/* Early RTL has no reliable hard-register history. Price the larger
+   of the two possible final output paths instead of guessing which
+   one reload selects. Both use the same local addressing assumptions
+   as the existing literal and runtime byte estimates. */
+static int
+pdp10_pdp6_qi_reg_store_ticks_v16 (rtx mem)
+{
+  HOST_WIDE_INT off;
+  int unsignedp, ticks = PDP6_DPB_ACPTR_ALL_V15;
+  pdp10_word36 bitpos;
+  if (pdp10_qi_mem_logical_offset (mem, &off, &unsignedp))
+    ticks += PDP6_MOVE_AC
+      + pdp10_qi_store_fixup_v15 (mem, off) * PDP6_IBP_AC_BOUND_V15;
+  if (pdp10_qi_history_bitpos_v16 (mem, &bitpos))
+    {
+      int pos = (int) (bitpos % BITS_PER_WORD);
+      int literal = pdp10_pdp6_literal_byte_ticks_v13 (9, pos, 1, 1);
+      if (literal > ticks)
+        ticks = literal;
+    }
+  return ticks;
+}
+
 /* QI loads and stores through an AC-held or core-held pointer,
    including the explicit component forms above.  Other metadata
    forms remain excluded.  A core-held pointer is a
@@ -2579,18 +2620,8 @@ pdp10_pdp6_byte_ticks_v6 (rtx operand, int sign, int store)
         return PDP6_MOVE_AC + n * PDP6_IBP_AC_BOUND_V15
           + PDP6_LDB_ACPTR_ALL_V15;
     }
-  if (store && REG_P (address) && MEM_EXPR (operand)
-      && TREE_CODE (MEM_EXPR (operand)) == COMPONENT_REF
-      && TREE_CODE (TREE_TYPE (MEM_EXPR (operand))) == ARRAY_TYPE)
-    {
-      HOST_WIDE_INT off;
-      int unsignedp;
-      /* Array COMPONENT_REFs bypass the history-dependent DPB branch. */
-      if (pdp10_qi_mem_logical_offset (operand, &off, &unsignedp))
-        return PDP6_MOVE_AC
-          + pdp10_qi_store_fixup_v15 (operand, off) * PDP6_IBP_AC_BOUND_V15
-          + PDP6_DPB_ACPTR_ALL_V15;
-    }
+  if (store && REG_P (address) && MEM_EXPR (operand))
+    return pdp10_pdp6_qi_reg_store_ticks_v16 (operand);
   if (MEM_EXPR (operand) || MEM_SCALAR_P (operand)
       || MEM_ALIGN (operand) >= BITS_PER_WORD)
     return -1;
@@ -9432,42 +9463,7 @@ pdp10_output_store_byte (insn, operands)
               if (pdp10_reg_byte_pointer_word_offset_p
                     (XEXP (operands[0], 0), insn, &reg_wordoff))
                 {
-                  int have_bitpos;
-
-                  have_bitpos = pdp10_output_qi_tree_bitpos
-                    (MEM_EXPR (operands[0]), &bitpos);
-
-                  if (have_bitpos
-                      && (bitpos % BITS_PER_UNIT) == 0)
-                    {
-                      if (MEM_OFFSET (operands[0]) != 0
-                          && GET_CODE (MEM_OFFSET (operands[0])) == CONST_INT)
-                        bitpos += ((pdp10_word36)
-                                   INTVAL (MEM_OFFSET (operands[0]))
-                                   * BITS_PER_UNIT);
-                    }
-                  else if (MEM_OFFSET (operands[0]) != 0
-                           && GET_CODE (MEM_OFFSET (operands[0])) == CONST_INT
-                           && INTVAL (MEM_OFFSET (operands[0])) < 0
-                           && TREE_CODE (MEM_EXPR (operands[0])) == COMPONENT_REF
-                           && TREE_CODE (TREE_TYPE (MEM_EXPR (operands[0])))
-                              == ARRAY_TYPE)
-                    {
-                      /* Some late local struct-array stores keep only the
-                         array FIELD_DECL in MEM_EXPR and carry the actual byte
-                         index split between the byte-pointer register's folded
-                         adjustment and a negative MEM_OFFSET.  In that shape,
-                         the target byte index from the object base is the
-                         folded adjustment minus MEM_OFFSET.  */
-                      bitpos = ((pdp10_word36) reg_wordoff
-                                - (pdp10_word36) INTVAL (MEM_OFFSET
-                                                         (operands[0])))
-                        * BITS_PER_UNIT;
-                      have_bitpos = 1;
-                    }
-
-                  if (have_bitpos
-                      && (bitpos % BITS_PER_UNIT) == 0)
+                  if (pdp10_qi_history_bitpos_v16 (operands[0], &bitpos))
                     {
                       HOST_WIDE_INT wordoff;
                       HOST_WIDE_INT inword;
