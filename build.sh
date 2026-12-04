@@ -513,6 +513,8 @@ if [ "$TARGET" = pdp10-dec-none ]; then
     test -s "$GCC_EXEC_DIR/raw72/libgcc.a"
     sh "$FREESTANDING_SRC/build-raw72-libc-v39.sh" "$P10C_INSTALL_STAGE" \
         "$GCC_EXEC_DIR/raw72/freestanding"
+    sh "$FREESTANDING_SRC/build-raw72-optional-v46.sh" "$FREESTANDING_COMMON" \
+        "$GCC_EXEC_DIR/raw72/freestanding"
 fi
 install -d "$FREESTANDING_INCLUDE"
 install -m 644 "$P10C_INSTALL_STAGE"/libp10stdio*.a \
