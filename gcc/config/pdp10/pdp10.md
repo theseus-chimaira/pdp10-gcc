@@ -5869,6 +5869,30 @@
                       (const_int 1)
                       (const_int 11)))])
 
+;; The raw-72 library converts the entire unsigned magnitude directly,
+;; avoiding the generic signed conversion and floating rescale sequence.
+(define_expand "floatunsdisf2"
+  [(set (match_operand:SF 0 "register_operand" "")
+        (unsigned_float:SF (match_operand:DI 1 "reg_or_mem_operand" "")))]
+  "!TARGET_71BIT && !TARGET_EXTENDED"
+  {
+    emit_library_call_value (gen_rtx_SYMBOL_REF (Pmode, "__floatundisf"),
+                             operands[0], LCT_NORMAL, SFmode, 1,
+                             operands[1], DImode);
+    DONE;
+  })
+
+(define_expand "floatunsdidf2"
+  [(set (match_operand:DF 0 "register_operand" "")
+        (unsigned_float:DF (match_operand:DI 1 "reg_or_mem_operand" "")))]
+  "!TARGET_71BIT && !TARGET_EXTENDED && !TARGET_GFLOAT"
+  {
+    emit_library_call_value (gen_rtx_SYMBOL_REF (Pmode, "__floatundidf"),
+                             operands[0], LCT_NORMAL, DFmode, 1,
+                             operands[1], DImode);
+    DONE;
+  })
+
 ; (define_insn "floatdisf2" ...)
 
 (define_insn "floatunsqidf2"
