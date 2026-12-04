@@ -34,28 +34,6 @@ union df_words {
 double __adddf3(double, double);
 double __subdf3(double, double);
 
-static void
-pair_rshift1(struct u72_pair *p)
-{
-    uword_t carry;
-    carry = p->hi & 1U;
-    p->hi >>= 1;
-    p->lo >>= 1;
-    if (carry)
-        p->lo |= DF_SIGN;
-}
-
-static void
-pair_lshift1(struct u72_pair *p)
-{
-    uword_t carry;
-    carry = (p->lo & DF_SIGN) != 0;
-    p->lo <<= 1;
-    p->hi <<= 1;
-    if (carry)
-        p->hi |= 1U;
-}
-
 static int
 pair_cmp(const struct u72_pair *a, const struct u72_pair *b)
 {
@@ -94,22 +72,6 @@ pair_sub(struct u72_pair *a, const struct u72_pair *b)
         a->hi -= 1U;
 }
 
-static void
-negate_df(uword_t *hi, uword_t *lo)
-{
-    *hi = ~*hi;
-    *lo = ~*lo;
-    *lo &= DF_LOW35;
-    *lo += 1U;
-    if (*lo & DF_SIGN) {
-        *lo &= DF_LOW35;
-        *hi += 1U;
-    } else {
-        *lo &= DF_LOW35;
-    }
-    *lo |= DF_SIGN;
-}
-
 static int
 decode_df(double d, struct u72_pair *m, int *exp)
 {
@@ -118,7 +80,6 @@ decode_df(double d, struct u72_pair *m, int *exp)
     uword_t lo;
     uword_t mh;
     int sign;
-    int i;
 
     u.d = d;
     hi = u.w[0];
@@ -146,85 +107,83 @@ decode_df(double d, struct u72_pair *m, int *exp)
     }
     *exp = (int)((hi >> 27) & 0377U);
     mh = hi & DF_FRAC27;
-    m->hi = mh >> 1;
-    m->lo = lo;
-    if (mh & 1U)
-        m->lo |= DF_SIGN;
-    for (i = 0; i < 8; ++i)
-        pair_lshift1(m);
+    /* The 62-bit magnitude has eight guard bits appended.  Pack
+       directly instead of shifting the pair eight times. */
+    m->hi = (mh << 7) | (lo >> 28);
+    m->lo = lo << 8;
     return sign ? -1 : 1;
 }
 
 static void
 align_right(struct u72_pair *m, int count)
 {
-    int sticky;
-    sticky = 0;
-    if (count > 71) {
-        if (m->hi != 0 || m->lo != 0)
-            m->lo = 1U;
+    uword_t hi = m->hi;
+    uword_t lo = m->lo;
+    uword_t lost;
+
+    /* A nonzero discarded suffix contributes one sticky bit.  Split
+       at the physical word boundary; never shift a word by 36. */
+    if (count >= 72) {
         m->hi = 0;
-        return;
+        m->lo = (hi | lo) != 0;
+    } else if (count >= 36) {
+        count -= 36;
+        m->hi = 0;
+        m->lo = hi >> count;
+        lost = lo | (hi ^ (m->lo << count));
+        m->lo |= lost != 0;
+    } else if (count > 0) {
+        m->hi = hi >> count;
+        lost = lo ^ ((lo >> count) << count);
+        m->lo = (lo >> count) | (hi << (36 - count));
+        m->lo |= lost != 0;
     }
-    while (count-- > 0) {
-        if (m->lo & 1U)
-            sticky = 1;
-        pair_rshift1(m);
-    }
-    if (sticky)
-        m->lo |= 1U;
 }
 
 static double
-encode_df(struct u72_pair m, int exp, int sign)
+encode_df(uword_t hi, uword_t lo, int exp, int sign)
 {
     union df_words u;
-    uword_t rem;
-    uword_t lsb;
-    uword_t mh;
-    uword_t ml;
-    int i;
+    uword_t rem, mh, ml;
 
-    if (m.hi == 0 && m.lo == 0) {
-        u.w[0] = 0;
-        u.w[1] = 0;
+    if ((hi | lo) == 0) {
+        u.w[0] = u.w[1] = 0;
         return u.d;
     }
 
-    while ((m.hi & DF_CARRY_BIT) != 0) {
-        pair_rshift1(&m);
+    /* The sum of two 70-bit magnitudes has at most 71 bits. */
+    if (hi & DF_CARRY_BIT) {
+        lo = (lo >> 1) | (hi << 35);
+        hi >>= 1;
         ++exp;
     }
-    while ((m.hi & DF_NORM_BIT) == 0) {
-        pair_lshift1(&m);
+    while (!(hi & DF_NORM_BIT)) {
+        hi = (hi << 1) | (lo >> 35);
+        lo <<= 1;
         --exp;
     }
 
-    rem = m.lo & DF_GUARD_MASK;
-    lsb = (m.lo >> 8) & 1U;
-    if (rem > DF_GUARD_HALF || (rem == DF_GUARD_HALF && lsb != 0)) {
-        uword_t old;
-        old = m.lo;
-        m.lo += 0400U;
-        if (m.lo < old)
-            m.hi += 1U;
-        if (m.hi & DF_CARRY_BIT) {
-            pair_rshift1(&m);
+    rem = lo & DF_GUARD_MASK;
+    if (rem > DF_GUARD_HALF || (rem == DF_GUARD_HALF && (lo & 0400U))) {
+        lo += 0400U;
+        if (lo < 0400U)
+            ++hi;
+        if (hi & DF_CARRY_BIT) {
+            lo = (lo >> 1) | (hi << 35);
+            hi >>= 1;
             ++exp;
         }
     }
 
-    for (i = 0; i < 8; ++i)
-        pair_rshift1(&m);
-
-    mh = (m.hi << 1) & DF_FRAC27;
-    if (m.lo & DF_SIGN)
-        mh |= 1U;
-    ml = m.lo & DF_LOW35;
-    u.w[0] = ((uword_t)(exp & 0377) << 27) | mh;
+    mh = (hi >> 7) & DF_FRAC27;
+    ml = ((hi << 28) | (lo >> 8)) & DF_LOW35;
+    mh |= (uword_t)(exp & 0377) << 27;
+    if (sign) {
+        mh = ~mh + (ml == 0);
+        ml = (-ml & DF_LOW35) | DF_SIGN;
+    }
+    u.w[0] = mh;
     u.w[1] = ml;
-    if (sign)
-        negate_df(&u.w[0], &u.w[1]);
     return u.d;
 }
 
@@ -238,42 +197,45 @@ soft_addsub(double a, double b, int subtract)
     int sa;
     int sb;
     int cmp;
+    struct u72_pair *result;
+    int exp, sign;
 
     sa = decode_df(a, &ma, &ea);
     sb = decode_df(b, &mb, &eb);
     if (subtract)
         sb = -sb;
-    if (sa == 0)
-        return encode_df(mb, eb, sb < 0);
-    if (sb == 0)
-        return encode_df(ma, ea, sa < 0);
-
-    if (ea > eb) {
-        align_right(&mb, ea - eb);
-        eb = ea;
-    } else if (eb > ea) {
-        align_right(&ma, eb - ea);
-        ea = eb;
+    if (sa == 0) {
+        result = &mb;
+        exp = eb;
+        sign = sb;
+    } else if (sb == 0) {
+        result = &ma;
+        exp = ea;
+        sign = sa;
+    } else {
+        if (ea > eb)
+            align_right(&mb, ea - eb);
+        else if (eb > ea) {
+            align_right(&ma, eb - ea);
+            ea = eb;
+        }
+        exp = ea;
+        result = &ma;
+        sign = sa;
+        if (sa == sb)
+            pair_add(&ma, &mb);
+        else {
+            cmp = pair_cmp(&ma, &mb);
+            if (cmp >= 0)
+                pair_sub(&ma, &mb);
+            else {
+                pair_sub(&mb, &ma);
+                result = &mb;
+                sign = sb;
+            }
+        }
     }
-
-    if (sa == sb) {
-        pair_add(&ma, &mb);
-        return encode_df(ma, ea, sa < 0);
-    }
-
-    cmp = pair_cmp(&ma, &mb);
-    if (cmp == 0) {
-        union df_words z;
-        z.w[0] = 0;
-        z.w[1] = 0;
-        return z.d;
-    }
-    if (cmp > 0) {
-        pair_sub(&ma, &mb);
-        return encode_df(ma, ea, sa < 0);
-    }
-    pair_sub(&mb, &ma);
-    return encode_df(mb, ea, sb < 0);
+    return encode_df(result->hi, result->lo, exp, sign < 0);
 }
 
 double

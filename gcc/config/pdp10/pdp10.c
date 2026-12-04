@@ -91,7 +91,7 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 #include "pdp10-protos.h"
 #include "pdp6-prices-v26.h"
 #include "pdp6-prices-v34.h"
-#include "pdp6-prices-v42.h"
+#include "pdp6-prices-v43.h"
 #include "pdp6-cost-model-v7.h"
 #include "c-tree.h"
 #include "hash.h"
@@ -2508,11 +2508,11 @@ pdp10_pdp6_softdf_ticks_v42 (rtx x)
     return -1;
   switch (code)
     {
-    case NEG: ticks = PDP6_SOFTDF_NEG_SAMPLE_V42; break;
-    case PLUS: ticks = PDP6_SOFTDF_ADD_SAMPLE_V42; break;
-    case MINUS: ticks = PDP6_SOFTDF_SUB_SAMPLE_V42; break;
-    case MULT: ticks = PDP6_SOFTDF_MUL_SAMPLE_V42; break;
-    case DIV: ticks = PDP6_SOFTDF_DIV_SAMPLE_V42; break;
+    case NEG: ticks = PDP6_SOFTDF_NEG_SAMPLE_V43; break;
+    case PLUS: ticks = PDP6_SOFTDF_ADD_SAMPLE_V43; break;
+    case MINUS: ticks = PDP6_SOFTDF_SUB_SAMPLE_V43; break;
+    case MULT: ticks = PDP6_SOFTDF_MUL_SAMPLE_V43; break;
+    case DIV: ticks = PDP6_SOFTDF_DIV_SAMPLE_V43; break;
     default: return -1;
     }
   a = XEXP (x, 0);
