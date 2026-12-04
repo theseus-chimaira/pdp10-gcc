@@ -3127,6 +3127,55 @@ pdp10_pdp6_unspec_shift_ticks_v24 (rtx x)
   return pdp10_pdp6_raw_shift_ticks_v24 (mode, XVECEXP (x, 0, 1));
 }
 
+/* Price explicit pointer shifts and the single signed-word MUL
+   producing a hardware pair.  Nested cancellation patterns and
+   arbitrary address expressions retain their context-specific policy. */
+static int
+pdp10_pdp6_exception_ticks_v45 (rtx x)
+{
+  int op = XINT (x, 1), ticks;
+  rtx a, b;
+  if (XVECLEN (x, 0) != 2)
+    return -1;
+  a = XVECEXP (x, 0, 0);
+  b = XVECEXP (x, 0, 1);
+  if ((op == UNSPEC_SHIFT || op == UNSPEC_SHIFTRT)
+      && GET_MODE (x) == SImode && REG_P (a)
+      && GET_MODE (a) == SImode && GET_CODE (b) == CONST_INT
+      && CONST_OK_FOR_LETTER_P (INTVAL (b), 'K'))
+    {
+      HOST_WIDE_INT count = INTVAL (b);
+      if (op == UNSPEC_SHIFTRT)
+        count = -count;
+      if (!CONST_OK_FOR_LETTER_P (count, 'K'))
+        return -1;
+      return pdp10_pdp6_raw_shift_ticks_v24 (SImode, GEN_INT (count));
+    }
+  if (op != UNSPEC_MUL71 || GET_MODE (x) != DImode
+      || GET_CODE (a) != SIGN_EXTEND || GET_CODE (b) != SIGN_EXTEND
+      || GET_MODE (a) != DImode || GET_MODE (b) != DImode
+      || !REG_P (XEXP (a, 0)) || GET_MODE (XEXP (a, 0)) != SImode)
+    return -1;
+  b = XEXP (b, 0);
+  if (GET_MODE (b) != SImode && GET_CODE (b) != CONST_INT)
+    return -1;
+  if (GET_CODE (b) == MEM)
+    {
+      ticks = pdp10_pdp6_memory_extra_v7 (b, PDP6_READ_BINARY_V7);
+      if (ticks < 0)
+        return -1;
+      return ticks + PDP6_MUL_CORE + 18 * (PDP6_ADD_EXTRA + PDP6_SUB_EXTRA)
+        + PDP6_MOVE_AC;
+    }
+  ticks = pdp10_pdp6_mul_ticks_v2 (b);
+  if (ticks < 0)
+    return -1;
+  /* The scalar estimate includes a low-word correction and two
+     copies.  The hardware pair needs no correction and at most one
+     input copy.  This is the actual MUL pattern, not C DI multiply. */
+  return ticks - PDP6_MUL_CORRECT - PDP6_MOVE_AC;
+}
+
 /* Ordinary FSC uses the exponent calculation path, not the shift
    loop.  Its sampled normalized-operand price is independent of the
    scale count.  Restrict the estimate to the actual SF instruction
@@ -3529,6 +3578,8 @@ pdp10_speed_cost_v6 (x, outer_code)
       ticks = pdp10_pdp6_conversion_ticks_v28 (x);
       if (ticks < 0)
         ticks = pdp10_pdp6_register_unspec_ticks_v34 (x);
+      if (ticks < 0)
+        ticks = pdp10_pdp6_exception_ticks_v45 (x);
       if (ticks < 0)
         ticks = XINT (x, 1) == UNSPEC_FSC
           ? pdp10_pdp6_fsc_ticks_v26 (x)
