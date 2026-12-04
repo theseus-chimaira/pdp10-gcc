@@ -1863,12 +1863,18 @@ pdp10_pdp6_mul_ticks_v2 (rtx operand)
    sign overhead give an upper estimate within the ordinary model.
    Unsigned DIV/MOD deliberately do not use this function.  */
 static int
+pdp10_pdp6_div_register_ticks_v55 (void)
+{
+  return 3 * PDP6_MOVE_AC + PDP6_ASH35 + PDP6_SETZ_AC
+    + PDP6_CAIN_BOUND + PDP6_DIV_AC + PDP6_DIV_AR_MAX;
+}
+
+static int
 pdp10_pdp6_div_ticks_v2 (rtx operand)
 {
   int setup = 3 * PDP6_MOVE_AC + PDP6_ASH35;
   if (REG_P (operand))
-    return setup + PDP6_SETZ_AC + PDP6_CAIN_BOUND
-      + PDP6_DIV_AC + PDP6_DIV_AR_MAX;
+    return pdp10_pdp6_div_register_ticks_v55 ();
   if (GET_CODE (operand) != CONST_INT || INTVAL (operand) == 0)
     return -1;
   if (INTVAL (operand) == 1)
@@ -3773,8 +3779,11 @@ pdp10_speed_cost_v6 (x, outer_code)
           extra = pdp10_pdp6_memory_extra_v7 (b, PDP6_READ_WORD_V7);
           if (extra < 0)
             return -1;
-          /* divsi3 forces a memory divisor into a register.  */
-          ticks = pdp10_pdp6_div_ticks_v2 (a) + PDP6_LOAD_CORE + extra;
+          /* divsi3 and modsi3 force a memory divisor into a register.
+             Price that register form plus the actual divisor load;
+             the dividend does not determine the divisor form.  */
+          ticks = pdp10_pdp6_div_register_ticks_v55 ()
+            + PDP6_LOAD_CORE + extra;
         }
       else
         ticks = pdp10_pdp6_div_ticks_v2 (b);

@@ -7,7 +7,7 @@ and documentation.
 Generic GCC 3.2 comments for unrelated targets are not repeated here. They are
 upstream historical maintenance notes rather than work specific to this fork.
 
-## Current processor integration boundary (2026-12-04 v54)
+## Current processor integration boundary (2026-12-04 v55)
 
 Physical machines are unavailable. All processor and toolchain acceptance
 uses historical documentation, emulator/model execution and independent
@@ -18,14 +18,16 @@ model prices are not measured hardware timings.
 PDP-6 supported bare-target integration is functionally closed (v48-v50).
 The following seven tasks are required before KA10:
 
-- [ ] Verify and correct signed DIV/MOD memory-divisor cost selection.
-- [ ] Revalidate the source-bound audit after the native DAS commit.
-- [ ] Review remaining exceptional RTL cost fallbacks within supported shapes.
-- [ ] Benchmark shared libc routines against scalar alternatives.
-- [ ] Verify the BLT four-word crossover in modeled ticks and resident words.
-- [ ] Implement and qualify optional native `-mpdp6-float` support,
+- [x] Task A: Verify signed DIV/MOD memory-divisor cost selection;
+  explicit register-divisor estimate, equivalent prices and focused tests
+  complete (v55).
+- [ ] Task B: Revalidate the source-bound audit after the native DAS commit.
+- [ ] Task C: Review remaining exceptional RTL cost fallbacks within supported shapes.
+- [ ] Task D: Benchmark shared libc routines against scalar alternatives.
+- [ ] Task E: Verify the BLT four-word crossover in modeled ticks and resident words.
+- [ ] Task F: Implement and qualify optional native `-mpdp6-float` support,
   retaining portable D-format as the default.
-- [ ] Complete source-based coverage of supported compiler-generated
+- [ ] Task G: Complete source-based coverage of supported compiler-generated
   instruction forms, operand/address classes and runtime/assembler output,
   including the native floating mode. Use finite reviewed inventories,
   model checks and targeted execution tests. Formal verification and
@@ -34,7 +36,8 @@ The following seven tasks are required before KA10:
 Complete the final coverage ledger after native floating support so that
 new forms are included. Reuse existing timing and runtime evidence;
 require explicit classification of disabled and unsupported forms.
-See pdp10-doc/TOOLCHAIN/GCC-PDP6-SOURCE-COVERAGE-20261204-V54.MD.
+Task status: pdp10-doc/TOOLCHAIN/GCC-PDP6-PRE-KA10-TASKS-20261204-V55.MD.
+Coverage: pdp10-doc/TOOLCHAIN/GCC-PDP6-SOURCE-COVERAGE-20261204-V54.MD.
 No new full PDP-6-only sweep; defer the full cross-processor GCC/KCC
 regression until processor integration is complete.
 
