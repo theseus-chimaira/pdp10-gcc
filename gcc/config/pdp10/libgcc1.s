@@ -4,6 +4,13 @@
 #define FUNC(x)		CONCAT1 (UNDERSCORE, x)
 #define L(x)		CONCAT2 (LABEL_PREFIX, x)
 #ifdef PDP10_DOBJ
+/* Every separately assembled member belongs to its selected multilib.
+   The tag is consumed by host DAS, not emitted into target memory. */
+#ifdef __LONG_LONG_72BIT__
+        .abi raw72
+#else
+        .abi native71
+#endif
 #define GLOBAL(x)	.globl x
 #else
 #define GLOBAL(x)	ENTRY x

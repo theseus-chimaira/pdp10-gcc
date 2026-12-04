@@ -7,6 +7,19 @@
 #undef ASM_SPEC
 #define ASM_SPEC "-c"
 
+/* Emit the selected integer representation as assembler metadata even
+   for -S output, which p10run and other tools assemble separately. */
+#undef ASM_FILE_START
+#define ASM_FILE_START(STREAM) \
+  do { \
+    pdp10_build_machine_types (); \
+    fprintf ((STREAM), "\t.abi %s\n", TARGET_71BIT ? "native71" : "raw72"); \
+  } while (0)
+
+/* Check the requested ABI even if no compiler helper is extracted. */
+#undef LINK_SPEC
+#define LINK_SPEC "%{mlong-long-72bit:--integer-abi=72} %{!mlong-long-72bit:--integer-abi=71}"
+
 /* DAS parses ordinary source and inline assembly identically.  Unlike
    GNU as, it has no APP preprocessing mode to enable or disable.  */
 #undef ASM_APP_ON
