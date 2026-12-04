@@ -7,7 +7,7 @@ and documentation.
 Generic GCC 3.2 comments for unrelated targets are not repeated here. They are
 upstream historical maintenance notes rather than work specific to this fork.
 
-## Current processor integration boundary (2026-12-04 v52)
+## Current processor integration boundary (2026-12-04 v54)
 
 Physical machines are unavailable. All processor and toolchain acceptance
 uses historical documentation, emulator/model execution and independent
@@ -16,20 +16,25 @@ are excluded from the project acceptance criteria for every CPU. Nominal
 model prices are not measured hardware timings.
 
 PDP-6 supported bare-target integration is functionally closed (v48-v50).
-The following five targeted tasks are required before KA10:
+The following seven tasks are required before KA10:
 
 - [ ] Verify and correct signed DIV/MOD memory-divisor cost selection.
 - [ ] Revalidate the source-bound audit after the native DAS commit.
 - [ ] Review remaining exceptional RTL cost fallbacks within supported shapes.
 - [ ] Benchmark shared libc routines against scalar alternatives.
 - [ ] Verify the BLT four-word crossover in modeled ticks and resident words.
+- [ ] Implement and qualify optional native `-mpdp6-float` support,
+  retaining portable D-format as the default.
+- [ ] Complete source-based coverage of supported compiler-generated
+  instruction forms, operand/address classes and runtime/assembler output,
+  including the native floating mode. Use finite reviewed inventories,
+  model checks and targeted execution tests. Formal verification and
+  exhaustive enumeration of operand values are excluded.
 
-Source-complete compiler instruction and operand-class coverage is a
-separate finite engineering goal; arbitrary operand enumeration and
-formal compiler-wide proof are outside the current acceptance gate.
-Evaluate optional native PDP-6 floating representation and instruction
-support separately, keeping portable D-format as default. See
-pdp10-doc/TOOLCHAIN/GCC-PDP6-NATIVE-FLOAT-FEASIBILITY-20261204-V53.MD.
+Complete the final coverage ledger after native floating support so that
+new forms are included. Reuse existing timing and runtime evidence;
+require explicit classification of disabled and unsupported forms.
+See pdp10-doc/TOOLCHAIN/GCC-PDP6-SOURCE-COVERAGE-20261204-V54.MD.
 No new full PDP-6-only sweep; defer the full cross-processor GCC/KCC
 regression until processor integration is complete.
 
@@ -287,8 +292,8 @@ regression until processor integration is complete.
   and wider regressions before closing the overall packed-field work.
   KCC's separate packed-aggregate failure is not resolved by this fix.
 
-- [ ] Evaluate and design optional native `-mpdp6-float` support using the
-  Type 166 representation, documented rounding, ABI isolation and
+- [ ] Implement and qualify optional native `-mpdp6-float` support before KA10
+  using the Type 166 representation, documented rounding, ABI isolation and
   targeted emulator oracles. Keep the qualified portable D-format
   default unchanged until native support is independently accepted.
 - [ ] Implement working KA10/PDP-10 floating-point code generation for
@@ -300,9 +305,8 @@ regression until processor integration is complete.
   they are still required.
 - [ ] Implement or deliberately retire PDP-10 string-instruction support.
 - [ ] Implement multi-section function support for the huge code model.
-- [ ] Add an explicit target proof/helper for folding the hand-written
-  label-value call sequence into `PUSHJ`, then enable the currently disabled
-  peephole only when equivalence is guaranteed.
+- [ ] Review the disabled label-value call peephole. Enable folding to `PUSHJ`
+  only with explicit applicability guards and targeted equivalence tests.
 - [ ] Add an extended-addressing implementation for switch table labels and
   entries instead of relying on the current unextended-addressing form.
 - [ ] Decide whether the freestanding target needs exception-unwind support
