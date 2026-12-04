@@ -7,6 +7,28 @@ and documentation.
 Generic GCC 3.2 comments for unrelated targets are not repeated here. They are
 upstream historical maintenance notes rather than work specific to this fork.
 
+## Current processor integration boundary (2026-12-04 v52)
+
+Physical machines are unavailable. All processor and toolchain acceptance
+uses historical documentation, emulator/model execution and independent
+software oracles. Physical-hardware tests, measurements and calibration
+are excluded from the project acceptance criteria for every CPU. Nominal
+model prices are not measured hardware timings.
+
+PDP-6 supported bare-target integration is functionally closed (v48-v50).
+Before KA10, finish the focused signed DIV/MOD memory-divisor cost review
+and revalidate the source-bound audit against the exact host DAS revision
+following v51 consolidation. Review remaining cost fallbacks within the
+supported domain, not arbitrary ISA reachability. Shared libc and BLT
+threshold comparisons are useful optional PDP-6 optimization follow-ups.
+See pdp10-doc/TOOLCHAIN/GCC-PDP6-KA10-TRANSITION-20261204-V52.MD.
+
+- [ ] Focused PDP-6 signed DIV/MOD memory operand cost verification.
+- [ ] Reconcile qualified host DAS source provenance after native DAS changes.
+- [ ] Start KA10 cost integration after those targeted checks.
+- [ ] Defer the full cross-processor GCC/KCC regression sweep until all
+  processor integration stages are complete. No new full PDP-6-only sweep.
+
 ## GCC 4.7 migration
 
 - [ ] Prepare the PDP-10 work for migration from GCC 3.2 to GCC 4.7.
@@ -127,8 +149,9 @@ upstream historical maintenance notes rather than work specific to this fork.
 - [x] Complete existing extended-suite acceptance, repair caller-save
   word offsets, clean-build and install GCC; freeze compiler, tools,
   libraries and matrix inputs. All 27 suites pass staged and installed.
-- [ ] Run a fresh full GCC matrix sweep (92,611 cells, 44 profiles)
-  from the frozen inputs; record all outcomes before further changes.
+- [ ] Run a fresh full GCC matrix sweep after all processor integration
+  stages are complete; select and freeze the then-current matrix. The
+  historical 92,611-cell, 44-profile selection is not a new stage gate.
   Full-matrix admission and inventory/ownership audits already pass.
   General raw Unicode input, huge model, broader extended runtime,
   hosted-library expansion and optimization remain deferred.
@@ -193,8 +216,8 @@ upstream historical maintenance notes rather than work specific to this fork.
 - [ ] Compare GCC `-O2` output against KCC output.
   - Acceptance: GCC `-O2` output runs faster than KCC output for each
     benchmark, or each exception is understood and documented.
-- [ ] Record the exact compiler revisions, flags, assembler, simulator or
-  hardware target, and measurement method used for each comparison.
+- [ ] Record the exact compiler revisions, flags, assembler, emulated target, model and measurement method used
+  for each comparison.
 
 ## Cost model
 
@@ -272,8 +295,9 @@ upstream historical maintenance notes rather than work specific to this fork.
   and wider regressions before closing the overall packed-field work.
   KCC's separate packed-aggregate failure is not resolved by this fix.
 
-- [ ] Implement working PDP-6 floating-point code generation for
-  `-mpdp6-float`.
+- [ ] Decide whether to implement or retire the separate `-mpdp6-float`
+  placeholder. This is not a prerequisite for KA10: the supported
+  D-format/software floating-point path already has v44-v48 evidence.
 - [ ] Implement working KA10/PDP-10 floating-point code generation for
   `-mka10-float`.
 - [ ] Add enough floating-point runtime coverage to implement correct
@@ -309,5 +333,5 @@ upstream historical maintenance notes rather than work specific to this fork.
 - [x] Add focused GCC target regression coverage for ITS `CIRC`.
 
 - [ ] Validate BLT speed and the four-whole-word threshold on PDP-6 using
-  actual instruction timings. Extend the raw-byte regressions to later
+  AAP modeled instruction intervals and independent semantic controls. Extend the raw-byte regressions to later
   processors and additional pointer alignments and overlap conditions.
