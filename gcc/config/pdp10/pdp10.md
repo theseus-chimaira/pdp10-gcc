@@ -4241,8 +4241,10 @@
 		    (match_operand:SI 2 "const_int_operand" "I")]
 		   UNSPEC_DIVDI_BIAS))]
   "!TARGET_71BIT"
-  "jumpge %0,.+4\;jfcl 17,.+1\;addi %Z0,%2\;jcry0 [aoja %0,.+1]"
-  [(set_attr "length" "4")])
+  ;; Keep the carry continuation in the instruction stream.  A literal
+  ;; AOJA's relative target is not the following caller instruction.
+  "jumpge %0,.+6\;jfcl 17,.+1\;addi %Z0,%2\;jcry0 .+2\;jrst .+2\;addi %0,1"
+  [(set_attr "length" "6")])
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; Shifting and Rotating

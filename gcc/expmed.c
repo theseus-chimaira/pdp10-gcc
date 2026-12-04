@@ -3616,7 +3616,8 @@ expand_divmod (rem_flag, code, mode, op0, op1, target, unsignedp)
 		else if (d == -1)
 		  quotient = expand_unop (compute_mode, neg_optab, op0,
 					  tquotient, 0);
-		else if (abs_d == (unsigned HOST_WIDE_INT) 1 << (size - 1))
+		else if (size <= HOST_BITS_PER_WIDE_INT
+			 && abs_d == (unsigned HOST_WIDE_INT) 1 << (size - 1))
 		  {
 		    /* This case is not handled correctly below.  */
 		    quotient = emit_store_flag (tquotient, EQ, op0, op1,
@@ -3672,6 +3673,12 @@ expand_divmod (rem_flag, code, mode, op0, op1, target, unsignedp)
 						 build_int_2 (lgup, 0),
 						 tquotient, 0);
 		      }
+
+		    /* Neither sequence is available on some targets (e.g. a
+		       wide mode without a compare or add pattern).  Fall back
+		       to the ordinary division expansion before using QUOTIENT.  */
+		    if (!quotient)
+		      goto fail1;
 
 		    /* We have computed OP0 / abs(OP1).  If OP1 is negative, negate
 		       the quotient.  */
