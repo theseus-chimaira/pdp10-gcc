@@ -9,6 +9,8 @@
 #
 # objext
 # LIB1ASMFUNCS
+# LIB1ASMFUNCS_EXCLUDE (multilib-directory/member pairs)
+# LIB1ASM_DEPS
 # LIB1ASM_CFLAGS
 # LIB2ASM_CFLAGS
 # LIB2FUNCS_1
@@ -78,9 +80,12 @@ for name in $LIB1ASMFUNCS; do
   for ml in $MULTILIBS; do
     dir=`echo ${ml} | sed -e 's/;.*$//' -e 's/=/$(EQ)/g'`
     flags=`echo ${ml} | sed -e 's/^[^;]*;//' -e 's/@/ -/g'`;
+    case " $LIB1ASMFUNCS_EXCLUDE " in
+      *" $dir/$name "*) continue ;;
+    esac
     out="libgcc/${dir}/${name}${objext}"
 
-    echo ${out}: stmp-dirs '$(srcdir)/config/$(LIB1ASMSRC)'
+    echo ${out}: stmp-dirs '$(srcdir)/config/$(LIB1ASMSRC)' $LIB1ASM_DEPS
     echo "	$libgcc1_compile" $flags -DL$name -xassembler-with-cpp \
 	  -c '$(srcdir)/config/$(LIB1ASMSRC)' -o $out
 
@@ -262,6 +267,10 @@ for ml in $MULTILIBS; do
   libgcc_objs=""
   libgcc_eh_objs=""
   for o in $libgcc1_objs; do
+    name=${o%$objext}
+    case " $LIB1ASMFUNCS_EXCLUDE " in
+      *" $dir/$name "*) continue ;;
+    esac
     libgcc_objs="$libgcc_objs libgcc/${dir}/$o"
   done
   for o in $libgcc2_objs; do

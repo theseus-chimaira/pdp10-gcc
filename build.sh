@@ -388,9 +388,17 @@ fi
 
 if [ -f Makefile ] && [ -f config.status ] && \
    [ -f gcc/Makefile ] && [ -f libiberty/Makefile ]; then
+	# Existing single-ABI bare build trees need a fresh configuration.
+	if [ "$TARGET" = pdp10-dec-none ] &&
+	   sed -n '/^s-mlib:/,/^$/p' gcc/Makefile | grep -q 'if test no = yes'; then
+	    echo 'error: existing GCC build disables multilib; use a fresh build directory' >&2
+	    exit 1
+	fi
 	echo "==> configure: existing complete build tree; skipping top-level configure"
 else
 	echo "==> configure"
+	MULTILIB_CONFIG=--disable-multilib
+	if [ "$TARGET" = pdp10-dec-none ]; then MULTILIB_CONFIG=--enable-multilib; fi
 	CC="$HOSTCC" CFLAGS="$HOSTCFLAGS" "$SRC/configure" $CONFIGURE_HOST \
 		--target="$TARGET" \
 		--prefix="$PREFIX" \
@@ -399,7 +407,7 @@ else
 		--disable-nls \
 		--without-headers \
 		--disable-shared \
-		--disable-multilib
+		"$MULTILIB_CONFIG"
 fi
 
 make_gcc_args () {
@@ -456,7 +464,8 @@ GCC_EXEC_DIR="$GCC_STAGE/lib/gcc-lib/$TARGET/3.2"
 ln -sf "$AS" "$GCC_EXEC_DIR/as"
 ln -sf "$AS" "$GCC_STAGE/$TARGET/bin/as"
 mkdir -p "$GCC_STAGE/share/gcc-pdp10/config/pdp10"
-install -m 644 "$SRC/gcc/config/pdp10/libgcc1.s" "$GCC_STAGE/share/gcc-pdp10/config/pdp10/"
+install -m 644 "$SRC/gcc/config/pdp10/libgcc1.s" \
+    "$SRC/gcc/config/pdp10/"pdp10-raw72-*.s "$GCC_STAGE/share/gcc-pdp10/config/pdp10/"
 test -x "$GCC_STAGE/bin/$TARGET-gcc"
 test -x "$GCC_EXEC_DIR/cc1"
 
@@ -500,6 +509,11 @@ if [ -d "$PREFIX/lib/kcc/freestanding" ]; then
     set -- "$@" "$GCC_STAGE/lib/kcc/freestanding"
 fi
 sh "$FREESTANDING_COMMON/install-core-v3.sh" "$P10C_INSTALL_STAGE" "$@"
+if [ "$TARGET" = pdp10-dec-none ]; then
+    test -s "$GCC_EXEC_DIR/raw72/libgcc.a"
+    sh "$FREESTANDING_SRC/build-raw72-libc-v39.sh" "$P10C_INSTALL_STAGE" \
+        "$GCC_EXEC_DIR/raw72/freestanding"
+fi
 install -d "$FREESTANDING_INCLUDE"
 install -m 644 "$P10C_INSTALL_STAGE"/libp10stdio*.a \
     "$P10C_INSTALL_STAGE"/p10stdio-*.s \

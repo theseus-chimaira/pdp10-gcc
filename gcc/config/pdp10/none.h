@@ -23,6 +23,9 @@
 
 #define LINK_LIBGCC_SPECIAL 1
 
+/* Never fall back to the native archive for an explicitly raw ABI. */
+#define PDP10_STRICT_RAW72_LIBGCC 1
+
 #undef STARTFILE_SPEC
 #define STARTFILE_SPEC ""
 

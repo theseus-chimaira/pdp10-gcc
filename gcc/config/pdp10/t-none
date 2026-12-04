@@ -5,8 +5,13 @@
 # no real dynamic loader, and PDP-6/166-safe code should run upward on
 # later PDP-10-class machines.
 
-TARGET_LIBGCC2_CFLAGS = -fomit-frame-pointer -DUNDERSCORE=__ -Dinhibit_libc -march=base -mtune=166 -munextended -mno-string -mlong-long-71bit
+TARGET_LIBGCC2_CFLAGS = -fomit-frame-pointer -DUNDERSCORE=__ -Dinhibit_libc -march=base -mtune=166 -munextended -mno-string
 LIBGCC2_DEBUG_CFLAGS = -g0
+
+# Default long long uses the native 36+35 representation.  The raw ABI
+# needs a separate archive; no CPU-specific variants are required here.
+MULTILIB_OPTIONS = mlong-long-72bit
+MULTILIB_DIRNAMES = raw72
 
 # PDP-10-specific SF/DF conversions and comparisons are supplied by
 # libgcc1.s.  The 71-bit signed and unsigned DImode <-> SF/DF paths
@@ -49,6 +54,15 @@ LIB1ASMSRC = pdp10/libgcc1.s
 LIB1ASMFUNCS = _main _divdi3 _udivsi3 _umodsi3 _fixsfsi _fixunssfsi _fixunssfdi _fixsfdi _fixdfsi _fixunsdfdi _fixdfdi \
 	_floatsisf _floatsidf _floatunssisf _floatunsidf _floatdidf _floatdisf _cmpdf2 \
 	BADL6 BADL7 BADL8 BADL9 BADLH BADX6 BADX7 BADX8 BADXH
+
+# The raw signed/unsigned reverse conversions share one member each.
+# Retain the native archive's finer-grained member selection unchanged.
+LIB1ASMFUNCS_EXCLUDE = raw72/_fixunssfdi raw72/_fixunsdfdi
+LIB1ASM_DEPS = $(srcdir)/config/pdp10/pdp10-raw72-div-v36.s \
+    $(srcdir)/config/pdp10/pdp10-raw72-fixsf-v37.s \
+    $(srcdir)/config/pdp10/pdp10-raw72-fixdf-v37.s \
+    $(srcdir)/config/pdp10/pdp10-raw72-floatsf-v37.s \
+    $(srcdir)/config/pdp10/pdp10-raw72-floatdf-v37.s
 
 # DAS does not recognize GNU assembler-style CPP line markers.
 # Suppress them only for preprocessed libgcc assembly sources.

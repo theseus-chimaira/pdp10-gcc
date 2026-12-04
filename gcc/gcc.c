@@ -5625,6 +5625,17 @@ find_file (name)
 	return newname;
     }
 
+#ifdef PDP10_STRICT_RAW72_LIBGCC
+  /* A default libgcc has a different integer ABI.  A missing raw archive
+     must be diagnosed even when this driver was built without multilib. */
+  if (!strcmp (name, "libgcc.a"))
+    {
+      int i;
+      for (i = 0; i < n_switches; i++)
+        if (!strcmp (switches[i].part1, "mlong-long-72bit"))
+          fatal ("raw 72-bit libgcc archive not found");
+    }
+#endif
   newname = find_a_file (&startfile_prefixes, name, R_OK);
   return newname ? newname : name;
 }

@@ -415,6 +415,9 @@ FUNC(fixunsdfdi):
 #endif
 
 #ifdef L_fixdfdi
+#ifdef __LONG_LONG_72BIT__
+#include "pdp10-raw72-fixdf-v37.s"
+#else
 ; PDP-6/KA10 canonical D-format double -> signed 71-bit integer.
 ; Preserve the original sign, form the absolute positive D-format
 ; 71-bit two's complement, use the exact unsigned integer converter,
@@ -449,9 +452,13 @@ FUNC(fixdfdi):
 %Lfixdfdi_done:
 	POP 17,5
 	RETURN
+#endif /* native ABI */
 #endif
 
 #ifdef L_fixsfdi
+#ifdef __LONG_LONG_72BIT__
+#include "pdp10-raw72-fixsf-v37.s"
+#else
 ; PDP-6/KA10 canonical SF -> signed 71-bit DImode, truncate toward
 ; zero.  Use the exact full-width unsigned magnitude converter and
 ; negate the 36+35-bit integer result as one 71-bit two's complement.
@@ -486,6 +493,7 @@ FUNC(fixsfdi):
 %Lfixsfdi_done:
 	POP 17,5
 	RETURN
+#endif /* native ABI */
 #endif
 
 #ifdef L_fixdfsi
@@ -855,6 +863,9 @@ FUNC(floatunsidf):
    together because they share the same substantial private 71-bit divider.  */
 
 #ifdef L_floatdisf
+#ifdef __LONG_LONG_72BIT__
+#include "pdp10-raw72-floatsf-v37.s"
+#else
 ; Signed 71-bit DImode -> canonical PDP-10 SF, round nearest/ties-even.
 ;
 ; Input AC1:AC2 is GCC's signed high36:low35 integer with a sign-copy
@@ -940,9 +951,13 @@ FUNC(floatdisf):
 	POP 17,4
 	POP 17,3
 	RETURN
+#endif /* native ABI */
 #endif
 
 #ifdef L_floatdidf
+#ifdef __LONG_LONG_72BIT__
+#include "pdp10-raw72-floatdf-v37.s"
+#else
 ; Signed 71-bit DImode -> PDP-10 two-word D-format, exactly preserving
 ; the 71-bit ABI sign and the low 35-bit continuation.  This is the
 ; corresponding compiler-owned GCC entry to the previously verified
@@ -1050,6 +1065,7 @@ FUNC(floatdidf):
 	POP 17,4
 	POP 17,3
 	RETURN
+#endif /* native ABI */
 #endif
 
 #ifdef L_main
@@ -1062,6 +1078,9 @@ FUNC(main):
 #endif
 
 #ifdef L_divdi3
+#ifdef __LONG_LONG_72BIT__
+#include "pdp10-raw72-div-v36.s"
+#else
 ; Full DImode division/modulo helpers for the freestanding runtime.
 ;
 ; ABI used by PDP-10 GCC DImode libcall lowering:
@@ -1298,6 +1317,7 @@ __p010_udivmod_no_sub:
 	move 4,6
 	popj 017,
 
+#endif /* native ABI */
 #endif
 
 
