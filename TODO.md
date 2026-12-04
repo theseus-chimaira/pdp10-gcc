@@ -16,30 +16,22 @@ are excluded from the project acceptance criteria for every CPU. Nominal
 model prices are not measured hardware timings.
 
 PDP-6 supported bare-target integration is functionally closed (v48-v50).
-Before KA10, finish the focused signed DIV/MOD memory-divisor cost review
-and revalidate the source-bound audit against the exact host DAS revision
-following v51 consolidation. Review remaining cost fallbacks within the
-supported domain, not arbitrary ISA reachability. Shared libc and BLT
-threshold comparisons are useful optional PDP-6 optimization follow-ups.
-See pdp10-doc/TOOLCHAIN/GCC-PDP6-KA10-TRANSITION-20261204-V52.MD.
+The following five targeted tasks are required before KA10:
 
-- [ ] Focused PDP-6 signed DIV/MOD memory operand cost verification.
-- [ ] Reconcile qualified host DAS source provenance after native DAS changes.
-- [ ] Start KA10 cost integration after those targeted checks.
-- [ ] Defer the full cross-processor GCC/KCC regression sweep until all
-  processor integration stages are complete. No new full PDP-6-only sweep.
+- [ ] Verify and correct signed DIV/MOD memory-divisor cost selection.
+- [ ] Revalidate the source-bound audit after the native DAS commit.
+- [ ] Review remaining exceptional RTL cost fallbacks within supported shapes.
+- [ ] Benchmark shared libc routines against scalar alternatives.
+- [ ] Verify the BLT four-word crossover in modeled ticks and resident words.
 
-## GCC 4.7 migration
-
-- [ ] Prepare the PDP-10 work for migration from GCC 3.2 to GCC 4.7.
-  - Inventory every PDP-10-specific front-end, middle-end, backend, libgcc,
-    build-system, and testsuite change that must survive the move.
-  - Map GCC 3.2 target macros, RTL hooks, machine-description patterns, reload
-    assumptions, and build machinery to their GCC 4.7 equivalents.
-  - Separate changes that should be ported directly from changes that should
-    be reimplemented using newer GCC interfaces.
-  - Keep the GCC 3.2 compiler usable until the GCC 4.7 port reaches equivalent
-    target and regression-test coverage.
+Source-complete compiler instruction and operand-class coverage is a
+separate finite engineering goal; arbitrary operand enumeration and
+formal compiler-wide proof are outside the current acceptance gate.
+Evaluate optional native PDP-6 floating representation and instruction
+support separately, keeping portable D-format as default. See
+pdp10-doc/TOOLCHAIN/GCC-PDP6-NATIVE-FLOAT-FEASIBILITY-20261204-V53.MD.
+No new full PDP-6-only sweep; defer the full cross-processor GCC/KCC
+regression until processor integration is complete.
 
 ## Optimizer and code-size work
 
@@ -295,9 +287,10 @@ See pdp10-doc/TOOLCHAIN/GCC-PDP6-KA10-TRANSITION-20261204-V52.MD.
   and wider regressions before closing the overall packed-field work.
   KCC's separate packed-aggregate failure is not resolved by this fix.
 
-- [ ] Decide whether to implement or retire the separate `-mpdp6-float`
-  placeholder. This is not a prerequisite for KA10: the supported
-  D-format/software floating-point path already has v44-v48 evidence.
+- [ ] Evaluate and design optional native `-mpdp6-float` support using the
+  Type 166 representation, documented rounding, ABI isolation and
+  targeted emulator oracles. Keep the qualified portable D-format
+  default unchanged until native support is independently accepted.
 - [ ] Implement working KA10/PDP-10 floating-point code generation for
   `-mka10-float`.
 - [ ] Add enough floating-point runtime coverage to implement correct
