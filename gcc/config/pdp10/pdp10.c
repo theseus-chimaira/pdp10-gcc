@@ -91,6 +91,7 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 #include "pdp10-protos.h"
 #include "pdp6-prices-v26.h"
 #include "pdp6-prices-v34.h"
+#include "pdp6-prices-v42.h"
 #include "pdp6-cost-model-v7.h"
 #include "c-tree.h"
 #include "hash.h"
@@ -2491,6 +2492,59 @@ pdp10_pdp6_raw72_binary_ticks_v41 (enum rtx_code code, rtx operand)
   return primary + 2 * cross + extra;
 }
 
+/* Software D-format runtime call prices from exact-result paired
+   AAP samples.  Both integer ABIs use the same arithmetic member
+   bodies.  The estimates include the call/return, and allow for
+   argument and result copies.  They are not exhaustive latency
+   bounds (in particular alignment and cancellation are data dependent).
+   Do not apply D-format prices to G-format or hardware DF arithmetic. */
+static int
+pdp10_pdp6_softdf_ticks_v42 (rtx x)
+{
+  enum rtx_code code = GET_CODE (x);
+  rtx a, b;
+  int ticks, extra = 0;
+  if (GET_MODE (x) != DFmode || TARGET_GFLOAT || TARGET_KI10up)
+    return -1;
+  switch (code)
+    {
+    case NEG: ticks = PDP6_SOFTDF_NEG_SAMPLE_V42; break;
+    case PLUS: ticks = PDP6_SOFTDF_ADD_SAMPLE_V42; break;
+    case MINUS: ticks = PDP6_SOFTDF_SUB_SAMPLE_V42; break;
+    case MULT: ticks = PDP6_SOFTDF_MUL_SAMPLE_V42; break;
+    case DIV: ticks = PDP6_SOFTDF_DIV_SAMPLE_V42; break;
+    default: return -1;
+    }
+  a = XEXP (x, 0);
+  if (GET_MODE (a) != DFmode)
+    return -1;
+  if (!REG_P (a))
+    {
+      extra = pdp10_pdp6_pair_mem_ticks_v11
+        (a, PDP6_LOAD_CORE, PDP6_READ_WORD_V7);
+      if (extra < 0)
+        return -1;
+    }
+  if (code == NEG)
+    return ticks + 4 * PDP6_MOVE_AC + extra;
+  b = XEXP (x, 1);
+  if (GET_MODE (b) != DFmode)
+    return -1;
+  if (!REG_P (b))
+    {
+      int load;
+      if (GET_CODE (b) == CONST_DOUBLE)
+        load = 2 * PDP6_LOAD_CORE;
+      else
+        load = pdp10_pdp6_pair_mem_ticks_v11
+          (b, PDP6_LOAD_CORE, PDP6_READ_WORD_V7);
+      if (load < 0)
+        return -1;
+      extra += load;
+    }
+  return ticks + 6 * PDP6_MOVE_AC + extra;
+}
+
 /* Scalar COMPONENT_REFs addressed by a register rebuild the nine-bit
    pointer in AC0.  Share the selector calculation with final output;
    array elements have a different address contract.  */
@@ -3251,6 +3305,32 @@ pdp10_pdp6_shift_ticks_v23 (enum machine_mode mode, enum rtx_code code,
   return ticks;
 }
 
+/* The raw arithmetic shift is not ASHC for the full count domain.
+   For 0..35 it is LSHC plus a sign test and fill; at 36 and 71
+   there are special word sequences.  For 37..70 ASHC uses n-1.
+   Variable shifts use a sign mask and four XORs around LSHC. */
+static int
+pdp10_pdp6_raw72_ashr_ticks_v42 (rtx count)
+{
+  int n, ticks, copies = 2 * PDP6_MOVE_AC;
+  if (GET_CODE (count) == CONST_INT)
+    {
+      if (INTVAL (count) < 0 || INTVAL (count) > 71)
+        return -1;
+      n = INTVAL (count);
+      if (n == 36 || n == 71)
+        return copies + PDP6_MOVE_AC + PDP6_ASH35;
+      if (n <= 35)
+        return copies + PDP6_SHIFT_PAIR_BASE + PDP6_SHIFT_PAIR_STEP * n
+          + PDP6_TRNE + PDP6_JRST + PDP6_LOGIC_CORE;
+      return copies + PDP6_SHIFT_PAIR_BASE + PDP6_SHIFT_PAIR_STEP * (n - 1);
+    }
+  ticks = pdp10_pdp6_shift_ticks_v23 (DImode, LSHIFTRT, count);
+  if (ticks < 0)
+    return -1;
+  return ticks + PDP6_MOVE_AC + PDP6_ASH35 + 4 * PDP6_LOGIC_AC;
+}
+
 /* Ordinary scalar unary operations.  A null destination denotes a
    register result before allocation.  Memory self forms have a single
    read/modify/write cycle; their optional AC result costs only the
@@ -3431,6 +3511,21 @@ pdp10_speed_cost_v6 (x, outer_code)
     }
   if (code == UNSPEC)
     {
+      /* Raw signed division by a small power of two uses the v41
+         inline bias template.  The negative, carry-set path executes
+         ADDI twice, with one of JCRY0/JRST taking the continuation. */
+      if (!TARGET_71BIT && GET_MODE (x) == DImode
+          && XINT (x, 1) == UNSPEC_DIVDI_BIAS
+          && XVECLEN (x, 0) == 2
+          && REG_P (XVECEXP (x, 0, 0))
+          && GET_MODE (XVECEXP (x, 0, 0)) == DImode
+          && GET_CODE (XVECEXP (x, 0, 1)) == CONST_INT
+          && CONST_OK_FOR_LETTER_P (INTVAL (XVECEXP (x, 0, 1)), 'I'))
+        {
+          ticks = 2 * PDP6_MOVE_AC + PDP6_JUMPGE + 2 * PDP6_JFCL
+            + 2 * PDP6_ADD_IMM + PDP6_JRST;
+          goto priced;
+        }
       ticks = pdp10_pdp6_conversion_ticks_v28 (x);
       if (ticks < 0)
         ticks = pdp10_pdp6_register_unspec_ticks_v34 (x);
@@ -3502,6 +3597,14 @@ pdp10_speed_cost_v6 (x, outer_code)
       goto priced;
     }
 
+  if (GET_MODE (x) == DFmode)
+    {
+      ticks = pdp10_pdp6_softdf_ticks_v42 (x);
+      if (ticks < 0)
+        return -1;
+      goto priced;
+    }
+
   if (code == NEG && GET_MODE (x) == DImode)
     {
       ticks = TARGET_71BIT ? pdp10_pdp6_negdi_ticks_v14 (XEXP (x, 0))
@@ -3527,6 +3630,14 @@ pdp10_speed_cost_v6 (x, outer_code)
   b = XEXP (x, 1);
   if (!REG_P (a))
     return -1;
+
+  if (!TARGET_71BIT && GET_MODE (x) == DImode && code == ASHIFTRT)
+    {
+      ticks = pdp10_pdp6_raw72_ashr_ticks_v42 (b);
+      if (ticks < 0)
+        return -1;
+      goto priced;
+    }
 
   if ((code == ASHIFT || code == ASHIFTRT || code == LSHIFTRT
        || code == ROTATE || code == ROTATERT) && GET_CODE (b) != CONST_INT)
