@@ -3053,6 +3053,18 @@
 		  (match_operand:DI 2 "general_operand" "")))]
   ""
   "{
+     if (!TARGET_71BIT)
+       {
+         if (!register_operand (operands[1], DImode))
+           operands[1] = force_reg (DImode, operands[1]);
+         if (!reg_or_mem_operand (operands[2], DImode)
+             || (GET_CODE (operands[2]) == MEM
+                 && !offsettable_memref_p (operands[2])))
+           operands[2] = force_reg (DImode, operands[2]);
+         emit_insn (gen_subdi3_raw72 (operands[0], operands[1],
+                                     operands[2]));
+         DONE;
+       }
      if (TARGET_71BIT && !TARGET_KL10up)
        {
 	 if (!reg_or_mem_operand (operands[2], DImode)
@@ -3080,15 +3092,22 @@
    move %0,%1\;move %Z0,%Z1\;jfcl 17,.+1\;sub %Z0,%Z2\;jfcl 2,.+2\;%_subi %0,1\;sub %0,%2\;tlz %Z0,0400000\;tlne %0,0400000\;%_tlo %Z0,0400000"
   [(set_attr "length" "8,10")])
 
-(define_insn "*subdi3"
-  [(set (match_operand:DI 0 "register_operand" "=r,o")
-	(minus:DI (match_operand:DI 1 "register_operand" "%0,0")
-		  (match_operand:DI 2 "reg_or_mem_operand" "ro,r")))]
-  "0 && !TARGET_71BIT"
-  "@
-   jfcl 17,.+1\;sub %Z0,%Z2\;jcry0 .+2\;%_subi %0,1\;sub %0,%2
-   jfcl 17,.+1\;subm %Z2,%Z0\;jcry0 .+2\;%_sos %0\;subm %2,%0"
-  [(set_attr "length" "5,5")])
+;; Raw pairs have radix 2^36.  Complement the low minuend and
+;; ADD the low subtrahend: CRY0 is then borrow on every processor.
+;; Complement the low result and subtract the borrow from the high
+;; word.  Unlike SUB, ADD has the same carry polarity on PDP-6 and
+;; PDP-10.  Earlyclobber protects the high input and its address.
+(define_insn "subdi3_raw72"
+  [(set (match_operand:DI 0 "register_operand" "=&r,&r")
+        (minus:DI (match_operand:DI 1 "register_operand" "0,r")
+                  (match_operand:DI 2 "reg_or_mem_operand" "ro,ro")))]
+  "!TARGET_71BIT"
+  {
+    if (which_alternative == 1)
+      output_asm_insn ("move %0,%1\;move %Z0,%Z1", operands);
+    return "setcm %Z0,%Z0\;jfcl 17,.+1\;add %Z0,%Z2\;jcry0 .+2\;jrst .+2\;subi %0,1\;setcm %Z0,%Z0\;sub %0,%2";
+  }
+  [(set_attr "length" "8,10")])
 
 (define_insn "*DSUB"
   [(set (match_operand:DI 0 "register_operand" "=r,r")
@@ -3356,34 +3375,29 @@
   "move %0,%Z1\;tlz %0,0400000\;move %3,%Z2\;tlz %3,0400000\;mul %0,%3\;mul %3,%1\;trne %3,1\;tloa %Z3,0400000\;tlz %Z3,0400000\;add %0,%Z3\;move %3,%Z1\;tlz %3,0400000\;mul %3,%2\;trne %3,1\;tloa %Z3,0400000\;tlz %Z3,0400000\;add %0,%Z3\;move %3,%1\;and %3,%2\;trne %3,1\;tlc %0,0400000\;tlz %Z0,0400000\;tlne %0,0400000\;tlo %Z0,0400000"
   [(set_attr "length" "24")])
 
-;; Raw 72-bit DImode multiply.  Treat the two DImode words as base-2^36
-;; limbs and compute the low 72 bits of the product:
-;;
-;;   lo = alo * blo
-;;   hi += ahi * blo + alo * bhi
-;;
-;; KA10/PDP-10 MUL does not leave a canonical two-word product directly in
-;; AC:AC+1.  For normal signed 36x36 products, canonicalize the MUL result by
-;; moving AC bit 35 into the low word's sign bit, then arithmetic-shifting AC
-;; right by one.  The singular signed overflow case
-;;
-;;   400000000000 * 400000000000
-;;
-;; is handled explicitly as 200000000000,,000000000000.
-;;
-;; After canonicalizing the signed low-limb product, correct it back to the
-;; raw unsigned 36x36 product by adding the opposite operand into the high
-;; word when either input limb has bit 35 set.  Cross products only contribute
-;; their low 36 bits to the final high word, but those low words must also be
-;; canonicalized from MUL's AC:AC+1 format before being added.
+;; Raw pairs use radix 2^36. Convert the signed low-limb MUL
+;; product from the hardware radix 2^35, then add the unsigned
+;; correction and the low words of both cross products.
+;; PDP-6 can treat a minimum signed AC multiplicand as positive.
+;; For that primary limb compute b*2^35 directly. For the cross
+;; terms put a minimum operand in E instead of AC; if both are
+;; minimum, the low 36 product bits are zero on either machine.
 (define_insn "muldi3_raw72"
   [(set (match_operand:DI 0 "register_operand" "=&r")
-	(mult:DI (match_operand:DI 1 "register_operand" "r")
-		 (match_operand:DI 2 "register_operand" "r")))
+        (mult:DI (match_operand:DI 1 "register_operand" "r")
+                 (match_operand:DI 2 "register_operand" "r")))
    (clobber (match_scratch:DI 3 "=&r"))]
   "!TARGET_71BIT"
-  "move %0,%Z1\;mul %0,%Z2\;came %Z1,[0400000000000]\;jrst .+6\;came %Z2,[0400000000000]\;jrst .+4\;move %0,[0200000000000]\;movei %Z0,0\;jrst .+9\;trne %0,1\;tloa %Z0,0400000\;tlz %Z0,0400000\;ash %0,-1\;tlne %Z1,0400000\;add %0,%Z2\;tlne %Z2,0400000\;add %0,%Z1\;move %3,%1\;mul %3,%Z2\;trne %3,1\;tloa %Z3,0400000\;tlz %Z3,0400000\;add %0,%Z3\;move %3,%Z1\;mul %3,%2\;trne %3,1\;tloa %Z3,0400000\;tlz %Z3,0400000\;add %0,%Z3"
-  [(set_attr "length" "29")])
+  {
+    /* Minimum low AC: raw unsigned product is b shifted by 35.
+       All relative displacements are octal word counts. */
+    output_asm_insn ("move %0,%Z1\;came %0,[0400000000000]\;jrst .+7\;move %0,%Z2\;setz %Z0,\;trne %0,1\;tlo %Z0,0400000\;lsh %0,-1\;jrst .+12", operands);
+    output_asm_insn ("mul %0,%Z2\;trne %0,1\;tloa %Z0,0400000\;tlz %Z0,0400000\;ash %0,-1\;tlne %Z1,0400000\;add %0,%Z2\;tlne %Z2,0400000\;add %0,%Z1", operands);
+    /* Each cross product contributes only its low 36 bits. */
+    output_asm_insn ("move %3,%1\;came %3,[0400000000000]\;jrst .+4\;move %3,%Z2\;mul %3,%1\;jrst .+2\;mul %3,%Z2\;trne %3,1\;tloa %Z3,0400000\;tlz %Z3,0400000\;add %0,%Z3", operands);
+    return "move %3,%Z1\;came %3,[0400000000000]\;jrst .+4\;move %3,%2\;mul %3,%Z1\;jrst .+2\;mul %3,%2\;trne %3,1\;tloa %Z3,0400000\;tlz %Z3,0400000\;add %0,%Z3";
+  }
+  [(set_attr "length" "40")])
 
 (define_insn "TRNE_TLO"
   [(set (match_operand:SI 0 "register_operand" "=r")
@@ -3779,7 +3793,7 @@
    }")
 
 (define_insn "*negdi2"
-  [(set (match_operand:DI 0 "register_operand" "=r,r")
+  [(set (match_operand:DI 0 "register_operand" "=r,&r")
 	(neg:DI (match_operand:DI 1 "reg_or_mem_operand" "0,ro")))]
   "!TARGET_71BIT"
   "@
