@@ -36,6 +36,10 @@
 
 #define LINK_LIBGCC_SPECIAL 1
 
+/* Prefer the installed or explicitly selected assembler to the absolute
+   configure-time bootstrap path.  The latter is a build-only fallback. */
+#define PDP10_RELOCATABLE_TOOL_LOOKUP 1
+
 /* Never fall back to the native archive for an explicitly raw ABI. */
 #define PDP10_STRICT_RAW72_LIBGCC 1
 

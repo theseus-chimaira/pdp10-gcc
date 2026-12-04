@@ -463,6 +463,14 @@ fi
 GCC_EXEC_DIR="$GCC_STAGE/lib/gcc-lib/$TARGET/3.2"
 ln -sf "$AS" "$GCC_EXEC_DIR/as"
 ln -sf "$AS" "$GCC_STAGE/$TARGET/bin/as"
+# The bare driver uses DLINK rather than GNU ld.  Install its lookup
+# link alongside as so an unrelated PATH cannot select a stale linker.
+if [ "$TARGET" = pdp10-dec-none ]; then
+    DLINK="$PDP10_PREFIX/bin/dlink"
+    test -x "$DLINK"
+    ln -sf "$DLINK" "$GCC_EXEC_DIR/dlink"
+    ln -sf "$DLINK" "$GCC_STAGE/$TARGET/bin/dlink"
+fi
 mkdir -p "$GCC_STAGE/share/gcc-pdp10/config/pdp10"
 install -m 644 "$SRC/gcc/config/pdp10/libgcc1.s" \
     "$SRC/gcc/config/pdp10/"pdp10-raw72-*.s "$GCC_STAGE/share/gcc-pdp10/config/pdp10/"
@@ -533,6 +541,10 @@ if [ "$AS" = "$PREFIX/bin/$TARGET-as" ]; then
     ln -sf "../../../../bin/$TARGET-as" "$GCC_EXEC_DIR/as"
     ln -sf "../../bin/$TARGET-as" "$GCC_STAGE/$TARGET/bin/as"
 fi
+if [ "$TARGET" = pdp10-dec-none ] && [ "$PDP10_PREFIX" = "$PREFIX" ]; then
+    ln -sf "../../../../bin/dlink" "$GCC_EXEC_DIR/dlink"
+    ln -sf "../../bin/dlink" "$GCC_STAGE/$TARGET/bin/dlink"
+fi
 # Check only the actual directories in the staged installation manifest.
 blocked=$(python3 "$SRC/install-tree-v1.py" check "$GCC_STAGE" "$PREFIX")
 p10_install_select "$PREFIX" "${blocked:-$PREFIX}"
@@ -548,6 +560,18 @@ PYAS
 then
     echo "error: installed GCC resolved unexpected assembler: $INSTALLED_AS" >&2
     exit 1
+fi
+
+if [ "$TARGET" = pdp10-dec-none ]; then
+    INSTALLED_DLINK=$("$PREFIX/bin/$TARGET-gcc" -print-prog-name=dlink)
+    if [ ! -x "$INSTALLED_DLINK" ] || ! python3 - "$DLINK" "$INSTALLED_DLINK" <<'PYLD'
+import os, sys
+sys.exit(not os.path.samefile(*sys.argv[1:]))
+PYLD
+    then
+        echo "error: installed GCC resolved unexpected linker: $INSTALLED_DLINK" >&2
+        exit 1
+    fi
 fi
 
 echo "==> installed cc1"

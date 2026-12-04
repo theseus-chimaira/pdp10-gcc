@@ -2489,7 +2489,7 @@ find_a_file (pprefix, name, mode)
   struct prefix_list *pl;
   int len = pprefix->max_len + strlen (name) + strlen (file_suffix) + 1;
 
-#ifdef DEFAULT_ASSEMBLER
+#if defined (DEFAULT_ASSEMBLER) && !defined (PDP10_RELOCATABLE_TOOL_LOOKUP)
   if (! strcmp (name, "as") && access (DEFAULT_ASSEMBLER, mode) == 0)
     return xstrdup (DEFAULT_ASSEMBLER);
 #endif
@@ -2609,6 +2609,13 @@ find_a_file (pprefix, name, mode)
       }
 
   free (temp);
+#if defined (DEFAULT_ASSEMBLER) && defined (PDP10_RELOCATABLE_TOOL_LOOKUP)
+  /* A bare PDP-10 installation supplies its assembler through the
+     relocated executable prefix.  Use the configured bootstrap only
+     when no prefix candidate exists (e.g. the uninstalled xgcc).  */
+  if (! strcmp (name, "as") && access_check (DEFAULT_ASSEMBLER, mode) == 0)
+    return xstrdup (DEFAULT_ASSEMBLER);
+#endif
   return 0;
 }
 
