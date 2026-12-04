@@ -7,7 +7,7 @@ and documentation.
 Generic GCC 3.2 comments for unrelated targets are not repeated here. They are
 upstream historical maintenance notes rather than work specific to this fork.
 
-## Current processor integration boundary (2026-12-04 v58)
+## Current processor integration boundary (2026-12-04 v59)
 
 Physical machines are unavailable. All processor and toolchain acceptance
 uses historical documentation, emulator/model execution and independent
@@ -27,7 +27,8 @@ The following seven tasks are required before KA10:
   scalar QI memory extension pricing and bounded family checks complete (v57).
 - [x] Task D: Benchmark shared libc routines against scalar alternatives;
   four memory members save 29 words, ten routines benchmarked (v58).
-- [ ] Task E: Verify the BLT four-word crossover in modeled ticks and resident words.
+- [x] Task E: Validate BLT crossovers; distinct runtime and compile-time
+  thresholds selected and qualified (v59).
 - [ ] Task F: Implement and qualify optional native `-mpdp6-float` support,
   retaining portable D-format as the default.
 - [ ] Task G: Complete source-based coverage of supported compiler-generated
@@ -335,6 +336,6 @@ regression until processor integration is complete.
   introducing a GCC builtin.
 - [x] Add focused GCC target regression coverage for ITS `CIRC`.
 
-- [ ] Validate BLT speed and the four-whole-word threshold on PDP-6 using
-  AAP modeled instruction intervals and independent semantic controls. Extend the raw-byte regressions to later
+- [x] Validate PDP-6 BLT speed and crossover thresholds with AAP modeled
+  intervals and independent semantic controls (Task E v59). Extend the raw-byte regressions to later
   processors and additional pointer alignments and overlap conditions.
