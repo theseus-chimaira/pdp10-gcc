@@ -107,9 +107,9 @@ static inline
 DWtype
 __negdi2 (DWtype u)
 {
-#if defined (__PDP10__) && !defined (__LONG_LONG_72BIT__)
-  /* PDP-10 native pairs have 35 low value bits, plus a copied sign.
-     Use the target arithmetic expansion rather than two 36-bit limbs. */
+#if defined (__PDP10__)
+  /* Use the target's ABI-specific arithmetic expansion.  Native pairs
+     have a copied sign; raw pairs have two full 36-bit limbs. */
   return (DWtype) -(UDWtype) u;
 #else
   DWunion w;
@@ -149,7 +149,14 @@ __addvsi3 (Wtype a, Wtype b)
 DWtype
 __addvdi3 (DWtype a, DWtype b)
 {
-#ifdef __PDP10__
+#if defined (__PDP10__) && defined (__LONG_LONG_72BIT__)
+  /* Compute modulo 2^72 first, so the overflow test itself cannot
+     invoke signed overflow.  The high limb determines the sign. */
+  DWtype w = (DWtype) ((UDWtype) a + (UDWtype) b);
+  if ((a < 0) == (b < 0) && (a < 0) != (w < 0))
+    abort ();
+  return w;
+#elif defined (__PDP10__)
   PDP10_CHECK_ADD (a, b, PDP10_DW_MAX, PDP10_DW_MIN);
   return a + b;
 #else
@@ -191,7 +198,14 @@ __subvsi3 (Wtype a, Wtype b)
 DWtype
 __subvdi3 (DWtype a, DWtype b)
 {
-#ifdef __PDP10__
+#if defined (__PDP10__) && defined (__LONG_LONG_72BIT__)
+  /* Compute modulo 2^72 first, so the overflow test itself cannot
+     invoke signed overflow.  The high limb determines the sign. */
+  DWtype w = (DWtype) ((UDWtype) a - (UDWtype) b);
+  if ((a < 0) != (b < 0) && (a < 0) != (w < 0))
+    abort ();
+  return w;
+#elif defined (__PDP10__)
   PDP10_CHECK_SUB (a, b, PDP10_DW_MAX, PDP10_DW_MIN);
   return a - b;
 #elif defined (L_addvdi3)
@@ -350,9 +364,9 @@ __mulvdi3 (DWtype u, DWtype v)
 DWtype
 __lshrdi3 (DWtype u, word_type b)
 {
-#if defined (__PDP10__) && !defined (__LONG_LONG_72BIT__)
-  /* PDP-10 native pairs have 35 low value bits, plus a copied sign.
-     Use the target arithmetic expansion rather than two 36-bit limbs. */
+#if defined (__PDP10__)
+  /* Use the target's ABI-specific arithmetic expansion.  Native pairs
+     have a copied sign; raw pairs have two full 36-bit limbs. */
   return (DWtype) ((UDWtype) u >> b);
 #else
   DWunion w;
@@ -387,9 +401,9 @@ __lshrdi3 (DWtype u, word_type b)
 DWtype
 __ashldi3 (DWtype u, word_type b)
 {
-#if defined (__PDP10__) && !defined (__LONG_LONG_72BIT__)
-  /* PDP-10 native pairs have 35 low value bits, plus a copied sign.
-     Use the target arithmetic expansion rather than two 36-bit limbs. */
+#if defined (__PDP10__)
+  /* Use the target's ABI-specific arithmetic expansion.  Native pairs
+     have a copied sign; raw pairs have two full 36-bit limbs. */
   return (DWtype) ((UDWtype) u << b);
 #else
   DWunion w;
@@ -424,9 +438,9 @@ __ashldi3 (DWtype u, word_type b)
 DWtype
 __ashrdi3 (DWtype u, word_type b)
 {
-#if defined (__PDP10__) && !defined (__LONG_LONG_72BIT__)
-  /* PDP-10 native pairs have 35 low value bits, plus a copied sign.
-     Use the target arithmetic expansion rather than two 36-bit limbs. */
+#if defined (__PDP10__)
+  /* Use the target's ABI-specific arithmetic expansion.  Native pairs
+     have a copied sign; raw pairs have two full 36-bit limbs. */
   return u >> b;
 #else
   DWunion w;
@@ -505,9 +519,9 @@ __ffsdi2 (DWtype u)
 DWtype
 __muldi3 (DWtype u, DWtype v)
 {
-#if defined (__PDP10__) && !defined (__LONG_LONG_72BIT__)
-  /* PDP-10 native pairs have 35 low value bits, plus a copied sign.
-     Use the target arithmetic expansion rather than two 36-bit limbs. */
+#if defined (__PDP10__)
+  /* Use the target's ABI-specific arithmetic expansion.  Native pairs
+     have a copied sign; raw pairs have two full 36-bit limbs. */
   return (DWtype) ((UDWtype) u * (UDWtype) v);
 #else
   DWunion w;
