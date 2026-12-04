@@ -7,7 +7,7 @@ and documentation.
 Generic GCC 3.2 comments for unrelated targets are not repeated here. They are
 upstream historical maintenance notes rather than work specific to this fork.
 
-## Current processor integration boundary (2026-12-04 v57)
+## Current processor integration boundary (2026-12-04 v58)
 
 Physical machines are unavailable. All processor and toolchain acceptance
 uses historical documentation, emulator/model execution and independent
@@ -25,7 +25,8 @@ The following seven tasks are required before KA10:
   current host build, exact retained objects and V8 review pass (v56).
 - [x] Task C: Review exceptional RTL cost fallbacks within supported shapes;
   scalar QI memory extension pricing and bounded family checks complete (v57).
-- [ ] Task D: Benchmark shared libc routines against scalar alternatives.
+- [x] Task D: Benchmark shared libc routines against scalar alternatives;
+  four memory members save 29 words, ten routines benchmarked (v58).
 - [ ] Task E: Verify the BLT four-word crossover in modeled ticks and resident words.
 - [ ] Task F: Implement and qualify optional native `-mpdp6-float` support,
   retaining portable D-format as the default.
