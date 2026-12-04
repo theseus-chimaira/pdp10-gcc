@@ -14073,17 +14073,45 @@ expand_blt (destination, source, length)
   return 1;
 }
 
-/* For an ordinary core block, the two memory cycles per word dominate
-   BLT. Compare only alternatives that also fit the existing word budget.
-   Unknown addresses, nonzero fills and other CPU profiles keep the old
-   threshold. The core envelope excludes AC aliases and address wrap. */
+/* Type 166 block selection also applies to -Os: shorter ordinary
+   blocks and equal-size, faster stores are useful in both profiles. */
 static int
-pdp10_pdp6_block_blt_v12 (HOST_WIDE_INT words, rtx dst, rtx src,
+pdp10_pdp6_block_active_v59 (void)
+{
+  return TARGET_166 && !TARGET_EXTENDED
+    && (pdp10_tune ? strcmp (pdp10_tune, "166") == 0
+        : pdp10_arch && strcmp (pdp10_arch, "166") == 0);
+}
+
+/* Compare the complete sequences, including BLT setup and the fill
+   seed. Task E v59 validates direct core and plain register-indexed
+   forms. Keep the earlier conservative isolated-cost policy for
+   other address forms and unoptimized builds. */
+static int
+pdp10_pdp6_block_blt_v59 (HOST_WIDE_INT words, rtx dst, rtx src,
                          unsigned HOST_WIDE_INT fill)
 {
   int old = words > 3;
   HOST_WIDE_INT blt, scalar;
   int direct = CONSTANT_ADDRESS_P (dst) && GET_CODE (dst) != CONST_INT;
+  int indexed = REG_P (dst) && REGNO (dst) != 0;
+  if (optimize && pdp10_pdp6_block_active_v59 ()
+      && words >= 2 && words <= 4)
+    {
+      /* Three instructions replace 2*N scalar copy instructions.
+         At two words the measured batch also favors BLT. Restrict
+         the new choice to ordinary symbols or plain register bases. */
+      if (src
+          && ((direct && CONSTANT_ADDRESS_P (src)
+               && GET_CODE (src) != CONST_INT)
+              || (indexed && REG_P (src) && REGNO (src) != 0)))
+        return 1;
+      /* A four-word fill has an equal resident instruction count,
+         including any nonzero literal load. Scalar stores avoid
+         the propagation reads. Longer fills retain BLT for RAM. */
+      if (!src && words == 4 && (direct || indexed))
+        return 0;
+    }
   if (!pdp10_pdp6_speed_active_v4 () || words < 2 || words > 4)
     return old;
   if (src)
@@ -14136,7 +14164,7 @@ pdp10_expand_aligned_memop (destination, source, length, fill)
 
   /* Small copies need no BLT setup.  Large fills seed one word and
      propagate it with forward BLT, which is defined for this overlap. */
-  if (pdp10_pdp6_block_blt_v12 (words, dst, src, fill))
+  if (pdp10_pdp6_block_blt_v59 (words, dst, src, fill))
     {
       if (src)
         expand_blt (dst, src, GEN_INT (words * UNITS_PER_WORD));
@@ -14609,15 +14637,16 @@ expand_blt_clear (destination, length)
   /* The seed is the entire clear when there is just one word. BLT
      always transfers at least one word, even if its first destination
      lies beyond the final address. Never emit an empty propagation.
-     For the Type 166 speed profile, the same small-block policy as
-     the aligned builtin also avoids slower seed-and-copy sequences.
+     For Type 166, the same small-block policy as the aligned builtin
+     also avoids larger or equal-size slower seed-and-copy sequences.
      Keep unknown address forms and other profiles on their old path. */
   if (words == 1
-      || (pdp10_pdp6_speed_active_v4 () && words <= 4
+      || (pdp10_pdp6_block_active_v59 () && words <= 4
+          && (optimize || pdp10_pdp6_speed_active_v4 ())
           && ((CONSTANT_ADDRESS_P (destination)
                && GET_CODE (destination) != CONST_INT)
               || pdp10_pdp6_index_v7 (destination) >= 0)
-          && !pdp10_pdp6_block_blt_v12 (words, destination, NULL_RTX, 0)))
+          && !pdp10_pdp6_block_blt_v59 (words, destination, NULL_RTX, 0)))
     {
       HOST_WIDE_INT i;
       for (i = 0; i < words; i++)
