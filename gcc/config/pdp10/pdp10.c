@@ -2360,6 +2360,137 @@ pdp10_pdp6_wide_div_ticks_v5 (enum rtx_code code, rtx operand)
   return core + wrapper + materialize;
 }
 
+/* Raw 72-bit pairs have two full 36-bit limbs.  Count the actual
+   v35/v36 sequences, not the native 71-bit sign-copy expansion.
+   These are conservative nominal path estimates before allocation,
+   using the same verified Type 166 component prices as the other
+   expression costs.  They are not universal hardware latency bounds. */
+static int
+pdp10_pdp6_raw72_neg_ticks_v41 (rtx operand)
+{
+  int extra = 0;
+  if (!REG_P (operand))
+    {
+      /* Allow materialization of both words for a memory source.
+         Do not price indirect, packed or side-effecting operands. */
+      extra = pdp10_pdp6_pair_mem_ticks_v11
+        (operand, PDP6_LOAD_CORE, PDP6_READ_WORD_V7);
+      if (extra < 0)
+        return -1;
+    }
+  /* SETCM/MOVN, SKIPN and optional ADDI in the untied alternative;
+     the tied alternative uses SETCA, SKIPN, ADDI or MOVN. */
+  return PDP6_LOGIC_AC + PDP6_NEG_AC_V22 + PDP6_SKIP_AC_V34
+    + PDP6_ADD_IMM + extra;
+}
+
+static int
+pdp10_pdp6_raw72_div_ticks_v41 (enum rtx_code code, rtx operand)
+{
+  int extra = 0, loop, wrapper, neg;
+  int sign = code == DIV || code == MOD;
+  int rem = code == MOD || code == UMOD;
+
+  if (!REG_P (operand))
+    {
+      if (GET_CODE (operand) == MEM)
+        extra = pdp10_pdp6_pair_mem_ticks_v11
+          (operand, PDP6_LOAD_CORE, PDP6_READ_WORD_V7);
+      else if (GET_CODE (operand) == CONST_INT && INTVAL (operand) > 0
+               && (INTVAL (operand) & (INTVAL (operand) - 1)) != 0)
+        extra = 2 * PDP6_LOAD_CORE;
+      else
+        /* Constant powers of two can use shifts or the signed bias
+           expansion.  Do not charge a restoring loop for them. */
+        return -1;
+      if (extra < 0)
+        return -1;
+    }
+
+  /* v36 restoring divider: shift numerator/remainder, compare the
+     sign-biased limbs, subtract with ADD carry, set quotient bit.
+     Allow even skipped JRSTs in the loop to avoid underestimating
+     the unknown path.  SOJG runs exactly 72 times for a general
+     nonzero divisor.  The divisor-one shortcut is shorter. */
+  loop = 5 * PDP6_MOVE_AC + PDP6_SHIFT35
+    + 2 * (PDP6_SHIFT_PAIR_BASE + PDP6_SHIFT_PAIR_STEP)
+    + PDP6_LOGIC_AC + 4 * PDP6_TLC + 3 * PDP6_CAM_AC_V34
+    + 4 * PDP6_JRST + 2 * PDP6_LOGIC_AC + 2 * PDP6_JFCL
+    + PDP6_ADD_AC + PDP6_SUB_IMM + PDP6_SUB_AC
+    + PDP6_LOGIC_IMM_SAMPLE_MAX + PDP6_SOJG_SAMPLE_MAX;
+
+  /* Call-site copies, saved AC10..12, entry dispatch, divisor test,
+     initialization, result extraction and return. */
+  wrapper = 8 * PDP6_MOVE_AC + PDP6_PUSHJ_DIRECT_BOUND
+    + PDP6_POPJ_DIRECT_BOUND
+    + 3 * (PDP6_PUSH_DIRECT_BOUND + PDP6_POP_DIRECT_BOUND)
+    + 2 * PDP6_MOVEI + 3 * PDP6_SETZ_AC
+    + 3 * PDP6_TRNE + 5 * PDP6_JRST
+    + 2 * PDP6_JUMPN_SAMPLE_MAX + PDP6_CAIN_BOUND;
+  if (rem)
+    wrapper += 2 * PDP6_MOVE_AC;
+  if (sign)
+    {
+      neg = 2 * PDP6_NEG_AC_V22 + PDP6_SKIP_AC_V34 + PDP6_SUB_IMM;
+      wrapper += 2 * PDP6_JUMPGE + 2 * PDP6_LOGIC_IMM_SAMPLE_MAX
+        + PDP6_TRNE + 3 * neg
+        + 2 * (PDP6_PUSHJ_DIRECT_BOUND + PDP6_POPJ_DIRECT_BOUND);
+    }
+  return wrapper + 72 * loop + extra;
+}
+
+static int
+pdp10_pdp6_raw72_binary_ticks_v41 (enum rtx_code code, rtx operand)
+{
+  int extra = 0, mul, primary, cross;
+  if (code == DIV || code == MOD || code == UDIV || code == UMOD)
+    return pdp10_pdp6_raw72_div_ticks_v41 (code, operand);
+  if (code == MINUS)
+    {
+      if (!REG_P (operand))
+        {
+          if (GET_CODE (operand) != MEM
+              || (!offsettable_memref_p (operand)
+                  && !(!reload_completed && optimize
+                       && offsettable_nonstrict_memref_p (operand))))
+            return -1;
+          /* Both direct memory limbs use binary fetches.  An
+             otherwise unsupported address must retain its old cost. */
+          extra = pdp10_pdp6_pair_mem_ticks_v11
+            (operand, PDP6_ADD_CORE - PDP6_ADD_AC, PDP6_READ_BINARY_V7);
+          if (extra < 0)
+            return -1;
+        }
+      return 2 * PDP6_MOVE_AC + 2 * PDP6_LOGIC_AC + 2 * PDP6_JFCL
+        + PDP6_ADD_AC + PDP6_SUB_AC + PDP6_SUB_IMM + extra;
+    }
+  if (code != MULT)
+    return -1;
+  if (!REG_P (operand))
+    {
+      if (GET_CODE (operand) == CONST_INT && INTVAL (operand) == -1)
+        return PDP6_LOGIC_AC + PDP6_NEG_AC_V22 + PDP6_SKIP_AC_V34
+          + PDP6_ADD_IMM;
+      /* The raw MUL expansion forces both operands to registers.
+         Leave other constants to the strength-reduction policy. */
+      extra = pdp10_pdp6_pair_mem_ticks_v11
+        (operand, PDP6_LOAD_CORE, PDP6_READ_WORD_V7);
+      if (extra < 0)
+        return -1;
+    }
+  mul = PDP6_MUL_AC + 18 * (PDP6_ADD_EXTRA + PDP6_SUB_EXTRA);
+  /* Each primary/cross product executes one MUL, never both of the
+     alternatives that protect the Type 166 minimum AC multiplicand.
+     Count the longer ordinary primary path and allow the two MOVE
+     cross path and both possible correction paths conservatively. */
+  primary = PDP6_MOVE_AC + PDP6_CAM_CORE_V34 + PDP6_JRST + mul
+    + PDP6_TRNE + PDP6_TLOA + PDP6_SHIFT1 + 2 * PDP6_TLNE
+    + 2 * PDP6_ADD_AC;
+  cross = 2 * PDP6_MOVE_AC + PDP6_CAM_CORE_V34 + PDP6_JRST + mul
+    + PDP6_TRNE + PDP6_TLOA + PDP6_ADD_AC;
+  return primary + 2 * cross + extra;
+}
+
 /* Scalar COMPONENT_REFs addressed by a register rebuild the nine-bit
    pointer in AC0.  Share the selector calculation with final output;
    array elements have a different address contract.  */
@@ -3371,9 +3502,10 @@ pdp10_speed_cost_v6 (x, outer_code)
       goto priced;
     }
 
-  if (code == NEG && GET_MODE (x) == DImode && TARGET_71BIT)
+  if (code == NEG && GET_MODE (x) == DImode)
     {
-      ticks = pdp10_pdp6_negdi_ticks_v14 (XEXP (x, 0));
+      ticks = TARGET_71BIT ? pdp10_pdp6_negdi_ticks_v14 (XEXP (x, 0))
+        : pdp10_pdp6_raw72_neg_ticks_v41 (XEXP (x, 0));
       if (ticks < 0)
         return -1;
       goto priced;
@@ -3409,6 +3541,9 @@ pdp10_speed_cost_v6 (x, outer_code)
     {
       if (!TARGET_71BIT)
         {
+          ticks = pdp10_pdp6_raw72_binary_ticks_v41 (code, b);
+          if (ticks >= 0)
+            goto priced;
           /* A full-width pair has no packing/sign-copy sequence.
              Arithmetic right shift is expanded separately.  */
           if ((code != ASHIFT && code != LSHIFTRT
