@@ -3204,6 +3204,50 @@ pdp10_pdp6_fsc_ticks_v26 (rtx x)
   return -1;
 }
 
+/* The scalar QI memory UNSPECs in pdp10.md emit MOVE %W followed
+   by fixed shifts or ANDI. Do not treat arbitrary packed byte pointers,
+   volatile accesses or indirect/indexed selector constants as words.
+   The direct symbolic and ordinary register-indexed cases have the
+   same core request schedule as a word load. */
+static int
+pdp10_pdp6_scalar_extend_ticks_v57 (rtx x, int op)
+{
+  rtx sub = XVECEXP (x, 0, 0), mem, addr;
+  HOST_WIDE_INT n = INTVAL (XVECEXP (x, 0, 1));
+  int extra = 0;
+  if ((op != UNSPEC_SIGN_EXTEND && op != UNSPEC_ZERO_EXTEND)
+      || n <= 0 || n >= BITS_PER_WORD
+      || GET_CODE (sub) != SUBREG || GET_MODE (sub) != SImode
+      || SUBREG_BYTE (sub) != 0)
+    return -1;
+  mem = SUBREG_REG (sub);
+  if (GET_MODE (mem) != QImode || GET_CODE (mem) != MEM
+      || !memory_operand (mem, QImode)
+      || side_effects_p (mem) || !pdp10_scalar_mem_p (mem))
+    return -1;
+  addr = XEXP (mem, 0);
+  if (GET_CODE (addr) != SYMBOL_REF)
+    {
+      if (!REG_P (addr)
+          && (GET_CODE (addr) != PLUS
+              || GET_CODE (XEXP (addr, 1)) != CONST_INT
+              || !CONST_OK_FOR_LETTER_P (INTVAL (XEXP (addr, 1)), 'K')))
+        return -1;
+      extra = pdp10_pdp6_index_v7 (addr);
+      if (extra < 0)
+        return -1;
+      extra = pdp6_core_extra_v7 (extra, PDP6_NO_INDIRECT_V7,
+                                 PDP6_READ_WORD_V7);
+    }
+  if (op == UNSPEC_SIGN_EXTEND)
+    {
+      if (n < 18)
+        return -1;
+      return PDP6_LOAD_CORE + extra + 2 * (4650 + 75 * 27);
+    }
+  return PDP6_LOAD_CORE + extra + PDP6_LOGIC_IMM_SAMPLE_MAX;
+}
+
 /* Register conversions may be eliminated after allocation if the
    physical extension is proven.  Before allocation, price the full
    ordinary instruction sequence, not a guessed successful proof. */
@@ -3220,10 +3264,11 @@ pdp10_pdp6_conversion_ticks_v28 (rtx x)
           && op != UNSPEC_TRUNCATE)
         return -1;
       if (GET_MODE (x) != SImode || XVECLEN (x, 0) != 2
-          || !REG_P (XVECEXP (x, 0, 0))
           || GET_MODE (XVECEXP (x, 0, 0)) != SImode
           || GET_CODE (XVECEXP (x, 0, 1)) != CONST_INT)
         return -1;
+      if (!REG_P (XVECEXP (x, 0, 0)))
+        return pdp10_pdp6_scalar_extend_ticks_v57 (x, op);
       n = INTVAL (XVECEXP (x, 0, 1));
       if (n <= 0 || n >= BITS_PER_WORD)
         return -1;
