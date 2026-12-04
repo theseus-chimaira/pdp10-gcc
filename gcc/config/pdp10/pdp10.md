@@ -2956,9 +2956,20 @@
 	  : "move %0,%1\;move %Z0,%Z1\;jfcl 17,.+1\;addi %Z0,%2\;jfcl 2,.+2\;%_jrst .+2\;%_aoja %0,.+1";
         break;
       case 2:
-	sequence = same
-	  ? "jfcl 17,.+1\;subi %Z0,%N2\;jfcl 2,.+2\;%_subi %0,1"
-	  : "move %0,%1\;move %Z0,%Z1\;jfcl 17,.+1\;subi %Z0,%N2\;jfcl 2,.+2\;%_subi %0,1";
+        /* A PDP-6 SUB sets the complement of the PDP-10 carry flags.
+           For portable base, add the negative literal instead. */
+        if (TARGET_166_NATIVE)
+          sequence = same
+            ? "jfcl 17,.+1\;subi %Z0,%N2\;jfcl 2,.+2\;%_jrst .+2\;subi %0,1"
+            : "move %0,%1\;move %Z0,%Z1\;jfcl 17,.+1\;subi %Z0,%N2\;jfcl 2,.+2\;%_jrst .+2\;subi %0,1";
+        else if (TARGET_166)
+          sequence = same
+            ? "jfcl 17,.+1\;add %Z0,[%B2]\;jfcl 2,.+2\;%_subi %0,1"
+            : "move %0,%1\;move %Z0,%Z1\;jfcl 17,.+1\;add %Z0,[%B2]\;jfcl 2,.+2\;%_subi %0,1";
+        else
+          sequence = same
+            ? "jfcl 17,.+1\;subi %Z0,%N2\;jfcl 2,.+2\;%_subi %0,1"
+            : "move %0,%1\;move %Z0,%Z1\;jfcl 17,.+1\;subi %Z0,%N2\;jfcl 2,.+2\;%_subi %0,1";
         break;
       case 3:
 	sequence = same
@@ -2971,7 +2982,18 @@
     output_asm_insn (sequence, operands);
     return "tlz %Z0,0400000\;tlne %0,0400000\;%_tlo %Z0,0400000";
   }
-  [(set_attr "length" "9,11,8,10,7,9,9,11")])
+  [(set (attr "length")
+        (cond [(eq_attr "alternative" "0,6") (const_int 9)
+               (eq_attr "alternative" "1,7") (const_int 11)
+               (eq_attr "alternative" "2") (const_int 8)
+               (eq_attr "alternative" "3") (const_int 10)
+               (eq_attr "alternative" "4")
+                 (if_then_else (ne (symbol_ref "TARGET_166_NATIVE") (const_int 0))
+                               (const_int 8) (const_int 7))
+               (eq_attr "alternative" "5")
+                 (if_then_else (ne (symbol_ref "TARGET_166_NATIVE") (const_int 0))
+                               (const_int 10) (const_int 9))]
+              (const_int 11)))])
 
 (define_insn "*adddi3"
   [(set (match_operand:DI 0 "nonimmediate_operand" "=r,r,r,r,o,o,o")
@@ -3080,17 +3102,34 @@
        }
    }")
 
-;; Normalized 71-bit subtraction.  CRY1 is no borrow from the
-;; low 35-bit payload; the redundant sign must be restored afterwards.
+;; Normalized 71-bit subtraction.  CRY1 is no borrow on the PDP-10,
+;; but borrow on the PDP-6 (complement minuend, add, complement result).
+;; The portable base uses that same arithmetic identity with ADD, whose
+;; carry polarity agrees on all processors.  Restore the redundant sign.
 (define_insn "subdi3_71_no_dadd"
   [(set (match_operand:DI 0 "register_operand" "=&r,&r")
-	(minus:DI (match_operand:DI 1 "register_operand" "0,r")
-		  (match_operand:DI 2 "reg_or_mem_operand" "ro,ro")))]
+        (minus:DI (match_operand:DI 1 "register_operand" "0,r")
+                  (match_operand:DI 2 "reg_or_mem_operand" "ro,ro")))]
   "TARGET_71BIT && !TARGET_KL10up"
-  "@
-   jfcl 17,.+1\;sub %Z0,%Z2\;jfcl 2,.+2\;%_subi %0,1\;sub %0,%2\;tlz %Z0,0400000\;tlne %0,0400000\;%_tlo %Z0,0400000
-   move %0,%1\;move %Z0,%Z1\;jfcl 17,.+1\;sub %Z0,%Z2\;jfcl 2,.+2\;%_subi %0,1\;sub %0,%2\;tlz %Z0,0400000\;tlne %0,0400000\;%_tlo %Z0,0400000"
-  [(set_attr "length" "8,10")])
+  {
+    if (which_alternative == 1)
+      output_asm_insn ("move %0,%1\;move %Z0,%Z1", operands);
+    if (TARGET_166_NATIVE)
+      output_asm_insn ("jfcl 17,.+1\;sub %Z0,%Z2\;jfcl 2,.+2\;%_jrst .+2\;subi %0,1", operands);
+    else if (TARGET_166)
+      output_asm_insn ("setcm %Z0,%Z0\;jfcl 17,.+1\;add %Z0,%Z2\;jfcl 2,.+2\;%_jrst .+2\;subi %0,1\;setcm %Z0,%Z0", operands);
+    else
+      output_asm_insn ("jfcl 17,.+1\;sub %Z0,%Z2\;jfcl 2,.+2\;%_subi %0,1", operands);
+    return "sub %0,%2\;tlz %Z0,0400000\;tlne %0,0400000\;%_tlo %Z0,0400000";
+  }
+  [(set (attr "length")
+        (cond [(eq_attr "alternative" "0")
+                 (cond [(ne (symbol_ref "TARGET_166_NATIVE") (const_int 0)) (const_int 9)
+                        (ne (symbol_ref "TARGET_166") (const_int 0)) (const_int 11)]
+                       (const_int 8))]
+              (cond [(ne (symbol_ref "TARGET_166_NATIVE") (const_int 0)) (const_int 11)
+                     (ne (symbol_ref "TARGET_166") (const_int 0)) (const_int 13)]
+                    (const_int 10))))])
 
 ;; Raw pairs have radix 2^36.  Complement the low minuend and
 ;; ADD the low subtrahend: CRY0 is then borrow on every processor.
@@ -3432,7 +3471,7 @@
                 (match_operand:SI 2 "general_operand" "rm,I,i")))
    (set (subreg:SI (match_dup 0) 4)
         (mod:SI (match_dup 1) (match_dup 2)))]
-  ""
+  "!TARGET_166"
   "@
    idiv %0,%2
    idivi %0,%2
@@ -3442,8 +3481,43 @@
   [(set (match_operand:SI 0 "memory_operand" "=m")
         (div:SI (match_operand:SI 1 "register_operand" "r")
                 (match_dup 0)))]
-  ""
+  "!TARGET_166"
   "idivm %1,%0")
+
+;; The 166 IDIV setup discards bit 0 of abs(INT_MIN): see the
+;; Type 166 Instruction Manual, vol. 2, fig. 4-12, DST0--DST10B.
+;; Use the full signed dividend representation and DIV on the native
+;; PDP-6 and portable base.  DIV cannot divide a high magnitude of one
+;; by one, so return the identity quotient and zero remainder for +1.
+;; MIN/-1 and division by zero are undefined in C.  Earlyclobber is
+;; needed because the low word and high word are changed before DIV.
+(define_insn "pdp10_sdivmodsi4_166"
+  [(set (subreg:SI (match_operand:DI 0 "register_operand" "=&r,&r,&r") 0)
+        (div:SI (match_operand:SI 1 "register_operand" "0,0,0")
+                (match_operand:SI 2 "general_operand" "r,I,i")))
+   (set (subreg:SI (match_dup 0) 4)
+        (mod:SI (match_dup 1) (match_dup 2)))]
+  "TARGET_166"
+  {
+    if (GET_CODE (operands[2]) == CONST_INT && INTVAL (operands[2]) == 1)
+      return "setz %Z0,";
+    switch (which_alternative)
+      {
+      case 0:
+        return "setz %Z0,\;cain %2,1\;jrst .+4\;move %Z0,%0\;ash %0,-43\;div %0,%2";
+      case 1:
+        return "move %Z0,%0\;ash %0,-43\;divi %0,%2";
+      case 2:
+        return "move %Z0,%0\;ash %0,-43\;div %0,[%2]";
+      default:
+        abort ();
+      }
+  }
+  [(set (attr "length")
+        (cond [(eq_attr "alternative" "0") (const_int 6)
+               (ne (symbol_ref "GET_CODE (operands[2]) == CONST_INT && INTVAL (operands[2]) == 1")
+                   (const_int 0)) (const_int 1)]
+              (const_int 3)))])
 
 ;; IDIVI with indexing missing.
 ;; IDIVB missing.
@@ -3458,7 +3532,15 @@
      rtx temp0 = gen_rtx_SUBREG (SImode, temp, 0);
 
      emit_move_insn (temp0, operands[1]);
-     emit_insn (gen_IDIV (temp, temp0, operands[2]));
+     if (TARGET_166)
+       {
+         if (!register_operand (operands[2], SImode)
+             && GET_CODE (operands[2]) != CONST_INT)
+           operands[2] = force_reg (SImode, operands[2]);
+         emit_insn (gen_pdp10_sdivmodsi4_166 (temp, temp0, operands[2]));
+       }
+     else
+       emit_insn (gen_IDIV (temp, temp0, operands[2]));
      emit_move_insn (operands[0], temp0);
      DONE;
    }")
@@ -3474,7 +3556,15 @@
      rtx temp1 = gen_rtx_SUBREG (SImode, temp, 4);
 
      emit_move_insn (temp0, operands[1]);
-     emit_insn (gen_IDIV (temp, temp0, operands[2]));
+     if (TARGET_166)
+       {
+         if (!register_operand (operands[2], SImode)
+             && GET_CODE (operands[2]) != CONST_INT)
+           operands[2] = force_reg (SImode, operands[2]);
+         emit_insn (gen_pdp10_sdivmodsi4_166 (temp, temp0, operands[2]));
+       }
+     else
+       emit_insn (gen_IDIV (temp, temp0, operands[2]));
      emit_move_insn (operands[0], temp1);
      DONE;
    }")
@@ -3494,7 +3584,15 @@
      rtx temp1 = gen_rtx_SUBREG (SImode, temp, 4);
 
      emit_move_insn (temp0, operands[1]);
-     emit_insn (gen_IDIV (temp, temp0, operands[2]));
+     if (TARGET_166)
+       {
+         if (!register_operand (operands[2], SImode)
+             && GET_CODE (operands[2]) != CONST_INT)
+           operands[2] = force_reg (SImode, operands[2]);
+         emit_insn (gen_pdp10_sdivmodsi4_166 (temp, temp0, operands[2]));
+       }
+     else
+       emit_insn (gen_IDIV (temp, temp0, operands[2]));
      emit_move_insn (operands[0], temp0);
      emit_move_insn (operands[3], temp1);
      DONE;

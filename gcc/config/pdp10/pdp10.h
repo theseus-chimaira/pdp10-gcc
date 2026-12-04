@@ -260,6 +260,9 @@ extern int target_model;
 
 #define TARGET_CPU	(target_flags & CPU_MASK)
 #define TARGET_166	(TARGET_CPU == CPU_166)
+/* The portable base shares the 166 instruction repertoire, not its
+   subtraction carry polarity.  An explicit 166 (including pdp6) is native. */
+#define TARGET_166_NATIVE (TARGET_166 && pdp10_arch && !strcmp (pdp10_arch, "166"))
 #define TARGET_KA10	(TARGET_CPU == CPU_KA10)
 #define TARGET_KI10	(TARGET_CPU == CPU_KI10)
 #define TARGET_KL10	(TARGET_CPU == CPU_KL10)
