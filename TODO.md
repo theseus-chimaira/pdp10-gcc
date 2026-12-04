@@ -7,7 +7,7 @@ and documentation.
 Generic GCC 3.2 comments for unrelated targets are not repeated here. They are
 upstream historical maintenance notes rather than work specific to this fork.
 
-## Current processor integration boundary (2026-12-04 v55)
+## Current processor integration boundary (2026-12-04 v56)
 
 Physical machines are unavailable. All processor and toolchain acceptance
 uses historical documentation, emulator/model execution and independent
@@ -21,7 +21,8 @@ The following seven tasks are required before KA10:
 - [x] Task A: Verify signed DIV/MOD memory-divisor cost selection;
   explicit register-divisor estimate, equivalent prices and focused tests
   complete (v55).
-- [ ] Task B: Revalidate the source-bound audit after the native DAS commit.
+- [x] Task B: Revalidate the source-bound audit after the native DAS commit;
+  current host build, exact retained objects and V8 review pass (v56).
 - [ ] Task C: Review remaining exceptional RTL cost fallbacks within supported shapes.
 - [ ] Task D: Benchmark shared libc routines against scalar alternatives.
 - [ ] Task E: Verify the BLT four-word crossover in modeled ticks and resident words.
