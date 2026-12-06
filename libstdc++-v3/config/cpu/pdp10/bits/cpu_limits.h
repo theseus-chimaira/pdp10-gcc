@@ -73,7 +73,7 @@
 #define __glibcpp_f36_min		1.46936794e-39F
 #define __glibcpp_f36_max		1.70141182e+38F
 #define __glibcpp_f36_digits		27
-#define __glibcpp_f36_digits10		8
+#define __glibcpp_f36_digits10		7
 #define __glibcpp_f36_radix		2
 #define __glibcpp_f36_epsilon		1.49011612e-08F
 #define __glibcpp_f36_round_error	1.0F
@@ -86,7 +86,7 @@
 #define __glibcpp_f72_digits		62
 #define __glibcpp_f72_digits10		18
 #define __glibcpp_f72_radix		2
-#define __glibcpp_f72_epsilon		4.33680868994201774e-19
+#define __glibcpp_f72_epsilon		4.336808689942017736029811203479766845703125e-19
 #define __glibcpp_f72_round_error	1.0
 #define __glibcpp_f72_min_exponent	-128
 #define __glibcpp_f72_min_exponent10	-38

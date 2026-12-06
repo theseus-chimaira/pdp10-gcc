@@ -190,6 +190,54 @@ FUNC(divdf3):
 	HALT
 #endif
 
+/* Native arithmetic alternatives are selected by the architecture
+   multilib build, never added to the portable archive. */
+#if defined(L_166_muldf3) || defined(L_166_divdf3)
+#include "pdp10-166-df-muldiv-v86.s"
+#endif
+#if defined(L_166_adddf3) || defined(L_166_negdf2)
+#include "pdp10-166-df-addneg-v88.s"
+#endif
+
+#ifdef L_truncdfsf2
+; Canonical D-format -> SF, round once to nearest, ties to even.
+; AC1:AC2 contain the packed double; AC1 returns the single.  AC3
+; remembers the sign.  No local storage, stack adjustment or subcall.
+; The continuation supplies 35 discarded bits, including sticky.
+; Its redundant sign bit is not payload (later hardware can clear it).
+; Decode the signed 71-bit value independently of that bit.
+        GLOBAL(FUNC(truncdfsf2))
+FUNC(truncdfsf2):
+        MOVE 3,1
+        TLZ 2,0400000
+        JUMPGE 1,%Ltruncdfsf_mag
+        SETCA 1,1
+        MOVN 2,2
+        TLZN 2,0400000
+         ADDI 1,1
+%Ltruncdfsf_mag:
+        CAMGE 2,[0200000000000]
+         JRST %Ltruncdfsf_sign
+        CAME 2,[0200000000000]
+         JRST %Ltruncdfsf_round
+        TRNN 1,1
+         JRST %Ltruncdfsf_sign
+%Ltruncdfsf_round:
+; Above halfway, or exact halfway with odd retained fraction.  A carry
+; past the largest representable magnitude saturates, matching literals.
+        CAME 1,[0377777777777]
+         ADDI 1,1
+; A fraction carry increments the exponent and leaves a zero fraction.
+; Set the normalization bit (not needed for zero, which never rounds up).
+        TDNN 1,[0777777777]
+         TLO 1,0400
+%Ltruncdfsf_sign:
+        JUMPGE 3,%Ltruncdfsf_done
+        MOVNS 1
+%Ltruncdfsf_done:
+        RETURN
+#endif
+
 #ifdef L_cmpdf2
 ; Three-way comparison of canonical D-format doubles.  Compare the signed
 ; high words first.  If they are equal, AC2 and AC4 have the same copied
@@ -508,6 +556,14 @@ FUNC(fixsfdi):
 ; D-format is a 71-bit two's-complement value: AC2 bit 35 copies the
 ; sign and the remaining 35 bits continue the fraction.
 	GLOBAL(FUNC(fixdfsi))
+#ifdef PDP10_DOBJ
+; For representable unsigned results the same logical shifts recover
+; all 36 magnitude bits, including bit 35.  The signed and unsigned
+; C domains overlap; a negative fractional input truncates to zero.
+; Share the implementation rather than subtracting 2^35 in DF.
+	GLOBAL(FUNC(fixunsdfsi))
+FUNC(fixunsdfsi):
+#endif
 FUNC(fixdfsi):
 	MOVE 5,1
 	JUMPGE 5,%Lfixdf_mag
@@ -535,8 +591,8 @@ FUNC(fixdfsi):
 %Lfixdf_nonfrac:
 	CAIG 6,032
 	 JRST %Lfixdf_highonly
-; k > 26: combine the 27 high fraction bits with up to eight continuation
-; bits from AC2.
+; k > 26: combine the 27 high fraction bits with up to nine continuation
+; bits from AC2 (eight for the positive signed range).
 	MOVE 7,6
 	SUBI 7,032
 	AND 1,[0777777777]

@@ -645,6 +645,164 @@ earith (value, icode, r1, r2)
   earith_mode (value, icode, r1, r2, VOIDmode);
 }
 
+#ifdef PDP10
+/* Host-only Type 166 SF arithmetic, following FAT/FMT/FDT and EMNF.
+   These are physical signed fractions, not ideal magnitude rounding.
+   See the independently qualified F1 instruction model.  Use unsigned
+   64-bit arithmetic for the combined signed fraction to avoid host
+   signed overflow, negative left shifts and implementation-defined
+   arithmetic right shifts.  */
+#define FP6_SIGN (1ULL << 35)
+#define FP6_UNIT (1ULL << 27)
+#define FP6_WORD_MASK ((1ULL << 36) - 1)
+#define FP6_SIGN64 (1ULL << 63)
+#define FP6_MASK64 0xffffffffffffffffULL
+
+static unsigned long long
+pdp6_sf_asr (unsigned long long n, unsigned int k)
+{
+  n &= FP6_MASK64;
+  if (!k)
+    return n;
+  return ((n >> k) | ((n & FP6_SIGN64)
+                      ? (FP6_MASK64 << (64-k)) : 0)) & FP6_MASK64;
+}
+
+static unsigned long long
+pdp6_sf_word (const UEMUSHORT *d)
+{
+  UEMUSHORT w[5];
+  etopdp10 (d, w, SFmode);
+  return ((unsigned long long) w[0] << 20)
+    | ((unsigned long long) w[1] << 4) | (w[2] >> 12);
+}
+
+static long
+pdp6_sf_unpack (unsigned long long w, int *e)
+{
+  long f = (long) (w & (FP6_UNIT-1));
+  *e = (w >> 27) & 255;
+  if (w & FP6_SIGN)
+    {
+      *e = 255 - *e;
+      f -= (long) FP6_UNIT;
+    }
+  return f;
+}
+
+static long
+pdp6_sf_high (unsigned long long n)
+{
+  long h = (long) (n >> 35);
+  if (n & FP6_SIGN64)
+    h -= 1L << 29;
+  return h;
+}
+
+/* Return false for a divide check or exponent overflow.  The compiler
+   cannot express the hardware flags in a REAL_CST; exceptional folding
+   is deliberately not included in this normal finite-value contract. */
+static int
+pdp6_fold_sf (int code, const UEMUSHORT *d1, const UEMUSHORT *d2,
+              UEMUSHORT *v)
+{
+  unsigned long long a, b, n, ax, ay, q, r, w;
+  long x, y, hi;
+  int e, f, gap, t, rounded = 0;
+  UEMUSHORT raw[5];
+
+  if (code != PLUS_EXPR && code != MINUS_EXPR
+      && code != MULT_EXPR && code != RDIV_EXPR)
+    return 0;
+  a = pdp6_sf_word (d1);
+  b = pdp6_sf_word (d2);
+  if (code == MINUS_EXPR)
+    b = (-b) & FP6_WORD_MASK;
+  x = pdp6_sf_unpack (a, &e);
+  y = pdp6_sf_unpack (b, &f);
+  switch (code)
+    {
+    case PLUS_EXPR:
+    case MINUS_EXPR:
+      if (e < f)
+        {
+          t = e; e = f; f = t;
+          hi = x; x = y; y = hi;
+        }
+      gap = e - f;
+      n = (unsigned long long) x << 35;
+      if (gap <= 63)
+        n += pdp6_sf_asr ((unsigned long long) y << 35, gap);
+      n = pdp6_sf_asr (n, 1);
+      ++e;
+      break;
+    case MULT_EXPR:
+      n = (((unsigned long long) ((long long) x * y) << 8)
+           | (y < 0 ? 255 : 0)) & FP6_MASK64;
+      e = e + f - 128;
+      break;
+    case RDIV_EXPR:
+      ax = x < 0 ? -x : x;
+      ay = y < 0 ? -y : y;
+      if (!ay || ax >= 2 * ay)
+        return 0;
+      q = (ax << 28) / ay;
+      r = (ax << 28) % ay;
+      if ((x < 0) != (y < 0))
+        q = -q;
+      if (x < 0)
+        r = -r;
+      /* FDT1/NRT0 shift the signed quotient/remainder pair twice.
+         Form the already shifted pair: its unshifted form can need
+         65 signed host bits. */
+      n = ((q << 33) | ((r & (FP6_SIGN-1)) >> 2)) & FP6_MASK64;
+      e = e - f + 129;
+      break;
+    default:
+      return 0;
+    }
+  for (;;)
+    {
+      hi = pdp6_sf_high (n);
+      if (!hi && !(n & (FP6_SIGN >> 1)))
+        {
+          eclear (v);
+          return 1;
+        }
+      while (((unsigned long long) hi & (FP6_UNIT-1)) != FP6_UNIT/2
+             && !!(hi & (FP6_UNIT/2)) == (hi < 0))
+        {
+          n = (n << 1) & FP6_MASK64;
+          --e;
+          hi = pdp6_sf_high (n);
+        }
+      if (e < 0 || e > 255)
+        return 0;
+      if (!rounded && (n & (FP6_SIGN >> 1)))
+        {
+          n = pdp6_sf_asr (n + FP6_SIGN, 1);
+          ++e;
+          rounded = 1;
+          continue;
+        }
+      w = (hi < 0 ? FP6_SIGN : 0)
+        | ((unsigned long long) (hi < 0 ? 255-e : e) << 27)
+        | ((unsigned long long) hi & (FP6_UNIT-1));
+      raw[0] = w >> 20;
+      raw[1] = (w >> 4) & 0xffff;
+      raw[2] = (w & 15) << 12;
+      raw[3] = raw[4] = 0;
+      pdp10toe (raw, v, SFmode);
+      return 1;
+    }
+}
+#undef FP6_SIGN
+#undef FP6_UNIT
+#undef FP6_WORD_MASK
+#undef FP6_SIGN64
+#undef FP6_MASK64
+#endif
+
 /* Arithmetic in a known target mode.  The KI10 DFDV instruction
    truncates its 62-bit quotient rather than rounding it.  */
 void
@@ -657,6 +815,10 @@ earith_mode (value, icode, r1, r2, mode)
 {
   UEMUSHORT d1[NE], d2[NE], v[NE];
   enum tree_code code;
+#ifdef PDP10
+  extern int rndprc;
+  int rndsav;
+#endif
 
   GET_REAL (r1, d1);
   GET_REAL (r2, d2);
@@ -674,6 +836,21 @@ earith_mode (value, icode, r1, r2, mode)
     }
 #endif
   code = (enum tree_code) icode;
+#ifdef PDP10
+  if (TARGET_166_NATIVE && mode == SFmode
+      && pdp6_fold_sf (icode, d1, d2, v))
+    {
+      PUT_REAL (v, value);
+      return;
+    }
+  /* Software D-format arithmetic has one nearest-even rounding to
+     62 bits.  Rounding to the wider e precision first loses the
+     distinction between exact ties and values just beside them.  Do
+     not change the existing later-CPU hardware arithmetic policy. */
+  rndsav = rndprc;
+  if (mode == DFmode && !TARGET_GFLOAT && !TARGET_KI10up)
+    rndprc = 62;
+#endif
   switch (code)
     {
     case PLUS_EXPR:
@@ -718,7 +895,10 @@ earith_mode (value, icode, r1, r2, mode)
       emov (ezero, v);
       break;
     }
-PUT_REAL (v, value);
+#ifdef PDP10
+  rndprc = rndsav;
+#endif
+  PUT_REAL (v, value);
 }
 
 
@@ -1215,6 +1395,12 @@ exact_real_inverse (mode, r)
   REAL_VALUE_TYPE rinv;
   int i;
 
+#ifdef PDP10
+  /* Even an exactly representable power-of-two reciprocal can change
+     a negative boundary fraction through Type 166 FMT normalization. */
+  if (TARGET_166_NATIVE && mode == SFmode)
+    return 0;
+#endif
   GET_REAL (r, e);
 
   /* Test for input in range.  Don't transform IEEE special values.  */
@@ -1353,8 +1539,19 @@ etarsingle (r)
 
   GET_REAL (&r, e);
   etoe24 (e, e);
+#ifdef PDP10
+  /* SF occupies a complete 36-bit word.  The generic endian helper
+     produces only the upper 32 bits of that representation.  Pack
+     all 36 bits into the host long, as required by the RTL interface. */
+  if (HOST_BITS_PER_LONG < 36)
+    abort ();
+  l = (long) (((unsigned HOST_WIDE_INT) e[0] << 20)
+              | ((unsigned HOST_WIDE_INT) e[1] << 4)
+              | ((unsigned HOST_WIDE_INT) e[2] >> 12));
+#else
   endian (e, &l, SFmode);
-  return ((long) l);
+#endif
+  return l;
 }
 
 /* Convert X to a decimal ASCII string S for output to an assembly
@@ -2598,6 +2795,17 @@ emdnorm (s, lost, subflg, exp, rcntrl)
     }
 #endif
   exp -= j;
+#ifdef PDP10
+  /* Exponent field zero is a normal PDP-10 exponent, not an IEEE
+     denormal.  Values below the minimum normal exponent have no
+     denormal encoding.  This test is only for target-format rounding,
+     not the wider internal e arithmetic.  */
+  if ((rndprc == 27 || rndprc == 62) && exp < 0)
+    {
+      ecleaz (s);
+      return;
+    }
+#endif
 #ifndef INFINITY
   if (exp >= 32767L)
     goto overf;
@@ -2726,6 +2934,9 @@ emdnorm (s, lost, subflg, exp, rcntrl)
      most significant bit and the number is denormal.
      Intel long double denormals also lose one bit of precision.  */
   if ((exp <= 0) && (rndprc != NBITS)
+#ifdef PDP10
+      && rndprc != 27 && rndprc != 62
+#endif
       && ((rndprc != 64) || ((rndprc == 64) && ! REAL_WORDS_BIG_ENDIAN)))
     {
       lost |= s[NI - 1] & 1;
@@ -2768,6 +2979,9 @@ emdnorm (s, lost, subflg, exp, rcntrl)
  mddone:
 /* Undo the temporary shift for denormal values.  */
   if ((exp <= 0) && (rndprc != NBITS)
+#ifdef PDP10
+      && rndprc != 27 && rndprc != 62
+#endif
       && ((rndprc != 64) || ((rndprc == 64) && ! REAL_WORDS_BIG_ENDIAN)))
     {
       eshup1 (s);
@@ -5352,6 +5566,188 @@ asctoe (s, y)
   asctoeg (s, y, NBITS);
 }
 
+#ifdef PDP10
+/* Exact decimal-to-D/S conversion.  A finite PDP-10 rounding boundary
+   is a dyadic rational with at most 191 fractional decimal places
+   (DF, minimum exponent, half an ulp).  Keep 192 places plus a sticky
+   bit, and 40 integer places for the whole representable range.
+   Compare and subtract exact successive powers of two in decimal.
+   No approximate power-of-ten multiplication, host floating arithmetic,
+   or precision-dependent double rounding enters the decision.  */
+#define PDP10_DEC_INTEGER 40
+#define PDP10_DEC_FRACTION 192
+#define PDP10_DEC_DIGITS (PDP10_DEC_INTEGER + PDP10_DEC_FRACTION)
+
+static void
+pdp10_decimal_half (unsigned char *a)
+{
+  int i, carry = 0;
+  for (i = 0; i < PDP10_DEC_DIGITS; ++i)
+    {
+      int v = carry * 10 + a[i];
+      a[i] = v / 2;
+      carry = v % 2;
+    }
+  /* Every threshold used for a rounding decision is exact here. */
+}
+
+static void
+pdp10_decimal_sub (unsigned char *a, const unsigned char *b)
+{
+  int i, borrow = 0;
+  for (i = PDP10_DEC_DIGITS - 1; i >= 0; --i)
+    {
+      int v = a[i] - b[i] - borrow;
+      borrow = v < 0;
+      a[i] = v + 10 * borrow;
+    }
+}
+
+static int
+pdp10_decimal_to_words (const char *s, UEMUSHORT *y, int p)
+{
+  unsigned char a[PDP10_DEC_DIGITS], threshold[PDP10_DEC_DIGITS];
+  const char *first, *end, *q;
+  long point = 0, exp = 0, limit, pos;
+  int sign = 0, dot = 0, digits = 0, esign = 1;
+  int i, j, carry, e, sticky = 0, overflow = 0;
+  unsigned long long m = 0;
+  UEMUSHORT xi[NI];
+
+  while (*s == ' ')
+    ++s;
+  if (*s == '-' || *s == '+')
+    sign = *s++ == '-';
+  first = s;
+  while (ISDIGIT (*s) || *s == '.')
+    {
+      if (*s == '.')
+        {
+          if (dot)
+            return 0;
+          dot = 1;
+        }
+      else
+        {
+          if (!dot)
+            ++point;
+          digits = 1;
+        }
+      ++s;
+    }
+  end = s;
+  if (!digits)
+    return 0;
+  if (*s == 'e' || *s == 'E')
+    {
+      ++s;
+      if (*s == '-' || *s == '+')
+        esign = *s++ == '-' ? -1 : 1;
+      if (!ISDIGIT (*s))
+        return 0;
+      /* Exponents beyond the input digit count cannot be rescued by
+         leading zeros.  Clamp before arithmetic can overflow. */
+      limit = (end - first) + 512;
+      while (ISDIGIT (*s))
+        {
+          int d = *s++ - '0';
+          exp = exp > (limit - d) / 10 ? limit : exp * 10 + d;
+        }
+      point += esign * exp;
+    }
+  while (*s == ' ' || *s == '\n' || *s == '\r')
+    ++s;
+  if (*s)
+    return 0;
+
+  memset (a, 0, sizeof a);
+  memset (threshold, 0, sizeof threshold);
+  pos = PDP10_DEC_INTEGER - point;
+  for (q = first; q < end; ++q)
+    if (*q != '.')
+      {
+        if (*q != '0')
+          {
+            if (pos < 0)
+              overflow = 1;
+            else if (pos >= PDP10_DEC_DIGITS)
+              sticky = 1;
+            else
+              a[pos] = *q - '0';
+          }
+        ++pos;
+      }
+
+  /* Start with 2^127, the first exponent outside the format. */
+  threshold[PDP10_DEC_INTEGER - 1] = 1;
+  for (i = 0; i < 127; ++i)
+    {
+      carry = 0;
+      for (j = PDP10_DEC_INTEGER - 1; j >= 0; --j)
+        {
+          int v = 2 * threshold[j] + carry;
+          threshold[j] = v % 10;
+          carry = v / 10;
+        }
+    }
+  if (overflow || memcmp (a, threshold, sizeof a) >= 0)
+    goto saturate;
+
+  /* Find the leading binary bit.  There is no denormal format. */
+  for (e = 127; e >= -128; --e)
+    {
+      pdp10_decimal_half (threshold);
+      if (memcmp (a, threshold, sizeof a) >= 0)
+        break;
+    }
+  if (e < -128)
+    {
+      memset (y, 0, 5 * sizeof (*y));
+      return 1;
+    }
+  for (i = 0; i < p; ++i)
+    {
+      m <<= 1;
+      if (memcmp (a, threshold, sizeof a) >= 0)
+        {
+          pdp10_decimal_sub (a, threshold);
+          m |= 1;
+        }
+      pdp10_decimal_half (threshold);
+    }
+  /* threshold is the half-ulp.  Equal plus discarded nonzero digits
+     is strictly above halfway, otherwise exact ties round to even. */
+  i = memcmp (a, threshold, sizeof a);
+  if (i > 0 || (i == 0 && (sticky || (m & 1))))
+    ++m;
+  if (m == (1ULL << p))
+    {
+      m >>= 1;
+      ++e;
+    }
+  if (e > 127)
+    {
+    saturate:
+      e = 127;
+      m = (1ULL << p) - 1;
+#ifdef ERANGE
+      errno = ERANGE;
+#endif
+    }
+  ecleaz (xi);
+  xi[0] = sign ? 0xffff : 0;
+  xi[E] = e + 128;
+  m <<= 64 - p;
+  for (i = 0; i < 4; ++i)
+    xi[M + 1 + i] = (m >> (48 - 16 * i)) & 0xffff;
+  topdp10 (xi, y, p == 27 ? SFmode : DFmode);
+  return 1;
+}
+#undef PDP10_DEC_DIGITS
+#undef PDP10_DEC_FRACTION
+#undef PDP10_DEC_INTEGER
+#endif
+
 /* Convert ASCII string SS to e type Y, with a specified rounding precision
    of OPREC bits.  BASE is 16 for C99 hexadecimal floating constants.  */
 
@@ -5368,6 +5764,12 @@ asctoeg (ss, y, oprec)
   UEMUSHORT nsign;
   char *sp, *s, *lstr;
   int base = 10;
+
+#ifdef PDP10
+  if ((oprec == 27 || oprec == 62)
+      && pdp10_decimal_to_words (ss, y, oprec))
+    return;
+#endif
 
   /* Copy the input string.  */
   lstr = (char *) alloca (strlen (ss) + 1);
@@ -6649,8 +7051,7 @@ topdp10 (x, y, mode)
   int i;
 
   /* Short-circuit the zero case */
-  if (x[0] == 0		/* Zero exponent and sign */
-      && x[E] == 0
+  if (x[E] == 0		/* Zero exponent; either sign. */
       && x[M] == 0	/* The rest is for zero mantissa */
       && x[M+1] == 0
       && x[M+2] == 0
@@ -6659,7 +7060,7 @@ topdp10 (x, y, mode)
 			     && x[M+4] == 0)))
     {
       /* We have a zero.  Put it into the output and return. */
-      memset (y, 0, NE * sizeof (EMUSHORT));
+      memset (y, 0, 5 * sizeof (EMUSHORT));
       return;
     }
 
@@ -6670,6 +7071,20 @@ topdp10 (x, y, mode)
 #ifdef ERANGE
       errno = ERANGE;
 #endif
+      memset (y, 0, 5 * sizeof (EMUSHORT));
+      if (i > 127)
+        {
+          y[0] = 0x7fff;
+          y[1] = 0xffff;
+          y[2] = mode == SFmode ? 0xf000 : 0xf7ff;
+          if (mode == DFmode)
+            {
+              y[3] = 0xffff;
+              y[4] = 0xff00;
+            }
+          if (x[0])
+            pdp10negate (y, mode);
+        }
       return;
     }
 
@@ -6849,6 +7264,9 @@ REAL_VALUE_TYPE
 ereal_unto_float (f)
      long f;
 {
+#ifdef PDP10
+  return ereal_from_float ((HOST_WIDE_INT) f);
+#else
   REAL_VALUE_TYPE r;
   UEMUSHORT s[2];
   UEMUSHORT e[NE];
@@ -6870,6 +7288,7 @@ ereal_unto_float (f)
   /* Output E-type to REAL_VALUE_TYPE.  */
   PUT_REAL (e, &r);
   return r;
+#endif
 }
 
 
@@ -6917,9 +7336,21 @@ ereal_from_float (f)
      HOST_WIDE_INT f;
 {
   REAL_VALUE_TYPE r;
+#ifdef PDP10
+  UEMUSHORT s[5];
+#else
   UEMUSHORT s[2];
+#endif
   UEMUSHORT e[NE];
 
+#ifdef PDP10
+  /* Invert the 36-bit encoding above, not the generic 32-bit format.
+     pdp10toe also examines the padding pieces in its zero check. */
+  s[0] = (UEMUSHORT) ((unsigned HOST_WIDE_INT) f >> 20);
+  s[1] = (UEMUSHORT) ((unsigned HOST_WIDE_INT) f >> 4);
+  s[2] = (UEMUSHORT) ((f & 15) << 12);
+  s[3] = s[4] = 0;
+#else
   /* Convert 32 bit integer to array of 16 bit pieces in target machine order.
    This is the inverse operation to what the function `endian' does.  */
   if (REAL_WORDS_BIG_ENDIAN)
@@ -6932,6 +7363,7 @@ ereal_from_float (f)
       s[0] = (UEMUSHORT) f;
       s[1] = (UEMUSHORT) (f >> 16);
     }
+#endif
   /* Convert and promote the target float to E-type.  */
   e24toe (s, e);
   /* Output E-type to REAL_VALUE_TYPE.  */

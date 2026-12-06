@@ -89,9 +89,13 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 #include "function.h"
 #include "ggc.h"
 #include "pdp10-protos.h"
+#include "pdp10-cpu-names-v71.h"
 #include "pdp6-prices-v26.h"
 #include "pdp6-prices-v34.h"
 #include "pdp6-prices-v43.h"
+#include "pdp6-prices-native-v109.h"
+#include "pdp6-prices-portable-v109.h"
+#include "pdp6-inline-float-prices-v113.h"
 #include "pdp6-cost-model-v7.h"
 #include "c-tree.h"
 #include "hash.h"
@@ -228,7 +232,6 @@ static rtx	pdp10_output_unwrap_address PARAMS ((rtx x));
 static rtx	pdp10_output_add_address_offset PARAMS ((rtx x,
 						       HOST_WIDE_INT offset));
 static int	pdp10_pad_varargs_down_p PARAMS ((HOST_WIDE_INT size));
-int	pdp10_word_address_plus_one_p PARAMS ((rtx first, rtx second));
 
 #define ADDRESS_MASK (TARGET_EXTENDED ? HWINT (07777777777) : HWINT (0777777))
 
@@ -410,7 +413,6 @@ struct gcc_target targetm = TARGET_INITIALIZER;
 
 **********************************************************************/
 
-static char *normalize_cpu_name PARAMS ((char *name));
 static int available_regs PARAMS ((void));
 static void pdp10_set_reg_alloc_order PARAMS ((void));
 
@@ -483,70 +485,26 @@ int target_model = MODEL_NONE;
 /* What byte size to use for string literals.  */
 int pdp10_string_literal_byte_size = 9;
 
-/* A table to match the canonical -mcpu name with the numerical cpu
-   type, and also two bit masks to enable or disable features.  */
+/* CPU capabilities, from the same name table used by the driver. */
+#define PDP10_CPU_ROW(n, c, e, d) { n, c, e, d },
 static struct { const char *name; int cpu; int enable; int disable; }
-cpu_table[] =
-{
-  /* name,	cpu,		enable,		disable */
+cpu_table[] = { PDP10_CPU_NAMES (PDP10_CPU_ROW) };
+#undef PDP10_CPU_ROW
 
-  { "base",	CPU_166,	OPT_UNEXTENDED,	CPU_EXTENDED	},
-  { "pdp10",	CPU_KA10,	OPT_UNEXTENDED,	CPU_EXTENDED	},
-  { "166",	CPU_166,	OPT_UNEXTENDED,	CPU_EXTENDED	},
-  { "ka10",	CPU_KA10,	OPT_UNEXTENDED,	CPU_EXTENDED	},
-  { "ki10",	CPU_KI10,	OPT_UNEXTENDED,	CPU_EXTENDED	},
-  { "ks10",	CPU_KS10,	0,		CPU_EXTENDED	},
-  { "kl10",	CPU_KL10,	CPU_EXTENDED,	0		},
-  { "sc20",	CPU_KL10,	CPU_EXTENDED,	0		},
-  { "sc25",	CPU_KL10,	CPU_EXTENDED,	0		},
-  { "sc30m",	CPU_KL10,	CPU_EXTENDED,	0		},
-  { "sc40",	CPU_KL10,	CPU_EXTENDED,	0		},
-  { "xkl1",	CPU_XKL1,	CPU_EXTENDED,	0		},
-  { "xkl2",	CPU_XKL2,	CPU_EXTENDED,	0		},
-};
-
-/* A table to find the canonical cpu name.  */
-static struct { const char *alias; const char *name; }
-cpu_alias[] =
-{
-  { "pdp6",	"166"	},
-  { "ka",	"ka10"	},
-  { "ki",	"ki10"	},
-  { "kl",	"kl10"	},
-  { "ks",	"ks10"	},
-  { "sc30",	"sc30m"	},
-};
-
-/* Normalize the cpu name passed in NAME.  All characters are
-   converted to lower-case, and '-' characters are removed.  Finally,
-   cpu aliases are resolved.  */
+/* Diagnose invalid options even for direct cc1 invocations. */
 static char *
-normalize_cpu_name (name)
-     char *name;
+checked_cpu_name (char *name, const char *option)
 {
-  char *p, *q;
-  unsigned int i;
-
-  if (name == NULL)
+  const char *canonical;
+  if (!name)
     return NULL;
-
-  for (p = q = name; *p != 0; p++)
+  canonical = pdp10_normalize_cpu_name (name);
+  if (!canonical)
     {
-      if (*p != '-')
-	*q++ = TOLOWER (*p);
+      error ("unknown CPU `%s' for -m%s", name, option);
+      return NULL;
     }
-  *q = 0;
-
-  for (i = 0; i < ARRAY_SIZE (cpu_alias); i++)
-    {
-      if (strcmp (name, cpu_alias[i].alias) == 0)
-	{
-	  name = (char *)cpu_alias[i].name;
-	  break;
-	}
-    }
-
-  return name;
+  return (char *) canonical;
 }
 
 /* Return the number of registers available for -mregparm,
@@ -662,15 +620,15 @@ pdp10_override_options ()
      represented in RTL.  */
   flag_rename_registers = 0;
 
-  /* -mcpu is short for both -march and -mtune.  */
-  if (pdp10_cpu)
-    {
-      pdp10_arch = pdp10_cpu;
-      pdp10_tune = pdp10_cpu;
-    }
-
-  pdp10_arch = normalize_cpu_name (pdp10_arch);
-  pdp10_tune = normalize_cpu_name (pdp10_tune);
+  /* -mcpu supplies defaults; explicit -march/-mtune take precedence
+     independently, regardless of their command-line ordering. */
+  pdp10_cpu = checked_cpu_name (pdp10_cpu, "cpu=");
+  pdp10_arch = checked_cpu_name (pdp10_arch, "arch=");
+  pdp10_tune = checked_cpu_name (pdp10_tune, "tune=");
+  if (!pdp10_arch)
+    pdp10_arch = pdp10_cpu;
+  if (!pdp10_tune)
+    pdp10_tune = pdp10_cpu;
 
   if (pdp10_arch || pdp10_tune)
     {
@@ -688,11 +646,6 @@ pdp10_override_options ()
 	}
     }
 
-  if (pdp10_arch && TARGET_CPU == 0)
-    fprintf (stderr, "Unknown CPU: %s\n", pdp10_arch);
-  if (pdp10_tune && target_tune == 0)
-    fprintf (stderr, "Unknown CPU: %s\n", pdp10_tune);
-
   /* If no processor was selected explicitly, use the configured
      target baseline.  DAIMON sets this to the conservative base profile,
      implemented with PDP-6/166-safe instruction selection.  */
@@ -709,23 +662,12 @@ pdp10_override_options ()
     fprintf (stderr,
 	     "Can't use -mextended and -munextended at the same time\n");
 
-  /* Floating point is deliberately outside the DAIMOS PDP-6/KA10
-     baseline for now.  These options are accepted only as future
-     placeholders so build scripts and tests can spell the intended
-     capability without silently enabling any FP instruction patterns.  */
-  if ((target_flags & OPT_PDP6_FLOAT) && (target_flags & OPT_KA10_FLOAT))
-    fprintf (stderr,
-	     "warning: -mpdp6-float and -mka10-float are placeholders and cannot select a working FP backend yet\n");
+  /* Native Type 166 arithmetic retains the D-compatible representation.
+     G-format is not an alternative native PDP-6 mode. */
+  if (TARGET_166_NATIVE && (target_flags & OPT_GFLOAT))
+    error ("-mgfloat is incompatible with -march=pdp6 (166)");
 
-  if (target_flags & OPT_PDP6_FLOAT)
-    {
-      if (!TARGET_166)
-	fprintf (stderr,
-		 "warning: -mpdp6-float is intended for -march=166 only\n");
-      fprintf (stderr,
-	       "warning: -mpdp6-float is a placeholder; PDP-6 FP codegen is not implemented and will not be upward-compatible with KA10/PDP-10\n");
-    }
-
+  /* KA10/no-float placeholders are outside Task F. */
   if (target_flags & OPT_KA10_FLOAT)
     fprintf (stderr,
 	     "warning: -mka10-float is a placeholder; KA10/PDP-10 FP codegen is not implemented in the DAIMOS baseline yet\n");
@@ -1627,6 +1569,11 @@ pdp10_legitimate_address_p (mode, x, strict)
 
       /* Indirect addressing.  */
     case MEM:
+      /* Pre-KI10 pair transfers are two word accesses.  A memory-held
+         pointer must be evaluated once, before either word access;
+         an indirect EA cannot be offset to address the next word.  */
+      if (!TARGET_KI10up && (mode == DImode || mode == DFmode))
+        return 0;
       if (BYTE_MODE_P (mode))
 	return pdp10_legitimate_address_p (Pmode, XEXP (x, 0), strict);
 
@@ -2512,15 +2459,23 @@ pdp10_pdp6_softdf_ticks_v42 (rtx x)
   int ticks, extra = 0;
   if (GET_MODE (x) != DFmode || TARGET_GFLOAT || TARGET_KI10up)
     return -1;
+  /* Only the bare multilib driver selects these native members.  Tuning
+     a portable object for the 166 must not price a different archive.
+     Preserve the historical estimate for other target environments. */
+#define DF_SAMPLE(OP) (PDP10_BARE_LIBGCC_CONVERSIONS \
+  ? (TARGET_166_NATIVE ? PDP6_NATIVE_DF_##OP##_SAMPLE_V109 \
+                       : PDP6_SOFTDF_##OP##_SAMPLE_V109) \
+  : PDP6_SOFTDF_##OP##_SAMPLE_V43)
   switch (code)
     {
-    case NEG: ticks = PDP6_SOFTDF_NEG_SAMPLE_V43; break;
-    case PLUS: ticks = PDP6_SOFTDF_ADD_SAMPLE_V43; break;
-    case MINUS: ticks = PDP6_SOFTDF_SUB_SAMPLE_V43; break;
-    case MULT: ticks = PDP6_SOFTDF_MUL_SAMPLE_V43; break;
-    case DIV: ticks = PDP6_SOFTDF_DIV_SAMPLE_V43; break;
+    case NEG: ticks = DF_SAMPLE (NEG); break;
+    case PLUS: ticks = DF_SAMPLE (ADD); break;
+    case MINUS: ticks = DF_SAMPLE (SUB); break;
+    case MULT: ticks = DF_SAMPLE (MUL); break;
+    case DIV: ticks = DF_SAMPLE (DIV); break;
     default: return -1;
     }
+#undef DF_SAMPLE
   a = XEXP (x, 0);
   if (GET_MODE (a) != DFmode)
     return -1;
@@ -2884,14 +2839,44 @@ pdp10_pdp6_field_ticks_v10 (rtx field, int store)
       if (!sign && (store || size != 16) && size != 36
           && VALID_OWGBP_BYTE_SIZE_P (size)
           && GET_CODE (addr) == MEM && GET_MODE (addr) == Pmode
-          && !MEM_EXPR (operand) && !side_effects_p (addr))
+          && !side_effects_p (addr))
         {
           rtx pointer = XEXP (addr, 0);
+          tree expr = MEM_EXPR (operand);
           int ix = CONSTANT_ADDRESS_P (pointer) ? 0 : pdp10_pdp6_index_v7 (pointer);
+
+          /* The explicit SI field patterns require memory_operand.
+             A bare symbolic pointer location is not a legitimate
+             nested word address, even without declaration metadata.
+             PLUS(MEM,Y) is not a legitimate address either; the
+             defensive output sequence is not a priced RTL form. */
+          if (!pdp10_legitimate_address_p (SImode, addr, 0))
+            return -1;
+
+          /* A known full-word integer declaration cannot trigger
+             a narrow scalar output shortcut.  Keep the original
+             anonymous path; do not extend ambiguous metadata or
+             signed load sequences.  */
+          if (expr)
+            {
+              tree type = TREE_TYPE (expr);
+              rtx offset = MEM_OFFSET (operand);
+              if (!store
+                  || (TREE_CODE (expr) != VAR_DECL
+                      && TREE_CODE (expr) != PARM_DECL
+                      && TREE_CODE (expr) != RESULT_DECL)
+                  || !type || TREE_CODE (type) != INTEGER_TYPE
+                  || TYPE_PRECISION (type) != BITS_PER_WORD
+                  || !offset || GET_CODE (offset) != CONST_INT
+                  || INTVAL (offset) != 0)
+                return -1;
+            }
           if (ix < 0 || GET_CODE (pointer) == CONST_INT)
             return -1;
+          /* HRRZ reads AC before E on Type 166.  Its indexed
+             pointer fetch has the binary-read overlap schedule.  */
           return PDP6_HALF_LOAD_CORE + PDP6_TLO
-            + pdp6_core_extra_v7 (ix, PDP6_NO_INDIRECT_V7, PDP6_READ_WORD_V7)
+            + pdp6_core_extra_v7 (ix, PDP6_NO_INDIRECT_V7, PDP6_READ_BINARY_V7)
             + pdp10_pdp6_rebuilt_byte_ticks_v13 (size, pos, store);
         }
       if (!CONSTANT_ADDRESS_P (addr))
@@ -3497,6 +3482,222 @@ pdp10_pdp6_unary_ticks_v22 (rtx dest, rtx src, rtx both)
     + (form == 5 && !rtx_equal_p (a, both) ? PDP6_MOVE_AC : 0);
 }
 
+/* Only the measured inline conversion patterns.  The other floating
+   conversions expand to calls before combine; do not price their
+   whole archive bodies as RTL expressions.  Include a possible MOVE
+   for an untied register source, or one guarded full-word load. */
+static int
+pdp10_pdp6_inline_float_ticks_v113 (rtx x)
+{
+  rtx a = XEXP (x, 0);
+  enum machine_mode mode = GET_MODE (x), from = GET_MODE (a);
+  int extra;
+  if (TARGET_GFLOAT || !PDP10_BARE_LIBGCC_CONVERSIONS)
+    return -1;
+  if (GET_CODE (x) == UNSIGNED_FLOAT && REG_P (a))
+    {
+      if (from == QImode && mode == SFmode)
+        return PDP6_QI_SF_INLINE_SAMPLE_V113 + PDP6_MOVE_AC;
+      if (from == HImode && mode == SFmode)
+        return PDP6_HI_SF_INLINE_SAMPLE_V113 + PDP6_MOVE_AC;
+      if (from == QImode && mode == DFmode)
+        return PDP6_QI_DF_INLINE_SAMPLE_V113 + PDP6_MOVE_AC;
+      if (from == HImode && mode == DFmode)
+        return PDP6_HI_DF_INLINE_SAMPLE_V113 + PDP6_MOVE_AC;
+      return -1;
+    }
+  if (GET_CODE (x) != FLOAT_EXTEND || mode != DFmode || from != SFmode)
+    return -1;
+  if (REG_P (a))
+    return PDP6_SF_DF_INLINE_SAMPLE_V113 + PDP6_MOVE_AC;
+  extra = pdp10_pdp6_pattern_mem_v8 (a, PDP6_READ_WORD_V7);
+  if (extra < 0)
+    return -1;
+  return PDP6_SF_DF_INLINE_SAMPLE_V113 + PDP6_LOAD_CORE + extra;
+}
+
+/* The local word printer accepts a symbol or SYMBOL+integer as
+   indexed Y.  Its relocated value is not known to the cost hook;
+   use the existing unknown-Y carry envelope.  Do not admit encoded
+   byte-pointer constants or arbitrary CONST expression trees. */
+static int
+pdp10_pdp6_symbol_index_p_v182 (rtx addr)
+{
+  rtx y;
+  if (GET_CODE (addr) != PLUS || !REG_P (XEXP (addr, 0))
+      || pdp10_pdp6_index_v7 (addr) < 0)
+    return 0;
+  y = XEXP (addr, 1);
+  if (GET_CODE (y) == SYMBOL_REF)
+    return 1;
+  if (GET_CODE (y) != CONST)
+    return 0;
+  y = XEXP (y, 0);
+  return GET_CODE (y) == PLUS
+    && GET_CODE (XEXP (y, 0)) == SYMBOL_REF
+    && GET_CODE (XEXP (y, 1)) == CONST_INT
+    && INTVAL (XEXP (y, 1)) > -01000000
+    && INTVAL (XEXP (y, 1)) < 01000000;
+}
+
+/* The narrow subreg and masked insert templates consume only their
+   explicit low field.  For a known full-word integer declaration the
+   v175 output cannot use the destructive narrow-slot shortcut.
+   Allow ordinary indexed word addresses using the same field
+   timing as explicit ZERO_EXTRACT stores.  Do not price uncertain
+   metadata, encoded pointers or indirect reconstruction sequences. */
+static int
+pdp10_pdp6_field_store_ticks_v178 (rtx dest, rtx src)
+{
+  rtx field = dest, mem, offset, addr;
+  tree expr, type;
+  int width;
+  if (GET_CODE (dest) == SUBREG
+      && (GET_MODE (dest) == QImode || GET_MODE (dest) == HImode)
+      && REG_P (src) && GET_MODE (src) == GET_MODE (dest))
+    {
+      width = GET_MODE (dest) == QImode ? 9 : 18;
+      if (SUBREG_BYTE (dest) != (36 - width) / BITS_PER_UNIT)
+        return -1;
+      field = SUBREG_REG (dest);
+    }
+  else if (GET_CODE (dest) == ZERO_EXTRACT
+           && GET_CODE (src) == AND && GET_MODE (src) == SImode
+           && REG_P (XEXP (src, 0))
+           && GET_MODE (XEXP (src, 0)) == SImode
+           && GET_CODE (XEXP (src, 1)) == CONST_INT
+           && INTVAL (XEXP (src, 1)) == 511)
+    width = 9;
+  else
+    return -1;
+  if (GET_CODE (field) != ZERO_EXTRACT || GET_MODE (field) != SImode
+      || GET_CODE (XEXP (field, 1)) != CONST_INT
+      || INTVAL (XEXP (field, 1)) != width
+      || GET_CODE (XEXP (field, 2)) != CONST_INT
+      || INTVAL (XEXP (field, 2)) != 36 - width)
+    return -1;
+  mem = XEXP (field, 0);
+  if (GET_CODE (mem) != MEM || GET_MODE (mem) != SImode
+      || !memory_operand (mem, SImode) || !pdp10_scalar_mem_p (mem)
+      || pdp10_pdp6_pattern_mem_v8 (mem, PDP6_READ_WORD_V7) < 0)
+    return -1;
+  addr = XEXP (mem, 0);
+  if (GET_CODE (addr) != SYMBOL_REF
+      && !pdp10_pdp6_symbol_index_p_v182 (addr)
+      && !(pdp10_pdp6_index_v7 (addr) >= 0
+           && (REG_P (addr)
+               || (GET_CODE (addr) == PLUS
+                   && GET_CODE (XEXP (addr, 1)) == CONST_INT
+                   && INTVAL (XEXP (addr, 1)) > -01000000
+                   && INTVAL (XEXP (addr, 1)) < 01000000))))
+    return -1;
+  expr = MEM_EXPR (mem);
+  offset = MEM_OFFSET (mem);
+  if (!expr || (TREE_CODE (expr) != VAR_DECL
+                && TREE_CODE (expr) != PARM_DECL
+                && TREE_CODE (expr) != RESULT_DECL)
+      || !offset || GET_CODE (offset) != CONST_INT || INTVAL (offset) != 0)
+    return -1;
+  type = TREE_TYPE (expr);
+  if (!type || TREE_CODE (type) != INTEGER_TYPE
+      || TYPE_PRECISION (type) != BITS_PER_WORD)
+    return -1;
+  /* The narrow templates and the ordinary field emitter select
+     the same preserving instructions for this proven storage. */
+  return pdp10_pdp6_field_ticks_v10 (field, 1);
+}
+
+/* Indexed narrow scalar stores use %W, not the byte-pointer
+   printer.  Require actual zero-offset narrow declaration metadata
+   and scalar acceptance, and use only plain nonzero register
+   indexes with ordinary integer displacements.  Frame reachability
+   alone does not establish a scalar slot.  Do not reinterpret a
+   byte-pointer literal or memory-held pointer as a word address. */
+static int
+pdp10_pdp6_narrow_index_store_ticks_v180 (rtx dest)
+{
+  rtx addr = XEXP (dest, 0), offset;
+  tree expr, type;
+  enum machine_mode mode = GET_MODE (dest);
+  int index, width = mode == QImode ? 9 : 18;
+
+  expr = MEM_EXPR (dest);
+  offset = MEM_OFFSET (dest);
+  if (!expr || (TREE_CODE (expr) != VAR_DECL
+                && TREE_CODE (expr) != PARM_DECL
+                && TREE_CODE (expr) != RESULT_DECL)
+      || !offset || GET_CODE (offset) != CONST_INT || INTVAL (offset) != 0
+      || MEM_ALIGN (dest) < width)
+    return -1;
+  type = TREE_TYPE (expr);
+  if (!type || TREE_CODE (type) != INTEGER_TYPE
+      || TYPE_PRECISION (type) != width)
+    return -1;
+  if (!REG_P (addr)
+      && !pdp10_pdp6_symbol_index_p_v182 (addr)
+      && !(GET_CODE (addr) == PLUS
+           && REG_P (XEXP (addr, 0))
+           && GET_CODE (XEXP (addr, 1)) == CONST_INT
+           && INTVAL (XEXP (addr, 1)) > -01000000
+           && INTVAL (XEXP (addr, 1)) < 01000000))
+    return -1;
+  index = pdp10_pdp6_index_v7 (addr);
+  if (index < 0)
+    return -1;
+  return mode == QImode
+    ? PDP6_STORE_CORE
+      + pdp6_core_extra_v7 (index, PDP6_NO_INDIRECT_V7, PDP6_WRITE_WORD_V7)
+    : PDP6_HALF_STORE_CORE
+      + pdp6_core_extra_v7 (index, PDP6_NO_INDIRECT_V7, PDP6_READ_BINARY_V7);
+}
+
+/* Price standalone scalar stores.  HRRZM defines the entire SI
+   destination; its destination cycle reads E after AC, even though
+   its result does not depend on the old E word.  Use the binary-read
+   schedule for the effective-address overlap. */
+static int
+pdp10_pdp6_scalar_store_ticks_v174 (rtx dest, rtx src)
+{
+  enum machine_mode mode;
+  rtx addr, inner;
+  int extra;
+  if (GET_CODE (dest) != MEM || side_effects_p (dest))
+    return -1;
+  addr = XEXP (dest, 0);
+  mode = GET_MODE (dest);
+  if ((mode == QImode || mode == HImode)
+      && REG_P (src) && GET_MODE (src) == mode
+      && pdp10_scalar_mem_p (dest) && memory_operand (dest, mode))
+    {
+      if (GET_CODE (addr) == SYMBOL_REF)
+        return mode == QImode ? PDP6_STORE_CORE : PDP6_HALF_STORE_CORE;
+      return pdp10_pdp6_narrow_index_store_ticks_v180 (dest);
+    }
+  if (mode != SImode || GET_CODE (src) != ZERO_EXTEND
+      || GET_MODE (src) != SImode || !REG_P (XEXP (src, 0))
+      || GET_MODE (XEXP (src, 0)) != HImode
+      || !memory_operand (dest, SImode))
+    return -1;
+
+  /* Restrict the new forms to plain register/index word addresses
+     and one ordinary indirect level, or direct symbolic indexed Y.
+     Encoded constant pointers and other address expressions retain
+     their former fallback.  The shared model assumes a core target
+     and a plain local address in any fetched pointer word. */
+  inner = GET_CODE (addr) == MEM ? XEXP (addr, 0) : addr;
+  if (GET_CODE (addr) != SYMBOL_REF && !REG_P (inner)
+      && !(GET_CODE (addr) != MEM
+           && pdp10_pdp6_symbol_index_p_v182 (addr))
+      && !(GET_CODE (inner) == PLUS
+           && REG_P (XEXP (inner, 0))
+           && GET_CODE (XEXP (inner, 1)) == CONST_INT
+           && INTVAL (XEXP (inner, 1)) > -01000000
+           && INTVAL (XEXP (inner, 1)) < 01000000))
+    return -1;
+  extra = pdp10_pdp6_pattern_mem_v8 (dest, PDP6_READ_BINARY_V7);
+  return extra < 0 ? -1 : PDP6_HALF_STORE_CORE + extra;
+}
+
 int
 pdp10_speed_cost_v6 (x, outer_code)
      rtx x;
@@ -3513,6 +3714,10 @@ pdp10_speed_cost_v6 (x, outer_code)
   if (GET_CODE (x) == SET)
     {
       rtx dest = SET_DEST (x), src = SET_SRC (x);
+      /* The movsi expander splits this crossing store into physical
+         slices.  The unsplit SET is not a recognized word store. */
+      if (pdp10_packed_word_store_position (dest))
+        return -1;
       if (GET_CODE (dest) == ZERO_EXTRACT && REG_P (src)
           && GET_MODE (src) == SImode)
         {
@@ -3521,8 +3726,14 @@ pdp10_speed_cost_v6 (x, outer_code)
             return -1;
           goto priced;
         }
+      ticks = pdp10_pdp6_field_store_ticks_v178 (dest, src);
+      if (ticks >= 0)
+        goto priced;
       if (GET_CODE (dest) != MEM)
         return -1;
+      ticks = pdp10_pdp6_scalar_store_ticks_v174 (dest, src);
+      if (ticks >= 0)
+        goto priced;
       if (GET_CODE (src) == NEG || GET_CODE (src) == ABS
           || GET_CODE (src) == NOT)
         {
@@ -3602,6 +3813,13 @@ pdp10_speed_cost_v6 (x, outer_code)
     return -1;
 
   code = GET_CODE (x);
+  if (code == UNSIGNED_FLOAT || code == FLOAT_EXTEND)
+    {
+      ticks = pdp10_pdp6_inline_float_ticks_v113 (x);
+      if (ticks < 0)
+        return -1;
+      goto priced;
+    }
   if (pdp10_comparison_operator (x, VOIDmode))
     {
       ticks = pdp10_pdp6_compare_ticks_v34 (x);
@@ -4094,6 +4312,9 @@ pdp10_combine_pattern_ticks_v8 (rtx pat, int memory_result_only)
     return -1;
   dest = SET_DEST (pat);
   src = SET_SRC (pat);
+  /* Match the same crossing-store rejection as movsi and SET cost. */
+  if (pdp10_packed_word_store_position (dest))
+    return -1;
   if (!both && GET_CODE (dest) == ZERO_EXTRACT && REG_P (src)
       && GET_MODE (src) == SImode)
     {
@@ -4105,6 +4326,15 @@ pdp10_combine_pattern_ticks_v8 (rtx pat, int memory_result_only)
       && GET_MODE (dest) == SImode
       && (GET_CODE (src) == ZERO_EXTRACT || GET_CODE (src) == SIGN_EXTRACT))
     return pdp10_pdp6_field_ticks_v10 (src, 0);
+  if (!both)
+    {
+      extra = pdp10_pdp6_field_store_ticks_v178 (dest, src);
+      if (extra >= 0)
+        return extra;
+      extra = pdp10_pdp6_scalar_store_ticks_v174 (dest, src);
+      if (extra >= 0)
+        return extra;
+    }
   if (GET_MODE (dest) != SImode && GET_MODE (dest) != SFmode)
     return -1;
   if (memory_result_only && GET_CODE (dest) != MEM)
@@ -4316,7 +4546,7 @@ static void	pdp10_print_word_decimal PARAMS ((FILE *stream,
 					      HOST_WIDE_INT x));
 static void	print_symbolic_ref PARAMS ((FILE *stream, rtx x));
 static int	decode_ps PARAMS ((int ps, int *p, int *s));
-/*static*/ int	adjust_ps PARAMS ((int ps, int *adjust));
+/*static*/ int	adjust_ps PARAMS ((int ps, long long *adjust));
 static int	label_has_no_fallthrough_p PARAMS ((rtx label));
 static void	maybe_remove_label_and_following_code PARAMS ((rtx label));
 static rtx	follow_label PARAMS ((rtx label));
@@ -5491,6 +5721,13 @@ print_word_pointer (stream, x, flags)
 	else
 	  abort ();
 
+        /* Local symbolic pointer addends are signed RH18 displacements.
+           Masking alone turns BASE-1 into BASE+0777777, which fails a
+           checked RH18 relocation instead of preserving the address.
+           Match the independent local-word initializer convention. */
+        if (!TARGET_EXTENDED && (offset & 0400000))
+          offset -= 01000000;
+
 	x = XEXP (plus, 0);
       }
       /* Fall through.  */
@@ -5632,6 +5869,66 @@ pdp10_gen_word36_constant (value)
 #endif
 }
 
+/* Interpret an integer RTL adjustment as a signed 36-bit count, not
+   as a host int.  In particular sign-extend CONST_INT on a narrow host
+   before masking, and reject floating CONST_DOUBLE operands.  */
+static int
+pdp10_adjbp_count_v141 (rtx x, long long *count)
+{
+  pdp10_word36 word;
+
+  if (x == NULL_RTX)
+    return 0;
+  if (GET_CODE (x) == CONST_INT)
+    word = (pdp10_word36) INTVAL (x) & PDP10_WORD36_MASK;
+  else if (GET_CODE (x) != CONST_DOUBLE || GET_MODE (x) != VOIDmode
+           || !pdp10_extract_word36_constant (x, &word))
+    return 0;
+  *count = (long long) word;
+  if (word & ((pdp10_word36) 1 << 35))
+    *count -= 1LL << 36;
+  return 1;
+}
+
+/* Construct a signed target count, including hosts with 32-bit HWI.  */
+static rtx
+pdp10_adjbp_count_rtx_v141 (long long count)
+{
+  pdp10_word36 word = (pdp10_word36) count & PDP10_WORD36_MASK;
+  count = (long long) word;
+  if (word & ((pdp10_word36) 1 << 35))
+    count -= 1LL << 36;
+#if HOST_BITS_PER_WIDE_INT >= 36
+  return GEN_INT ((HOST_WIDE_INT) count);
+#else
+  if (count >= -(1LL << (HOST_BITS_PER_WIDE_INT - 1))
+      && count < (1LL << (HOST_BITS_PER_WIDE_INT - 1)))
+    return GEN_INT ((HOST_WIDE_INT) count);
+  return pdp10_gen_word36_constant (word);
+#endif
+}
+
+/* Split a signed count into floor quotient and nonnegative remainder.
+   Add the original slot only to the bounded remainder, never to the
+   full count.  No signed negation of the minimum value is required.  */
+static int
+pdp10_adjbp_slots_v141 (long long *count, int slots, int slot)
+{
+  int rest = (int) (*count % slots) + slot;
+  *count /= slots;
+  if (rest < 0)
+    {
+      rest += slots;
+      --*count;
+    }
+  else if (rest >= slots)
+    {
+      rest -= slots;
+      ++*count;
+    }
+  return rest;
+}
+
 static rtx
 pdp10_plus_constant_word36 (x, value)
      rtx x;
@@ -5696,6 +5993,46 @@ pdp10_decompose_symbolic_word36 (x, basep, offsetp)
     default:
       return 0;
     }
+}
+
+/* Literal halfword construction must not confuse an encoded byte
+   pointer or global address with a local word address.  Symbolic
+   addends use the signed local displacement printer; accept only
+   nonnegative, representable addends in that domain.  An adjacent
+   pair additionally requires the next displacement to fit.  */
+int
+pdp10_halfword_constant_v139 (x, adjacent)
+     rtx x;
+     int adjacent;
+{
+  HOST_WIDE_INT value;
+
+  if (GET_CODE (x) == CONST_INT)
+    {
+      value = INTVAL (x);
+      return value >= 0 && value <= 0777777 - adjacent;
+    }
+
+  if (TARGET_EXTENDED)
+    return 0;
+
+  if (GET_CODE (x) == SYMBOL_REF || GET_CODE (x) == LABEL_REF)
+    return 1;
+
+  if (GET_CODE (x) == CONST)
+    {
+      rtx expr = XEXP (x, 0);
+      if (GET_CODE (expr) == PLUS
+          && (GET_CODE (XEXP (expr, 0)) == SYMBOL_REF
+              || GET_CODE (XEXP (expr, 0)) == LABEL_REF)
+          && GET_CODE (XEXP (expr, 1)) == CONST_INT)
+        {
+          value = INTVAL (XEXP (expr, 1));
+          return value >= 0 && value <= 0377777 - adjacent;
+        }
+    }
+
+  return 0;
 }
 
 /* Keep the tag and signed displacement in independent RTL operands when
@@ -6554,20 +6891,7 @@ static void	no_long_long_callback PARAMS ((cpp_reader *pfile));
 static void	string_bytesize_callback PARAMS ((cpp_reader *pfile));
 static int	get_pragma_number PARAMS ((cpp_reader *pfile,
 					   const char *pragma));
-static int	pdp10_reorg_set_parts PARAMS ((rtx insn, rtx *destp,
-					     rtx *srcp));
-static int	pdp10_reorg_mem_addr PARAMS ((rtx x, enum machine_mode mode,
-					      rtx *addrp));
-static int	pdp10_reorg_unspec_code_p PARAMS ((rtx x, enum machine_mode mode,
-					         int code));
-static void	pdp10_reorg_install_blt PARAMS ((rtx first, rtx second,
-					    rtx *seq, int nseq,
-					    rtx ac, rtx src, rtx dest));
-static int	pdp10_reorg_word_repack_blt PARAMS ((rtx insn));
-static int	pdp10_reorg_word_repack_spill_blt PARAMS ((rtx insn));
-static int	pdp10_reorg_word_repack_dmove_direct PARAMS ((rtx insn));
-static int	pdp10_reorg_word_repack_dmove PARAMS ((rtx insn));
-static void	pdp10_reorg_word_repack_copies PARAMS ((rtx first));
+
 
 static void
 convert_voidp_callback (pfile)
@@ -6666,411 +6990,6 @@ pdp10_register_target_pragmas (ptr)
 		       string_bytesize_callback);
 }
 
-static int
-pdp10_reorg_set_parts (insn, destp, srcp)
-     rtx insn;
-     rtx *destp;
-     rtx *srcp;
-{
-  rtx pat;
-
-  if (insn == 0 || GET_CODE (insn) != INSN)
-    return 0;
-
-  pat = PATTERN (insn);
-  if (GET_CODE (pat) != SET)
-    return 0;
-
-  if (destp)
-    *destp = SET_DEST (pat);
-  if (srcp)
-    *srcp = SET_SRC (pat);
-  return 1;
-}
-
-static int
-pdp10_reorg_mem_addr (x, mode, addrp)
-     rtx x;
-     enum machine_mode mode;
-     rtx *addrp;
-{
-  if (x == 0 || GET_CODE (x) != MEM)
-    return 0;
-  if (mode != VOIDmode && GET_MODE (x) != mode)
-    return 0;
-  if (addrp)
-    *addrp = XEXP (x, 0);
-  return 1;
-}
-
-static int
-pdp10_reorg_unspec_code_p (x, mode, code)
-     rtx x;
-     enum machine_mode mode;
-     int code;
-{
-  return (x != 0
-          && GET_MODE (x) == mode
-          && GET_CODE (x) == UNSPEC
-          && XVECLEN (x, 0) >= 1
-          && XINT (x, 1) == code);
-}
-
-static void
-pdp10_reorg_install_blt (first, second, seq, nseq, ac, src, dest)
-     rtx first;
-     rtx second;
-     rtx *seq;
-     int nseq;
-     rtx ac;
-     rtx src;
-     rtx dest;
-{
-  rtx end;
-  int i;
-
-  end = plus_constant (dest, 1);
-  PATTERN (first) = gen_pdp10_blt_setup (ac, src, dest);
-  PATTERN (second) = gen_BLT (ac, gen_rtx_MEM (BLKmode, end));
-  INSN_CODE (first) = -1;
-  INSN_CODE (second) = -1;
-  REG_NOTES (first) = 0;
-  REG_NOTES (second) = 0;
-
-  for (i = 2; i < nseq; i++)
-    if (seq[i] != 0 && !INSN_DELETED_P (seq[i]))
-      delete_insn (seq[i]);
-}
-
-static int
-pdp10_reorg_word_repack_blt (insn)
-     rtx insn;
-{
-  rtx seq[11];
-  rtx dest;
-  rtx src;
-  rtx src1;
-  rtx src2;
-  rtx temp1;
-  rtx temp2;
-  rtx blt_src;
-  rtx blt_dst;
-  rtx blt_end;
-  rtx ac;
-  rtx x;
-  int i;
-
-  seq[0] = insn;
-  for (i = 1; i < 11; i++)
-    {
-      seq[i] = next_real_insn (seq[i - 1]);
-      if (seq[i] == 0)
-        return 0;
-    }
-
-  if (!pdp10_reorg_set_parts (seq[0], &dest, &src)
-      || !REG_P (dest)
-      || !pdp10_reorg_mem_addr (src, SImode, &src2))
-    return 0;
-  if (!pdp10_reorg_set_parts (seq[1], &dest, &src)
-      || !REG_P (dest)
-      || !pdp10_reorg_mem_addr (src, SImode, &src1))
-    return 0;
-  if (!pdp10_word_address_plus_one_p (src1, src2))
-    return 0;
-
-  if (!pdp10_reorg_set_parts (seq[2], &dest, &src)
-      || !pdp10_reorg_unspec_code_p (src, DImode, UNSPEC_LSHC))
-    return 0;
-  if (!pdp10_reorg_set_parts (seq[3], &dest, &src)
-      || GET_CODE (src) != LSHIFTRT)
-    return 0;
-  if (!pdp10_reorg_set_parts (seq[4], &dest, &src)
-      || GET_CODE (src) != ASHIFTRT)
-    return 0;
-  if (!pdp10_reorg_set_parts (seq[5], &dest, &src)
-      || GET_CODE (src) != ASHIFT)
-    return 0;
-  if (!pdp10_reorg_set_parts (seq[6], &dest, &src)
-      || GET_CODE (src) != ASHIFTRT)
-    return 0;
-
-  if (!pdp10_reorg_set_parts (seq[7], &dest, &src)
-      || !pdp10_reorg_mem_addr (dest, SImode, &temp1))
-    return 0;
-  if (!pdp10_reorg_set_parts (seq[8], &dest, &src)
-      || !pdp10_reorg_mem_addr (dest, SImode, &temp2))
-    return 0;
-  if (!pdp10_word_address_plus_one_p (temp1, temp2))
-    return 0;
-
-  if (!pdp10_reorg_set_parts (seq[9], &ac, &src)
-      || !REG_P (ac)
-      || !pdp10_reorg_unspec_code_p (src, SImode, UNSPEC_BLT_SETUP)
-      || XVECLEN (src, 0) != 2)
-    return 0;
-  blt_src = XVECEXP (src, 0, 0);
-  blt_dst = XVECEXP (src, 0, 1);
-  if (!rtx_equal_p (blt_src, temp1))
-    return 0;
-
-  x = PATTERN (seq[10]);
-  if (GET_CODE (x) != PARALLEL || XVECLEN (x, 0) != 4)
-    return 0;
-  x = XVECEXP (PATTERN (seq[10]), 0, 2);
-  if (GET_CODE (x) != USE
-      || !pdp10_reorg_mem_addr (XEXP (x, 0), BLKmode, &blt_end))
-    return 0;
-  if (!pdp10_word_address_plus_one_p (blt_dst, blt_end))
-    return 0;
-
-  pdp10_reorg_install_blt (seq[0], seq[1], seq, 11, ac, src1, blt_dst);
-  return 1;
-}
-
-static int
-pdp10_reorg_word_repack_spill_blt (insn)
-     rtx insn;
-{
-  rtx seq[21];
-  rtx dest;
-  rtx src;
-  rtx src1;
-  rtx src2;
-  rtx temp1;
-  rtx temp2;
-  rtx blt_src;
-  rtx blt_dst;
-  rtx ac;
-  rtx x;
-  int i;
-
-  seq[0] = insn;
-  for (i = 1; i < 21; i++)
-    {
-      seq[i] = next_real_insn (seq[i - 1]);
-      if (seq[i] == 0)
-        return 0;
-    }
-
-  if (!pdp10_reorg_set_parts (seq[0], &dest, &src)
-      || !REG_P (dest)
-      || !pdp10_reorg_mem_addr (src, SImode, &src2))
-    return 0;
-  if (!pdp10_reorg_set_parts (seq[1], &dest, &src)
-      || GET_CODE (src) != LSHIFTRT)
-    return 0;
-  if (!pdp10_reorg_set_parts (seq[2], &dest, &src)
-      || !REG_P (dest) || !REG_P (src))
-    return 0;
-  if (!pdp10_reorg_set_parts (seq[3], &dest, &src)
-      || !REG_P (dest)
-      || !pdp10_reorg_mem_addr (src, SImode, &src1))
-    return 0;
-  if (!pdp10_word_address_plus_one_p (src1, src2))
-    return 0;
-  if (!pdp10_reorg_set_parts (seq[4], &dest, &src)
-      || GET_CODE (src) != LSHIFTRT)
-    return 0;
-  if (!pdp10_reorg_set_parts (seq[5], &dest, &src)
-      || !REG_P (dest) || !REG_P (src))
-    return 0;
-  if (!pdp10_reorg_set_parts (seq[6], &dest, &src)
-      || !pdp10_reorg_unspec_code_p (src, DImode, UNSPEC_LSHC))
-    return 0;
-  if (!pdp10_reorg_set_parts (seq[7], &dest, &src)
-      || GET_CODE (src) != LSHIFTRT)
-    return 0;
-  if (!pdp10_reorg_set_parts (seq[8], &dest, &src)
-      || GET_CODE (src) != ASHIFTRT)
-    return 0;
-  if (!pdp10_reorg_set_parts (seq[9], &dest, &src)
-      || GET_CODE (src) != ASHIFT)
-    return 0;
-  if (!pdp10_reorg_set_parts (seq[10], &dest, &src)
-      || GET_CODE (src) != ASHIFTRT)
-    return 0;
-
-  if (!pdp10_reorg_set_parts (seq[11], &dest, &src)
-      || !pdp10_reorg_mem_addr (dest, SImode, &temp1))
-    return 0;
-  if (!pdp10_reorg_set_parts (seq[12], &dest, &src)
-      || !pdp10_reorg_mem_addr (dest, SImode, &temp2))
-    return 0;
-  if (!pdp10_word_address_plus_one_p (temp1, temp2))
-    return 0;
-
-  if (!pdp10_reorg_set_parts (seq[13], &ac, &src)
-      || !REG_P (ac)
-      || !pdp10_reorg_unspec_code_p (src, SImode, UNSPEC_BLT_SETUP)
-      || XVECLEN (src, 0) != 2)
-    return 0;
-  blt_src = XVECEXP (src, 0, 0);
-  blt_dst = XVECEXP (src, 0, 1);
-  if (!rtx_equal_p (blt_src, temp1))
-    return 0;
-
-  x = PATTERN (seq[20]);
-  if (GET_CODE (x) != PARALLEL || XVECLEN (x, 0) != 4)
-    return 0;
-
-  pdp10_reorg_install_blt (seq[0], seq[1], seq, 21, ac, src1, blt_dst);
-  return 1;
-}
-
-static int
-pdp10_reorg_word_repack_dmove_direct (insn)
-     rtx insn;
-{
-  rtx seq[9];
-  rtx dest;
-  rtx src;
-  rtx src1;
-  rtx src2;
-  rtx final_dest;
-  rtx ac;
-  int i;
-
-  seq[0] = insn;
-  for (i = 1; i < 9; i++)
-    {
-      seq[i] = next_real_insn (seq[i - 1]);
-      if (seq[i] == 0)
-        return 0;
-    }
-
-  if (!pdp10_reorg_set_parts (seq[0], &dest, &src)
-      || !REG_P (dest)
-      || !pdp10_reorg_mem_addr (src, SImode, &src2))
-    return 0;
-  if (!pdp10_reorg_set_parts (seq[1], &ac, &src)
-      || !REG_P (ac)
-      || !pdp10_reorg_mem_addr (src, SImode, &src1))
-    return 0;
-  if (!pdp10_word_address_plus_one_p (src1, src2))
-    return 0;
-
-  if (!pdp10_reorg_set_parts (seq[2], &dest, &src)
-      || !pdp10_reorg_unspec_code_p (src, DImode, UNSPEC_LSHC))
-    return 0;
-  if (!pdp10_reorg_set_parts (seq[3], &dest, &src)
-      || GET_CODE (src) != LSHIFTRT)
-    return 0;
-  if (!pdp10_reorg_set_parts (seq[4], &dest, &src)
-      || GET_CODE (src) != ASHIFTRT)
-    return 0;
-  if (!pdp10_reorg_set_parts (seq[5], &dest, &src)
-      || GET_CODE (src) != ASHIFT)
-    return 0;
-  if (!pdp10_reorg_set_parts (seq[6], &dest, &src)
-      || GET_CODE (src) != ASHIFTRT)
-    return 0;
-  if (!pdp10_reorg_set_parts (seq[7], &dest, &src)
-      || !pdp10_reorg_mem_addr (dest, DImode, 0))
-    return 0;
-  if (!pdp10_reorg_set_parts (seq[8], &dest, &src)
-      || !pdp10_reorg_mem_addr (dest, DImode, &final_dest)
-      || !REG_P (src))
-    return 0;
-
-  pdp10_reorg_install_blt (seq[0], seq[1], seq, 9, ac, src1, final_dest);
-  return 1;
-}
-
-static int
-pdp10_reorg_word_repack_dmove (insn)
-     rtx insn;
-{
-  rtx seq[14];
-  rtx dest;
-  rtx src;
-  rtx src1;
-  rtx src2;
-  rtx final_dest;
-  rtx ac;
-  int i;
-
-  seq[0] = insn;
-  for (i = 1; i < 14; i++)
-    {
-      seq[i] = next_real_insn (seq[i - 1]);
-      if (seq[i] == 0)
-        return 0;
-    }
-
-  if (!pdp10_reorg_set_parts (seq[0], &ac, &src)
-      || !REG_P (ac)
-      || !pdp10_reorg_mem_addr (src, SImode, &src2))
-    return 0;
-  if (!pdp10_reorg_set_parts (seq[1], &dest, &src)
-      || GET_CODE (src) != LSHIFTRT)
-    return 0;
-  if (!pdp10_reorg_set_parts (seq[2], &dest, &src)
-      || !REG_P (dest) || !REG_P (src))
-    return 0;
-  if (!pdp10_reorg_set_parts (seq[3], &dest, &src)
-      || !REG_P (dest)
-      || !pdp10_reorg_mem_addr (src, SImode, &src1))
-    return 0;
-  if (!pdp10_word_address_plus_one_p (src1, src2))
-    return 0;
-  if (!pdp10_reorg_set_parts (seq[4], &dest, &src)
-      || GET_CODE (src) != LSHIFTRT)
-    return 0;
-  if (!pdp10_reorg_set_parts (seq[5], &dest, &src)
-      || !REG_P (dest) || !REG_P (src))
-    return 0;
-
-  if (!pdp10_reorg_set_parts (seq[6], &dest, &src)
-      || !pdp10_reorg_unspec_code_p (src, DImode, UNSPEC_LSHC))
-    return 0;
-  if (!pdp10_reorg_set_parts (seq[7], &dest, &src)
-      || GET_CODE (src) != LSHIFTRT)
-    return 0;
-  if (!pdp10_reorg_set_parts (seq[8], &dest, &src)
-      || GET_CODE (src) != ASHIFTRT)
-    return 0;
-  if (!pdp10_reorg_set_parts (seq[9], &dest, &src)
-      || GET_CODE (src) != ASHIFT)
-    return 0;
-  if (!pdp10_reorg_set_parts (seq[10], &dest, &src)
-      || GET_CODE (src) != ASHIFTRT)
-    return 0;
-
-  if (!pdp10_reorg_set_parts (seq[11], &dest, &src)
-      || !pdp10_reorg_mem_addr (dest, DImode, 0))
-    return 0;
-  if (!pdp10_reorg_set_parts (seq[12], &dest, &src)
-      || !REG_P (dest)
-      || !pdp10_reorg_mem_addr (src, DImode, 0))
-    return 0;
-  if (!pdp10_reorg_set_parts (seq[13], &dest, &src)
-      || !pdp10_reorg_mem_addr (dest, DImode, &final_dest)
-      || !REG_P (src))
-    return 0;
-
-  pdp10_reorg_install_blt (seq[0], seq[1], seq, 14, ac, src1, final_dest);
-  return 1;
-}
-
-static void
-pdp10_reorg_word_repack_copies (first)
-     rtx first;
-{
-  rtx insn;
-
-  for (insn = next_real_insn (first); insn; insn = next_real_insn (insn))
-    {
-      if (INSN_DELETED_P (insn))
-        continue;
-      if (pdp10_reorg_word_repack_blt (insn)
-          || pdp10_reorg_word_repack_spill_blt (insn)
-          || pdp10_reorg_word_repack_dmove_direct (insn)
-          || pdp10_reorg_word_repack_dmove (insn))
-        continue;
-    }
-}
-
 /* Called by the MACHINE_DEPENDENT_REORG macro.
 
    This is ran as the last optimization pass.  (If there was a delayed
@@ -7081,8 +7000,6 @@ pdp10_machine_dependent_reorg (first)
      rtx first;
 {
   rtx insn;
-
-  pdp10_reorg_word_repack_copies (first);
 
   if (!optimize)
     return;
@@ -7648,6 +7565,29 @@ pdp10_scalar_mem_p (op)
   return 0;
 }
 
+/* A scalar MEM flag describes a nonaggregate, not its precision.
+   Replacing a nine-bit insert by MOVEM destroys the other 27 bits.
+   Require a known, unoffset narrow declaration before doing so.  In
+   particular, a full-word integer, an aggregate field, or an anonymous
+   reload slot does not supply this proof.  */
+int
+pdp10_scalar_qi_word_slot_p (rtx op)
+{
+  tree expr;
+  rtx offset;
+  if (GET_CODE (op) != MEM || GET_MODE (op) != SImode
+      || !pdp10_scalar_mem_p (op))
+    return 0;
+  expr = MEM_EXPR (op);
+  offset = MEM_OFFSET (op);
+  return expr != NULL_TREE
+    && (TREE_CODE (expr) == VAR_DECL || TREE_CODE (expr) == PARM_DECL
+        || TREE_CODE (expr) == RESULT_DECL)
+    && offset != NULL_RTX && GET_CODE (offset) == CONST_INT
+    && INTVAL (offset) == 0
+    && pdp10_mem_integer_precision (op) == BITS_PER_UNIT;
+}
+
 /* Return nonzero if OP is a memory operand with a constant address.  */
 int
 pdp10_constaddr_memory_operand (op, mode)
@@ -8060,6 +8000,15 @@ expand_builtin_fsc (arglist, target, code)
     mode = DFmode;
   else
     abort ();
+
+  /* DFSC is an explicit machine-specific builtin, not a generic optab.
+     The pre-KI10 expander declines it and there is no generic fallback.
+     Diagnose the unsupported operation instead of returning null RTL.  */
+  if (code == PDP10_BUILTIN_DFSC && !TARGET_KI10up)
+    {
+      error ("__builtin_dfsc requires KI10 or later");
+      return CONST0_RTX (mode);
+    }
 
   arg0 = TREE_VALUE (arglist);
   arg1 = TREE_VALUE (TREE_CHAIN (arglist));
@@ -11724,6 +11673,12 @@ output_bitfield_move (stream, insn, store, sign, reg, x, len, pos)
       int ps;
       char buf[64];
 
+      /* AC0 is reserved for reconstruction, not a simultaneous
+         store source.  The packed word expander now splits before
+         reload, so no valid local producer needs this combination. */
+      if (!TARGET_EXTENDED && store && REG_P (reg) && REGNO (reg) == 0)
+        abort ();
+
       if (GET_CODE (addr) == PLUS)
         {
           wordoff = INTVAL (XEXP (addr, 1));
@@ -11741,7 +11696,13 @@ output_bitfield_move (stream, insn, store, sign, reg, x, len, pos)
          so DAS receives explicit octal syntax.  */
       if (wordoff != 0)
         output_asm_insn ("addi %2,%3", ops);
-      sprintf (buf, "tlo %%2,%#o", ps << 6);
+      /* ADDI can carry from the local 18-bit address into the
+         left half.  Replace the entire selector half, including I/X,
+         rather than ORing it into the arithmetic result.  With no
+         displacement HRRZ already cleared the left half, so keep
+         the original, priced TLO sequence.  */
+      sprintf (buf, wordoff != 0 ? "hrli %%2,%#o" : "tlo %%2,%#o",
+               ps << 6);
       output_asm_insn (buf, ops);
       output_asm_insn (store ? "dpb %0,%2" : "ldb %0,%2", ops);
       if (!store && sign && len == 9)
@@ -13451,6 +13412,105 @@ pdp10_output_addsi (insn, operands, which_alternative)
     }
 }
 
+/* A rounded SImode reference to an explicitly packed full word
+   can denote a field crossing two physical words.  It must become
+   two preserving stores before the optimizer or reload can treat
+   it as one ordinary word SET.  Keep the established metadata
+   contract and exclude the extended-address mode.  */
+int
+pdp10_packed_word_store_position (mem)
+     rtx mem;
+{
+  tree expr, field;
+  HOST_WIDE_INT pos;
+
+  if (TARGET_EXTENDED || GET_CODE (mem) != MEM
+      || GET_MODE (mem) != SImode)
+    return 0;
+  expr = MEM_EXPR (mem);
+  if (!expr || TREE_CODE (expr) != COMPONENT_REF)
+    return 0;
+  field = TREE_OPERAND (expr, 1);
+  if (!field || TREE_CODE (field) != FIELD_DECL
+      || !DECL_PACKED (field)
+      || !DECL_SIZE (field)
+      || !host_integerp (DECL_SIZE (field), 1)
+      || tree_low_cst (DECL_SIZE (field), 1) != BITS_PER_WORD
+      || int_size_in_bytes (TREE_TYPE (field)) != UNITS_PER_WORD)
+    return 0;
+  pos = int_bit_position (field) % BITS_PER_WORD;
+  return (int) (pos < 0 ? pos + BITS_PER_WORD : pos);
+}
+
+/* Expand the physical slices with independently allocated data and
+   address registers.  In particular a memory-held word pointer is
+   fetched once, before either store, rather than reconstructed in
+   AC0 while AC0 already holds the first source fragment.  Fresh MEMs
+   have no misleading C subobject attributes; both retain volatility.  */
+static void
+pdp10_expand_packed_word_store_at (dest, src, pos)
+     rtx dest, src;
+     int pos;
+{
+  rtx addr = XEXP (dest, 0), base, first, second, high;
+  HOST_WIDE_INT offset = 0;
+  pdp10_word36 encoded;
+
+  if (pos <= 0 || pos >= BITS_PER_WORD || no_new_pseudos)
+    abort ();
+  src = force_reg (SImode, src);
+  if (REGNO (src) == 0)
+    src = copy_to_mode_reg (SImode, src);
+
+  if (GET_CODE (addr) == PLUS
+      && GET_CODE (XEXP (addr, 0)) == MEM
+      && GET_CODE (XEXP (addr, 1)) == CONST_INT)
+    {
+      offset = INTVAL (XEXP (addr, 1));
+      addr = XEXP (addr, 0);
+    }
+  if (GET_CODE (addr) == MEM)
+    {
+      base = gen_reg_rtx (Pmode);
+      emit_insn (gen_HRRZ (base, addr));
+      addr = plus_constant (base, offset & 0777777);
+    }
+  else if (pdp10_const_byte_pointer_p (addr)
+           && pdp10_decompose_symbolic_word36 (addr, &base, &encoded)
+           && base)
+    {
+      /* The old final printer masked selector bits.  Do so before
+         constructing the physical word MEMs as well. */
+      offset = (HOST_WIDE_INT) (encoded & 0777777);
+      if (offset & 0400000)
+        offset -= 01000000;
+      addr = plus_constant (base, offset);
+    }
+
+  first = gen_rtx_MEM (SImode, memory_address (SImode, addr));
+  second = gen_rtx_MEM (SImode, memory_address (SImode,
+                                               plus_constant (addr, 1)));
+  MEM_VOLATILE_P (first) = MEM_VOLATILE_P (second) = MEM_VOLATILE_P (dest);
+  set_mem_align (first, BITS_PER_WORD);
+  set_mem_align (second, BITS_PER_WORD);
+  high = gen_reg_rtx (SImode);
+  emit_insn (gen_lshrsi3 (high, src, GEN_INT (pos)));
+  emit_insn (gen_insv (first, GEN_INT (BITS_PER_WORD - pos),
+                       GEN_INT (pos), high));
+  emit_insn (gen_insv (second, GEN_INT (pos), const0_rtx, src));
+}
+
+int
+pdp10_expand_packed_word_store (dest, src)
+     rtx dest, src;
+{
+  int pos = pdp10_packed_word_store_position (dest);
+  if (!pos)
+    return 0;
+  pdp10_expand_packed_word_store_at (dest, src, pos);
+  return 1;
+}
+
 const char *
 pdp10_output_movsi (insn, which_alternative)
      rtx insn;
@@ -13509,6 +13569,13 @@ pdp10_output_movsi (insn, which_alternative)
               rtx second_mem = copy_rtx (dest);
               rtx ops[2];
               char sbuf[32];
+
+              /* Local crossing stores must have explicit RTL slices. */
+              if (!TARGET_EXTENDED)
+                {
+                  debug_rtx (insn);
+                  abort ();
+                }
 
               ops[0] = scratch;
               ops[1] = src;
@@ -13787,11 +13854,28 @@ pdp10_expand_dmove (destination, source)
 	      && offsettable_memref_p (source))))
     return 0;
 
+  /* Direct constructor callers may bypass emit_move_insn's address
+     validation.  Stabilize an indirect pair address before splitting.
+     After reload the target address predicate already excludes it.  */
+  if (GET_CODE (destination) == MEM
+      && GET_CODE (XEXP (destination, 0)) == MEM)
+    destination = replace_equiv_address (destination,
+                    force_reg (Pmode, XEXP (destination, 0)));
+  if (GET_CODE (source) == MEM && GET_CODE (XEXP (source, 0)) == MEM)
+    source = replace_equiv_address (source,
+               force_reg (Pmode, XEXP (source, 0)));
+
   if (GET_CODE (destination) == MEM)
     {
-      destination0 = gen_rtx_MEM (mode0, XEXP (destination, 0));
-      destination1 = gen_rtx_MEM (mode1,
-				  plus_constant (XEXP (destination, 0), 1));
+      /* The physical address advances by one word; MEM_OFFSET and
+         MEM_SIZE are in C storage units (four units per word).  Keep
+         the original alias, object, and volatility information.  */
+      destination0 = adjust_address_nv (destination, mode0, 0);
+      destination1 = adjust_automodify_address_nv (destination, mode1,
+                       plus_constant (XEXP (destination, 0), 1),
+                       UNITS_PER_WORD);
+      set_mem_align (destination1, MIN (MEM_ALIGN (destination),
+                                       BITS_PER_WORD));
     }
   else
     {
@@ -13826,9 +13910,10 @@ pdp10_expand_dmove (destination, source)
     }
   else if (GET_CODE (source) == MEM)
     {
-      source0 = gen_rtx_MEM (mode0, XEXP (source, 0));
-      source1 = gen_rtx_MEM (mode1,
-			     plus_constant (XEXP (source, 0), 1));
+      source0 = adjust_address_nv (source, mode0, 0);
+      source1 = adjust_automodify_address_nv (source, mode1,
+                  plus_constant (XEXP (source, 0), 1), UNITS_PER_WORD);
+      set_mem_align (source1, MIN (MEM_ALIGN (source), BITS_PER_WORD));
     }
   else
     {
@@ -13836,6 +13921,17 @@ pdp10_expand_dmove (destination, source)
 	abort (); /*return 0;*/
       source0 = gen_rtx_SUBREG (mode0, source, 0);
       source1 = gen_rtx_SUBREG (mode1, source, 4);
+    }
+
+  /* A split memory-to-memory pair reads both words before either
+     store, including volatile and overlapping operands.  Independent
+     word pseudos avoid a partially defined pair pseudo: old local-alloc
+     cannot allocate such SUBREG definitions reliably at -O0 and spills
+     the entire pair to a separate stack slot for each copy.  */
+  if (GET_CODE (destination) == MEM && GET_CODE (source) == MEM)
+    {
+      source0 = force_reg (mode0, source0);
+      source1 = force_reg (mode1, source1);
     }
 
   /* Reload may allocate the input address to the high destination AC
@@ -13963,27 +14059,6 @@ use_xblt (destination, source, length)
 }
 
 
-static int
-pdp10_address_base_offset (x, basep, offp)
-     rtx x;
-     rtx *basep;
-     HOST_WIDE_INT *offp;
-{
-  if (GET_CODE (x) == CONST)
-    x = XEXP (x, 0);
-
-  if (GET_CODE (x) == PLUS && GET_CODE (XEXP (x, 1)) == CONST_INT)
-    {
-      *basep = XEXP (x, 0);
-      *offp = INTVAL (XEXP (x, 1));
-      return 1;
-    }
-
-  *basep = x;
-  *offp = 0;
-  return 1;
-}
-
 /* BLT receives physical word addresses, not C storage-unit counts.
    A symbolic byte-pointer selector is not part of its effective address.
    Never infer address units from the displacement or copy length. */
@@ -13998,24 +14073,6 @@ pdp10_block_word_address (addr)
   if (GET_CODE (x) != PLUS || GET_CODE (XEXP (x, 1)) != CONST_INT)
     return addr;
   return plus_constant (XEXP (x, 0), INTVAL (XEXP (x, 1)) & ADDRESS_MASK);
-}
-
-int
-pdp10_word_address_plus_one_p (first, second)
-     rtx first;
-     rtx second;
-{
-  rtx first_base;
-  rtx second_base;
-  HOST_WIDE_INT first_off;
-  HOST_WIDE_INT second_off;
-
-  if (!pdp10_address_base_offset (first, &first_base, &first_off)
-      || !pdp10_address_base_offset (second, &second_base, &second_off))
-    return 0;
-
-  return (rtx_equal_p (first_base, second_base)
-          && second_off == first_off + 1);
 }
 
 /* Try to emit instructions to BLT a memory block of LENGTH storage
@@ -14846,7 +14903,7 @@ static rtx	expand_adjust_byte_pointer_size PARAMS ((int byte_size, rtx target,
 static void	avoid_reg_equal PARAMS ((rtx op0, rtx op1));
 static void	pdp10_emit_ibp1 PARAMS ((rtx op0, rtx op1));
 static int	maybe_expand_ibp PARAMS ((int byte_size, rtx op0, rtx op1,
-					  int increment));
+					  long long increment));
 static rtx	expand_add_or_sub_pointer PARAMS ((rtx target, rtx op0,
 						   tree type0, rtx op1,
 						   tree type1, int add));
@@ -14970,11 +15027,11 @@ pdp10_narrow_array_record_p (tree type)
 }
 
 /* Ordinary records with native scalar fields and arrays of such fields
-   have an exact layout in
-   nine-bit storage units.  Use the declared positions and extent, not
-   a separate byte-stream layout in constructors or address expansion.
-   Non-native widths, bitfields and nested records still need their
-   specialized constructor paths.  */
+   have an exact layout in nine-bit storage units.  Word-aligned native
+   subrecords also preserve those coordinates.  Use declared positions
+   and full storage extents, not a separate byte-stream layout in
+   constructors or address expansion.  Non-native widths, bitfields
+   and other nested records retain their specialized paths.  */
 int
 pdp10_native_scalar_record_p (type)
      tree type;
@@ -14986,23 +15043,32 @@ pdp10_native_scalar_record_p (type)
     {
       tree ft;
       int width;
+      HOST_WIDE_INT extent, field_bits;
       if (TREE_CODE (field) != FIELD_DECL)
         continue;
       ft = TREE_TYPE (field);
       while (TREE_CODE (ft) == ARRAY_TYPE)
         ft = TREE_TYPE (ft);
-      if (!INTEGRAL_TYPE_P (ft) || DECL_BIT_FIELD (field)
+      if ((!INTEGRAL_TYPE_P (ft) && TREE_CODE (ft) != REAL_TYPE
+           && !(TREE_CODE (ft) == RECORD_TYPE
+                && pdp10_native_scalar_record_p (ft)
+                && pdp10_bytesize (ft) == BITS_PER_WORD))
+          || DECL_BIT_FIELD (field)
           || DECL_PACKED (field) || !DECL_SIZE (field)
           || !host_integerp (DECL_SIZE (field), 1)
+          || !TYPE_SIZE (ft) || !host_integerp (TYPE_SIZE (ft), 1)
           || !DECL_FIELD_OFFSET (field)
           || !host_integerp (DECL_FIELD_OFFSET (field), 1)
           || !host_integerp (DECL_FIELD_BIT_OFFSET (field), 1))
         return 0;
       width = pdp10_bytesize (ft);
+      extent = tree_low_cst (TYPE_SIZE (ft), 1);
+      field_bits = tree_low_cst (DECL_SIZE (field), 1);
       if ((width != 9 && width != 18 && width != 36)
+          || extent <= 0 || extent % width
+          || (width != BITS_PER_WORD && extent != width)
           || (TREE_CODE (TREE_TYPE (field)) == ARRAY_TYPE
-              ? tree_low_cst (DECL_SIZE (field), 1) % width
-              : tree_low_cst (DECL_SIZE (field), 1) != width)
+              ? field_bits % extent : field_bits != extent)
           || int_bit_position (field) % width)
         return 0;
     }
@@ -15125,132 +15191,119 @@ avoid_reg_equal (op0, op1)
   emit_move_insn (temp, temp);
 }
 
-/* Emit instructions, without ADJBP, to adjust the byte pointer in OP0
-   by OP1 units, and store the result in TARGET if that's convenient.
-   Return the result.  */
-static rtx
-expand_adjust_byte_pointer_size (byte_size, target, op0, op1)
-     int byte_size;
-     rtx target;
-     rtx op0;
-     rtx op1;
+/* Add a signed word displacement to a local byte pointer.  A full-word
+   ADD may carry or borrow into the selector; copy back only Y.  Read a
+   non-register source once, even when it is volatile.  */
+static void
+pdp10_add_local_pointer_words_v142 (rtx target, rtx source, rtx words)
 {
-  int bytes_per_word;
-  int shift;
-  int i;
-  rtx words, rem;
-  rtx loop_label, nonpos_label, neg_loop_label, done_label;
+  rtx result = register_operand (target, Pmode) ? target : gen_reg_rtx (Pmode);
+  long long displacement;
 
-  bytes_per_word = BITS_PER_WORD / byte_size;
-
-  /* This is the non-KL10up fallback for dynamic byte-pointer
-     adjustment.  KL10up targets use ADJBP instead.
-
-     For power-of-two byte counts per word, decompose the byte count N
-     as:
-
-       words = floor (N / bytes_per_word)
-       rem   = N mod bytes_per_word
-
-     using an arithmetic right shift and a low-bit mask.  This is also
-     correct for negative N in two's complement; for example, with
-     9-bit bytes, -1 becomes words = -1 and rem = 3, i.e. back one
-     word and then IBP forward three byte positions.
-
-     Non-power-of-two byte counts, such as 6-bit and 7-bit PDP-10 byte
-     pointers, cannot use a cheap shift/mask split.  Do those with a
-     correctness-first byte-step loop.  This avoids depending on IDIV
-     while the integer division patterns are still being stabilized.  */
-  switch (bytes_per_word)
+  source = force_reg (Pmode, source);
+  if (pdp10_adjbp_count_v141 (words, &displacement))
     {
-    case 2:
-      shift = 1;
-      break;
-    case 4:
-      shift = 2;
-      break;
-    default:
-      shift = 0;
-      break;
+      /* HRRI computes the 18-bit effective address without adding the
+         source's left half.  Constant displacements need no sum AC. */
+      rtx offset = GEN_INT ((HOST_WIDE_INT) (displacement & ADDRESS_MASK));
+      if (!rtx_equal_p (result, source))
+        emit_move_insn (result, source);
+      if (INTVAL (offset) != 0)
+        emit_insn (gen_pdp10_local_hrri_v142 (result, source, offset));
     }
+  else
+    {
+      rtx sum = gen_reg_rtx (Pmode);
+      emit_insn (gen_addsi3 (sum, source, words));
+      if (!rtx_equal_p (result, source))
+        emit_move_insn (result, source);
+      emit_insn (gen_HRR (result, sum));
+    }
+  if (result != target)
+    emit_move_insn (target, result);
+}
+
+/* 166/KA10 IBP carries into the left half on Y rollover.  A bounded
+   residual run on a zero-Y carrier can advance at most one word and
+   therefore cannot carry into P/S/I/X.  Keep the original pointer
+   separate until the carrier's new position and word carry are known.
+   KI10 and later already preserve LH in the native operation. */
+static rtx
+pdp10_begin_typed_ibp_v142 (rtx pointer)
+{
+  rtx carrier;
+  if (TARGET_KI10up)
+    return pointer;
+  carrier = gen_reg_rtx (Pmode);
+  emit_insn (gen_andsi3 (carrier, pointer, GEN_INT (-262144)));
+  return carrier;
+}
+
+static void
+pdp10_end_typed_ibp_v142 (rtx pointer, rtx carrier)
+{
+  rtx sum;
+  if (carrier == pointer)
+    return;
+  /* Only the right half of the sum is meaningful.  Restore the entire
+     new left half, including I/X, using the existing HLL pattern. */
+  sum = gen_reg_rtx (Pmode);
+  emit_insn (gen_addsi3 (sum, pointer, carrier));
+  emit_insn (gen_rtx_SET (VOIDmode,
+      gen_rtx_ZERO_EXTRACT (SImode, sum, GEN_INT (18), const0_rtx),
+      gen_rtx_LSHIFTRT (SImode, carrier, GEN_INT (18))));
+  emit_move_insn (pointer, sum);
+}
+
+/* Adjust a local typed byte pointer without ADJBP.  Compute floor
+   division and a bounded nonnegative remainder for all supported sizes.
+   Power-of-two slot counts use shift/mask; other sizes share the already
+   qualified signed DIV pair.  This avoids an unbounded byte-step loop,
+   including the old 35-instruction S=1 reverse step.  */
+static rtx
+expand_adjust_byte_pointer_size (int byte_size, rtx target, rtx op0, rtx op1)
+{
+  int slots = BITS_PER_WORD / byte_size;
+  int shift = slots == 2 ? 1 : slots == 4 ? 2 : 0;
+  rtx words = gen_reg_rtx (Pmode), rem = gen_reg_rtx (Pmode);
+  rtx loop = gen_label_rtx (), done = gen_label_rtx (), saved;
 
   if (!target || !register_operand (target, Pmode)
       || reg_overlap_mentioned_p (target, op1))
     target = gen_reg_rtx (Pmode);
-
-  if (!general_operand (op0, Pmode))
-    op0 = force_reg (Pmode, op0);
-  if (!register_operand (op1, Pmode))
-    op1 = force_reg (Pmode, op1);
-
-  emit_move_insn (target, op0);
-
-  if (shift != 0)
+  op1 = force_reg (Pmode, op1);
+  if (shift)
     {
-      words = gen_reg_rtx (Pmode);
-      rem = gen_reg_rtx (Pmode);
-      emit_move_insn (words, op1);
-      emit_move_insn (rem, op1);
-
-      emit_insn (gen_andsi3 (rem, rem, GEN_INT (bytes_per_word - 1)));
-      emit_insn (gen_ashrsi3_pointer (words, words, GEN_INT (shift)));
-      emit_insn (gen_addsi3 (target, target, words));
-
-      loop_label = gen_label_rtx ();
-      done_label = gen_label_rtx ();
-
-      emit_cmp_and_jump_insn_1 (rem, CONST0_RTX (SImode), SImode, EQ, 0,
-				done_label);
-      emit_label (loop_label);
-      pdp10_emit_ibp1 (target, target);
-      emit_insn (gen_addsi3 (rem, rem, constm1_rtx));
-      emit_cmp_and_jump_insn_1 (rem, CONST0_RTX (SImode), SImode, NE, 0,
-				loop_label);
-      emit_label (done_label);
-
-      return target;
+      emit_insn (gen_andsi3 (rem, op1, GEN_INT (slots - 1)));
+      emit_insn (gen_ashrsi3_pointer (words, op1, GEN_INT (shift)));
     }
-
-  /* Slow but general fallback for 5-, 6-, and other non-power-of-two
-     byte counts per word.  Positive N is just N applications of IBP.
-
-     Negative N is implemented as repeated one-byte decrements.  A
-     single one-byte decrement is:
-       word address -= 1
-       IBP byte_pointer, repeated bytes_per_word - 1 times
-     which lands on the previous byte while preserving the byte-pointer
-     P/S fields.  */
-  rem = gen_reg_rtx (Pmode);
-  emit_move_insn (rem, op1);
-
-  loop_label = gen_label_rtx ();
-  nonpos_label = gen_label_rtx ();
-  neg_loop_label = gen_label_rtx ();
-  done_label = gen_label_rtx ();
-
-  emit_cmp_and_jump_insn_1 (rem, CONST0_RTX (SImode), SImode, LE, 0,
-			    nonpos_label);
-
-  emit_label (loop_label);
-  pdp10_emit_ibp1 (target, target);
+  else
+    {
+      rtx pair = gen_reg_rtx (DImode);
+      rtx q = gen_rtx_SUBREG (SImode, pair, 0);
+      rtx r = gen_rtx_SUBREG (SImode, pair, UNITS_PER_WORD);
+      rtx normalized = gen_label_rtx ();
+      emit_move_insn (q, op1);
+      if (TARGET_166)
+        emit_insn (gen_pdp10_sdivmodsi4_166 (pair, q, GEN_INT (slots)));
+      else
+        emit_insn (gen_IDIV (pair, q, GEN_INT (slots)));
+      emit_move_insn (words, q);
+      emit_move_insn (rem, r);
+      emit_cmp_and_jump_insn_1 (rem, const0_rtx, Pmode, GE, 0, normalized);
+      emit_insn (gen_addsi3 (words, words, constm1_rtx));
+      emit_insn (gen_addsi3 (rem, rem, GEN_INT (slots)));
+      emit_label (normalized);
+    }
+  pdp10_add_local_pointer_words_v142 (target, op0, words);
+  emit_cmp_and_jump_insn_1 (rem, const0_rtx, Pmode, EQ, 0, done);
+  saved = pdp10_begin_typed_ibp_v142 (target);
+  emit_label (loop);
+  pdp10_emit_ibp1 (saved, saved);
   emit_insn (gen_addsi3 (rem, rem, constm1_rtx));
-  emit_cmp_and_jump_insn_1 (rem, CONST0_RTX (SImode), SImode, GT, 0,
-			    loop_label);
-
-  emit_label (nonpos_label);
-  emit_cmp_and_jump_insn_1 (rem, CONST0_RTX (SImode), SImode, EQ, 0,
-			    done_label);
-
-  emit_label (neg_loop_label);
-  emit_insn (gen_addsi3 (target, target, constm1_rtx));
-  for (i = 1; i < bytes_per_word; i++)
-    pdp10_emit_ibp1 (target, target);
-  emit_insn (gen_addsi3 (rem, rem, GEN_INT (1)));
-  emit_cmp_and_jump_insn_1 (rem, CONST0_RTX (SImode), SImode, LT, 0,
-			    neg_loop_label);
-
-  emit_label (done_label);
-
+  emit_cmp_and_jump_insn_1 (rem, const0_rtx, Pmode, NE, 0, loop);
+  pdp10_end_typed_ibp_v142 (target, saved);
+  emit_label (done);
   return target;
 }
 
@@ -15300,97 +15353,63 @@ pdp10_emit_ibp1 (op0, op1)
 /* Try to emit instructions to use IBP to add INCREMENT to OP1 and
    store the result in OP0.  Return nonzero on success.  */
 static int
-maybe_expand_ibp (byte_size, op0, op1, increment)
-     int byte_size;
-     rtx op0;
-     rtx op1;
-     int increment;
+maybe_expand_ibp (int byte_size, rtx op0, rtx op1, long long increment)
 {
+  long long words = increment;
+  int rest, i;
+  rtx base, saved, out = op0;
+  pdp10_word36 offset;
+
   if (increment == 0)
     return 1;
-
-  if (TARGET_KL10up && increment != 1)
-    return 0;
-
-  {
-    int bytes_per_word;
-    int addi, ibp;
-    int i;
-
-    bytes_per_word = BITS_PER_WORD / byte_size;
-
-    if (increment > 0)
-      addi = increment / bytes_per_word;
-    else
-      addi = (increment - bytes_per_word + 1) / bytes_per_word;
-    ibp = increment - bytes_per_word * addi;
- 
-   if (addi != 0)
-      {
-        /* OP1 may be a constant local byte pointer.  Adding a whole-word
-           offset to such a pointer must adjust only the 18-bit Y address
-           field and must preserve the P,S selector bits.  A plain
-           plus_constant/gen_addsi3 on the full 36-bit constant can borrow
-           through the low address field and corrupt S, producing examples
-           like POINT 5,foo-1,35 from POINT 6,foo,35 plus -1. */
-        if (CONSTANT_P (op1) && pdp10_const_word36_byte_pointer_p (op1))
-          {
-            rtx base;
-            pdp10_word36 offset;
-            pdp10_word36 high;
-            pdp10_word36 addr;
-            rtx adjusted;
-
-            if (!pdp10_decompose_symbolic_word36 (op1, &base, &offset))
-              abort ();
-
-            high = offset & ~((pdp10_word36) ADDRESS_MASK);
-            addr = (offset + (pdp10_word36) addi) & (pdp10_word36) ADDRESS_MASK;
-            offset = (high | addr) & PDP10_WORD36_MASK;
-
-            if (base != NULL_RTX)
-              adjusted = gen_rtx_CONST (Pmode,
-                                        gen_rtx_PLUS (Pmode, base,
-                                                      pdp10_gen_word36_constant (offset)));
-            else
-              adjusted = pdp10_gen_word36_constant (offset);
-
-            emit_move_insn (op0, adjusted);
-          }
-        else
-          {
-            rtx tmp;
-
-            /* This is byte-pointer arithmetic, not plain integer
-               arithmetic.  A local PDP-10 byte pointer stores its byte
-               selector in the left half and the word address in the right
-               half.  A normal 36-bit ADDI/SUBI may borrow/carry through the
-               18-bit Y field and corrupt the P,S selector, e.g. turning
-               POINT 6,foo+1,35 plus -2 into POINT 5,foo-1,35.
-
-               Preserve OP0's left half, compute the adjusted right half in a
-               scratch register, then copy only that right half back.  */
-            if (!rtx_equal_p (op0, op1))
-              emit_move_insn (op0, op1);
-
-            tmp = gen_reg_rtx (Pmode);
-            emit_move_insn (tmp, op0);
-            emit_insn (gen_addsi3 (tmp, tmp, GEN_INT (addi)));
-            emit_insn (gen_HRR (op0, tmp));
-          }
-      }
-    else
-      {
-	if (!reg_or_mem_operand (op1, Pmode))
-	  op1 = force_reg (Pmode, op1);
-	pdp10_emit_ibp1 (op0, op1);
-	ibp--;
-      }
-
-    for (i = 0; i < ibp; i++)
-      pdp10_emit_ibp1 (op0, op0);
-  }
-
+  if (TARGET_KL10up)
+    {
+      if (increment != 1)
+        return 0;
+      if (!reg_or_mem_operand (op1, Pmode))
+        op1 = force_reg (Pmode, op1);
+      pdp10_emit_ibp1 (op0, op1);
+      return 1;
+    }
+  if (!register_operand (op0, Pmode))
+    op0 = gen_reg_rtx (Pmode);
+  rest = pdp10_adjbp_slots_v141 (&words, BITS_PER_WORD / byte_size, 0);
+  if (words && pdp10_decompose_symbolic_word36 (op1, &base, &offset)
+      && (!base || pdp10_const_word36_byte_pointer_p (op1)))
+    {
+      offset = (offset & ~((pdp10_word36) ADDRESS_MASK))
+        | ((offset + (pdp10_word36) words) & ADDRESS_MASK);
+      emit_move_insn (op0, base ? pdp10_plus_constant_word36 (base, offset)
+                              : pdp10_gen_word36_constant (offset));
+    }
+  else if (words)
+    pdp10_add_local_pointer_words_v142 (op0, op1,
+                                       pdp10_adjbp_count_rtx_v141 (words));
+  else if (!rtx_equal_p (op0, op1))
+    emit_move_insn (op0, op1);
+  if (rest)
+    {
+      saved = pdp10_begin_typed_ibp_v142 (op0);
+      /* A short unrolled sequence is cheapest.  Longer residuals use
+         one counter and one loop, particularly packed S=1 offsets. */
+      if (rest <= 3)
+        for (i = 0; i < rest; ++i)
+          pdp10_emit_ibp1 (saved, saved);
+      else
+        {
+          rtx counter = gen_reg_rtx (Pmode);
+          rtx loop = gen_label_rtx ();
+          emit_move_insn (counter, GEN_INT (rest));
+          emit_label (loop);
+          pdp10_emit_ibp1 (saved, saved);
+          emit_insn (gen_addsi3 (counter, counter, constm1_rtx));
+          emit_cmp_and_jump_insn_1 (counter, const0_rtx, Pmode,
+                                    NE, 0, loop);
+        }
+      pdp10_end_typed_ibp_v142 (op0, saved);
+    }
+  if (out != op0)
+    emit_move_insn (out, op0);
   return 1;
 }
 
@@ -15904,9 +15923,10 @@ pdp10_expand_addbp_elements (type, target, op0, op1)
       && pdp10_const_logical_bit_pointer_p (op0))
     {
       rtx scaled;
+      long long count;
 
-      if (GET_CODE (op1) == CONST_INT)
-        scaled = GEN_INT (INTVAL (op1) * logical_width);
+      if (pdp10_adjbp_count_v141 (op1, &count))
+        scaled = pdp10_adjbp_count_rtx_v141 (count * logical_width);
       else
         {
           if (!register_operand (op1, Pmode))
@@ -15922,7 +15942,7 @@ pdp10_expand_addbp_elements (type, target, op0, op1)
            non-KL10 raw ADJBP fallback intentionally accepts register/memory
            bases; a symbolic S=1 pointer is better represented by the exact
            adjusted POINT constant.  */
-        if (GET_CODE (scaled) == CONST_INT)
+        if (pdp10_adjbp_count_v141 (scaled, &count))
           {
             rtx folded = pdp10_simplify_unspec (adjusted, NULL_RTX);
             if (folded != NULL_RTX)
@@ -15943,6 +15963,7 @@ pdp10_expand_addbp_elements (type, target, op0, op1)
     {
       rtx selector = gen_reg_rtx (Pmode);
       rtx scaled;
+      long long count;
       rtx native_label = gen_label_rtx ();
       rtx done_label = gen_label_rtx ();
 
@@ -15965,8 +15986,8 @@ pdp10_expand_addbp_elements (type, target, op0, op1)
       emit_cmp_and_jump_insn_1 (selector, GEN_INT (1), Pmode, NE, 0,
                                 native_label);
 
-      if (GET_CODE (op1) == CONST_INT)
-        scaled = GEN_INT (INTVAL (op1) * logical_width);
+      if (pdp10_adjbp_count_v141 (op1, &count))
+        scaled = pdp10_adjbp_count_rtx_v141 (count * logical_width);
       else
         {
           scaled = gen_reg_rtx (Pmode);
@@ -15989,20 +16010,14 @@ pdp10_expand_addbp_elements (type, target, op0, op1)
       if (TARGET_KL10up)
         emit_insn (gen_rtx_SET (VOIDmode, target,
                                 gen_rtx_ADJBP (Pmode, op0, scaled)));
-      else if (GET_CODE (scaled) == CONST_INT
-               && (HOST_WIDE_INT) (int) INTVAL (scaled)
-                  == INTVAL (scaled))
+      else if (pdp10_adjbp_count_v141 (scaled, &count))
         {
-          if (INTVAL (scaled) == 0)
+          if (count == 0)
             emit_move_insn (target, op0);
-          else if (!maybe_expand_ibp (1, target, op0,
-                                      (int) INTVAL (scaled)))
+          else if (!maybe_expand_ibp (1, target, op0, count))
             abort ();
         }
       else
-        /* The constant IBP helper takes a host int.  Larger PDP-10
-           counts must retain their full width in the general RTL
-           adjustment rather than silently truncating on the host.  */
         expand_adjust_byte_pointer_size (1, target, op0, scaled);
       emit_jump_insn (gen_jump (done_label));
       emit_barrier ();
@@ -16027,17 +16042,15 @@ pdp10_expand_addbp_units (byte_size, target, op0, op1)
      rtx op1;
 {
   int bytes_per_word = BITS_PER_WORD / byte_size;
-  HOST_WIDE_INT increment;
+  long long increment;
 
   /* First, try to use ADDI or SUBI.  On KS10/KL10-class machines,
      prefer ADJBP for non-one byte-pointer increments, even when the
      increment is a whole number of PDP-10 words.  Adding to the word
      address part of a byte pointer is only a local optimization; ADJBP
      is the canonical and fully general byte-pointer operation there.  */
-  if (GET_CODE (op1) == CONST_INT)
+  if (pdp10_adjbp_count_v141 (op1, &increment))
     {
-      increment = INTVAL (op1);
-
       if (TARGET_EXTENDED && VALID_OWGBP_SELECTOR_BYTE_SIZE_P (byte_size)
           && CONSTANT_P (op0))
         {
@@ -16057,7 +16070,7 @@ pdp10_expand_addbp_units (byte_size, target, op0, op1)
       if (!(TARGET_KL10up && increment != 0 && increment != 1)
 	  && increment % bytes_per_word == 0)
 	{
-	  int n = increment / bytes_per_word;
+	  long long n = increment / bytes_per_word;
 	  if (CONSTANT_P (op0))
 	    {
 	      /* OP0 may be a symbolic local byte pointer.  Adjusting a
@@ -16084,10 +16097,31 @@ pdp10_expand_addbp_units (byte_size, target, op0, op1)
 	            ? pdp10_plus_constant_word36 (base, offset)
 	            : pdp10_gen_word36_constant (offset);
 	        }
-	      return plus_constant (op0, n);
+              /* Keep absolute constants canonical.  The symbolic word
+                 helper deliberately constructs a relocation expression. */
+              {
+                rtx base;
+                pdp10_word36 offset;
+                if (pdp10_decompose_symbolic_word36 (op0, &base, &offset)
+                    && base == NULL_RTX)
+                  return pdp10_gen_word36_constant
+                    ((offset & ~((pdp10_word36) ADDRESS_MASK))
+                     | ((offset + (pdp10_word36) n) & ADDRESS_MASK));
+              }
+#if HOST_BITS_PER_WIDE_INT >= 36
+              return plus_constant (op0, (HOST_WIDE_INT) n);
+#else
+              if (n >= -(1LL << (HOST_BITS_PER_WIDE_INT - 1))
+                  && n < (1LL << (HOST_BITS_PER_WIDE_INT - 1)))
+                return plus_constant (op0, (HOST_WIDE_INT) n);
+              return pdp10_plus_constant_word36 (op0, (pdp10_word36) n);
+#endif
 	    }
-	  else
-	    emit_insn (gen_addsi3 (target, op0, GEN_INT (n)));
+	  else if (n == 0)
+            emit_move_insn (target, op0);
+          else
+	    pdp10_add_local_pointer_words_v142 (target, op0,
+                                               pdp10_adjbp_count_rtx_v141 (n));
 	  return target;
 	}
 
@@ -16133,6 +16167,7 @@ expand_add_or_sub_pointer (target, op0, type0, op1, type1, add)
      int add;
 {
   int neg = 0;
+  long long count;
   tree type;
 
   if (!add && GET_CODE (op0) == CONST_INT)
@@ -16182,11 +16217,11 @@ expand_add_or_sub_pointer (target, op0, type0, op1, type1, add)
      ADJBP simplifier preserves byte positions and the signed word carry,
      without emitting instructions during static-data construction.  */
   if (!target && !neg && !TARGET_EXTENDED && !WORD_TYPE_P (type)
-      && GET_CODE (op1) == CONST_INT
+      && pdp10_adjbp_count_v141 (op1, &count)
       && pdp10_const_word36_byte_pointer_p (op0))
     {
-      HOST_WIDE_INT n = add ? INTVAL (op1) : -INTVAL (op1);
-      int adjust;
+      long long n = add ? count : -count;
+      rtx expr, folded;
 
       /* The generic front end expresses constant short16 subscripts
          in 9-bit C units, two per physical 16-bit PDP-10 byte.  The
@@ -16200,17 +16235,12 @@ expand_add_or_sub_pointer (target, op0, type0, op1, type1, add)
           && pdp10_const_logical_bit_pointer_p (op0))
         n *= 16;
 
-      adjust = (int) n;
-
-      if ((HOST_WIDE_INT) adjust == n)
-        {
-          rtx expr = gen_rtx_UNSPEC
-            (Pmode, gen_rtvec (2, op0, GEN_INT (n)), UNSPEC_ADJBP);
-          rtx folded = pdp10_simplify_unspec (expr, NULL_RTX);
-
-          if (folded != NULL_RTX)
-            return folded;
-        }
+      expr = gen_rtx_UNSPEC
+        (Pmode, gen_rtvec (2, op0, pdp10_adjbp_count_rtx_v141 (n)),
+         UNSPEC_ADJBP);
+      folded = pdp10_simplify_unspec (expr, NULL_RTX);
+      if (folded != NULL_RTX)
+        return folded;
     }
 
   if (!target)
@@ -16281,8 +16311,8 @@ expand_add_or_sub_pointer (target, op0, type0, op1, type1, add)
 
       if (!add)
 	{
-	  if (GET_CODE (increment) == CONST_INT)
-	    increment = GEN_INT (-INTVAL (increment));
+	  if (pdp10_adjbp_count_v141 (increment, &count))
+	    increment = pdp10_adjbp_count_rtx_v141 (-count);
 	  else
 	    {
 	      rtx temp = gen_reg_rtx (Pmode);
@@ -17403,7 +17433,8 @@ pdp10_print_number (stream, x, div, bits, zero)
      int bits;
      int zero;
 {
-  HOST_WIDE_INT mask;
+  unsigned HOST_WIDE_INT mask;
+  unsigned HOST_WIDE_INT value;
 
   if (x < 0)
     x -= div - 1;
@@ -17419,11 +17450,14 @@ pdp10_print_number (stream, x, div, bits, zero)
 	}
     }
 
-  mask = HWINT (-1) << bits;
-  if ((x & mask) != 0 && (x & mask) != mask)
+  /* Form the high-bit mask in unsigned host arithmetic.  All callers
+     request at most one 36-bit target word.  */
+  mask = ~(unsigned HOST_WIDE_INT) 0 << bits;
+  value = (unsigned HOST_WIDE_INT) x;
+  if ((value & mask) != 0 && (value & mask) != mask)
     fprintf (stream, "pdp10.c:%d:TOOBIG:", __LINE__);
 
-  x &= ~mask;
+  x = (HOST_WIDE_INT) (value & ~mask);
 
   if (zero == 0 || x > 0)
     {
@@ -18240,9 +18274,11 @@ pdp10_local_ps_for_conversion (ps, from, to, byte, psp, fromp)
 
 /* Return the size, in PDP-10 object bits, of TYPE when it is used as a
    component of a byte-packed object.  For scalar PDP-10 byte types this is
-   their logical byte size.  For records and arrays, use the laid-out type
-   size; array and record fields occupy their whole object, not just one
-   element-byte selected by pdp10_bytesize.  */
+   their logical byte size.  For aggregates and multiword scalars, use
+   the laid-out type size.  In particular, pdp10_bytesize (double) and
+   pdp10_bytesize (long long) describe one addressable word, not the
+   storage occupied by the complete object.  Counting only one word
+   displaces every following narrow member by a word.  */
 static int
 pdp10_initializer_type_bitsize (type, bitsp)
      tree type;
@@ -18253,10 +18289,11 @@ pdp10_initializer_type_bitsize (type, bitsp)
   if (type == error_mark_node)
     return 0;
 
-  if ((TREE_CODE (type) == RECORD_TYPE || TREE_CODE (type) == UNION_TYPE
-       || TREE_CODE (type) == ARRAY_TYPE)
-      && TYPE_SIZE (type) != 0
-      && host_integerp (TYPE_SIZE (type), 1))
+  if (TYPE_SIZE (type) != 0
+      && host_integerp (TYPE_SIZE (type), 1)
+      && (TREE_CODE (type) == RECORD_TYPE || TREE_CODE (type) == UNION_TYPE
+          || TREE_CODE (type) == ARRAY_TYPE
+          || tree_low_cst (TYPE_SIZE (type), 1) > BITS_PER_WORD))
     {
       *bitsp = (pdp10_word36) tree_low_cst (TYPE_SIZE (type), 1);
       return 1;
@@ -19306,7 +19343,7 @@ pdp10_dynamic_addr_expr_byte_pointer (exp, bytesize)
          its ABI pointer is a native subword pointer.  Its array index
          advances by the complete declared record extent, not one byte. */
       if (TREE_CODE (dyn_elem_type) == RECORD_TYPE
-          && !TYPE_PACKED (dyn_elem_type))
+          && (!TYPE_PACKED (dyn_elem_type) || !TARGET_EXTENDED))
         {
           pdp10_word36 stride;
           if (!pdp10_initializer_type_bitsize (dyn_elem_type, &stride)
@@ -20763,9 +20800,10 @@ pdp10_native_ref_address (object)
   int width, from, record = 0, indexed_record = 0;
   rtx ptr;
 
-  /* The local single-index forms already have specialized lowerings.
-     Use this coordinate walk for a scalar array member of an indexed
-     ordinary record, including address-taking. */
+  /* Local native member arrays use their declared storage coordinates.
+     A named record with a dynamic member subscript needs the same
+     initial selector as a pointer-derived record.  Keep the existing
+     indirect and constant single-index paths outside this change. */
   if (!TARGET_EXTENDED
       && (TREE_CODE (object) != ARRAY_REF
           || TREE_CODE (TREE_OPERAND (object, 0)) != COMPONENT_REF))
@@ -20836,7 +20874,10 @@ pdp10_native_ref_address (object)
         }
       t = parent;
     }
-  if ((!TARGET_EXTENDED && !indexed_record)
+  if ((!TARGET_EXTENDED && !indexed_record
+       && (count == NULL_TREE || integer_zerop (count)
+           || (TREE_CODE (t) != VAR_DECL && TREE_CODE (t) != PARM_DECL)
+           || pdp10_bytesize (TREE_TYPE (t)) != BITS_PER_WORD))
       || !record || pos < 0 || pos % width
       || (TREE_CODE (t) != VAR_DECL && TREE_CODE (t) != PARM_DECL
           && TREE_CODE (t) != INDIRECT_REF))
@@ -21224,7 +21265,7 @@ pdp10_expand_ADDR_EXP (exp, type, target, ignore, mod)
 int
 adjust_ps (ps, adjust)
      int ps;
-     int *adjust;
+     long long *adjust;
 {
   int s, n;
 
@@ -21264,27 +21305,14 @@ adjust_ps (ps, adjust)
 
       n = BITS_PER_WORD / s;
       oldps = ps - base;
-      /* Divide the total slot index, not the displacement alone.  A
-         negative displacement within the same word must not carry. */
-      ps = (*adjust % n) + oldps;
-      *adjust /= n;
-      if (ps < 0)
-        {
-          ps += n;
-          --*adjust;
-        }
-      else if (ps >= n)
-        {
-          ps -= n;
-          ++*adjust;
-        }
+      ps = pdp10_adjbp_slots_v141 (adjust, n, oldps);
       ps = (ps + base) << 6;
     }
   else
     {
       int p = ps >> 6;
       int byte_pos;
-      int total;
+      int slot;
 
       s = ps & 077;
 
@@ -21314,19 +21342,8 @@ adjust_ps (ps, adjust)
 	return -1;
 
       n = BITS_PER_WORD / s;
-      total = byte_pos / s + *adjust;
-      if (total >= 0)
-	{
-	  *adjust = total / n;
-	  total %= n;
-	}
-      else
-	{
-	  *adjust = - ((-total + n - 1) / n);
-	  total -= *adjust * n;
-	}
-
-      p = BITS_PER_WORD - total * s - s;
+      slot = pdp10_adjbp_slots_v141 (adjust, n, byte_pos / s);
+      p = BITS_PER_WORD - slot * s - s;
       ps = (p << 6) + s;
     }
 
@@ -21343,11 +21360,11 @@ pdp10_simplify_unspec (x, insn)
     {
     case UNSPEC_ADJBP:
       {
-	HOST_WIDE_INT offset;
+	long long offset, adjust;
 	rtx pointer = XVECEXP (x, 0, 0);
 	rtx address = NULL_RTX;
 	rtx adj = XVECEXP (x, 0, 1);
-	int ps, adjust;
+	int ps;
 
 	/* If the pointer adjustment is a register, find the last
 	   value that register was set to.  */
@@ -21358,11 +21375,10 @@ pdp10_simplify_unspec (x, insn)
 	      break;
 	    adj = pdp10_find_last_value (adj, &i);
 	  }
-	if (adj == NULL_RTX || (GET_CODE (adj) != CONST_INT
-                               && !(TARGET_EXTENDED && GET_CODE (adj) == CONST_DOUBLE)))
+	if (!pdp10_adjbp_count_v141 (adj, &adjust))
 	  break;
 
-        if (GET_CODE (adj) == CONST_INT && INTVAL (adj) == 0)
+        if (adjust == 0)
           return pointer;
 
 	/* If the pointer to be adjusted is a register, find the last
@@ -21379,20 +21395,16 @@ pdp10_simplify_unspec (x, insn)
         if (TARGET_EXTENDED)
           {
             rtx base;
-            pdp10_word36 count;
-            long long n, address;
+            long long address;
             int width, tag;
-            if (!pdp10_global_reloc_parts (pointer, &base, &tag, &address)
-                || !pdp10_extract_word36_constant (adj, &count))
+            if (!pdp10_global_reloc_parts (pointer, &base, &tag, &address))
               break;
-            n = (long long) count;
-            if (count & ((pdp10_word36) 1 << 35)) n -= 1LL << 36;
             for (width = 6; width <= 18; ++width)
               if (VALID_OWGBP_SELECTOR_BYTE_SIZE_P (width)
                   && pdp10_global_native_slot (width, tag) >= 0)
                 break;
             if (width > 18) break;
-            return pdp10_global_native_symbolic_add (pointer, n, width);
+            return pdp10_global_native_symbolic_add (pointer, adjust, width);
           }
 
 	{
@@ -21403,8 +21415,7 @@ pdp10_simplify_unspec (x, insn)
 	      || base == NULL_RTX)
 	    break;
 
-          adjust = INTVAL (adj);
-	  ps = (word36_offset >> 24) & (TARGET_EXTENDED ? 07700 : 07777);
+	  ps = (word36_offset >> 24) & 07777;
 	  offset = word36_offset & ADDRESS_MASK;
 	  pointer = base;
 	}

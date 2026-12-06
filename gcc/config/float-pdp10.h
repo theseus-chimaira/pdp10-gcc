@@ -8,9 +8,9 @@
    /* Number of base-FLT_RADIX digits in the significand of a float */
 #undef FLT_MANT_DIG
 #define FLT_MANT_DIG 27
-   /* Number of decimal digits of precision in a float */
+   /* Guaranteed decimal -> float -> decimal digits: floor (26 log10 2). */
 #undef FLT_DIG
-#define FLT_DIG 8
+#define FLT_DIG 7
    /* Addition rounds to 0: zero, 1: nearest, 2: +inf, 3: -inf, -1: unknown */
 #undef FLT_ROUNDS
 #define FLT_ROUNDS 1
@@ -46,7 +46,7 @@
 #define DBL_DIG 18
    /* Difference between 1.0 and the minimum double greater than 1.0 */
 #undef DBL_EPSILON
-#define DBL_EPSILON 4.33680868994201774e-19
+#define DBL_EPSILON 4.336808689942017736029811203479766845703125e-19
    /* Minimum int x such that FLT_RADIX**(x-1) is a normalised double */
 #undef DBL_MIN_EXP
 #define DBL_MIN_EXP (-128)
@@ -111,7 +111,7 @@
 #define LDBL_DIG 18
    /* Difference between 1.0 and the minimum long double greater than 1.0 */
 #undef LDBL_EPSILON
-#define LDBL_EPSILON 4.33680868994201774e-19L
+#define LDBL_EPSILON 4.336808689942017736029811203479766845703125e-19L
    /* Minimum int x such that FLT_RADIX**(x-1) is a normalised long double */
 #undef LDBL_MIN_EXP
 #define LDBL_MIN_EXP (-128)
@@ -189,9 +189,9 @@
    */
 # undef DECIMAL_DIG
 #ifndef __GFLOAT__
-# define DECIMAL_DIG	18
+# define DECIMAL_DIG	20
 #else
-# define DECIMAL_DIG	17
+# define DECIMAL_DIG	19
 #endif
 
 #endif	/* C99 */

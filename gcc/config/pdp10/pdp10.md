@@ -618,7 +618,17 @@
 	 3)
 	(match_operand:QI 1 "register_operand" "r"))]
   "pdp10_scalar_mem_p (operands[0])"
-  "movem %1,%0")
+  {
+    rtx ops[4];
+    if (pdp10_scalar_qi_word_slot_p (operands[0]))
+      return "movem %1,%0";
+    ops[0] = operands[0];
+    ops[1] = GEN_INT (9);
+    ops[2] = GEN_INT (27);
+    ops[3] = operands[1];
+    output_asm_insn (pdp10_output_insv (insn, ops), ops);
+    return "";
+  })
 
 (define_insn ""
   [(set (subreg:HI
@@ -674,7 +684,7 @@
 	(sign_extract:SI (match_operand:SI 1 "register_operand" "r")
 			 (const_int 9)
 			 (const_int 27)))]
-  "pdp10_scalar_mem_p (operands[0])"
+  "pdp10_scalar_qi_word_slot_p (operands[0])"
   "movem %1,%0")
 (define_insn ""
   [(set (zero_extract:SI
@@ -684,7 +694,17 @@
 	(and:SI (match_operand:SI 1 "register_operand" "r")
 		(const_int 511)))]
   "pdp10_scalar_mem_p (operands[0])"
-  "movem %1,%0")
+  {
+    rtx ops[4];
+    if (pdp10_scalar_qi_word_slot_p (operands[0]))
+      return "movem %1,%0";
+    ops[0] = operands[0];
+    ops[1] = GEN_INT (9);
+    ops[2] = GEN_INT (27);
+    ops[3] = operands[1];
+    output_asm_insn (pdp10_output_insv (insn, ops), ops);
+    return "";
+  })
 
 (define_insn ""
   [(set (match_operand:QI 0 "memory_operand" "=m")
@@ -704,49 +724,25 @@
   "pdp10_scalar_mem_p (operands[0])"
   "movem %1,%W0")
 
-;; A scalar QI object occupies the right part of a full PDP-10 word.
-;; When storing an already-promoted register value into such an object,
-;; keep the full register word.  Signed 9-bit scalar loads explicitly
-;; sign-extend the low 9 bits, so both promoted and raw low-9-bit stores
-;; are interpreted correctly.
-(define_peephole
-  [(set (match_operand:SI 0 "register_operand" "")
-	(zero_extend:SI (match_operand:QI 1 "register_operand" "")))
-   (set (match_operand:QI 2 "memory_operand" "")
-	(match_dup 1))]
-  "REGNO (operands[0]) == REGNO (operands[1])
-   && pdp10_scalar_mem_p (operands[2])"
-  "movem %1,%W2")
-
-;; Stack scalar QI locals can be represented as SImode frame slots.
-;; Their incoming promoted argument is sometimes zero-extended before
-;; the SImode store.  Suppress that truncation: scalar stores write the
-;; full promoted word, and scalar loads interpret it with HRRE/MOVE.
-;;
-;; Do this both as peephole2 and as a final peephole.  The peephole2
-;; form catches the pre-reload pseudo-register shape; this matters on
-;; extended/KL10 where the late peephole can miss the final XMOVEI
-;; stack-adjusted form.
+;; A narrow scalar store consumes only the low bits of its register.
+;; Removing the preceding zero extension is legal only if its full-word
+;; result is dead after the store and does not participate in the address.
+;; Use post-reload liveness, not a late output peephole: a promoted return
+;; value or a live index register must retain the extension.
 (define_peephole2
   [(set (match_operand:SI 0 "register_operand" "")
-	(zero_extend:SI
-	 (subreg:QI (match_operand:SI 1 "register_operand" "") 3)))
-   (set (match_operand:SI 2 "memory_operand" "")
-	(match_dup 0))]
-  "GET_MODE (operands[2]) == SImode
+        (zero_extend:SI (match_operand:QI 1 "register_operand" "")))
+   (set (match_operand:QI 2 "memory_operand" "")
+        (match_dup 1))]
+  "REG_P (operands[0]) && REG_P (operands[1])
+   && REGNO (operands[0]) == REGNO (operands[1])
    && pdp10_scalar_mem_p (operands[2])
+   && !reg_overlap_mentioned_p (operands[0], XEXP (operands[2], 0))
    && peep2_reg_dead_p (2, operands[0])"
   [(set (match_dup 2) (match_dup 1))])
 
-(define_peephole
-  [(set (match_operand:SI 0 "register_operand" "")
-	(zero_extend:SI
-	 (subreg:QI (match_operand:SI 1 "register_operand" "") 3)))
-   (set (match_operand:SI 2 "memory_operand" "")
-	(match_dup 0))]
-  "REGNO (operands[0]) == REGNO (operands[1])
-   && pdp10_scalar_mem_p (operands[2])"
-  "movem %1,%W2")
+;; A SImode store, even one marked MEM_SCALAR_P, writes an entire word.
+;; Do not replace its zero-extended value by an unmasked register.
 
 ;; Load scalar unsigned shorts from the right half of the scalar word.
 (define_insn ""
@@ -802,40 +798,30 @@
 ;; in anonymous outgoing argument slots, use HRR/HRL below.  Scalar MEM
 ;; classification cannot change the bit position of a ZERO_EXTRACT.
 
-;; Same rule for scalar HI objects: storing a promoted register into a
-;; scalar halfword slot should not require a separate zero-extension
-;; instruction.  HRRM writes the register right half into the scalar
-;; halfword slot that scalar loads read.
-(define_peephole
-  [(set (match_operand:SI 0 "register_operand" "")
-	(zero_extend:SI (match_operand:HI 1 "register_operand" "")))
-   (set (match_operand:HI 2 "memory_operand" "")
-	(match_dup 1))]
-  "REGNO (operands[0]) == REGNO (operands[1])
-   && pdp10_scalar_mem_p (operands[2])"
-  "hrrm %1,%W2")
-
-;; Same for stack scalar HI locals represented as SImode frame slots.
+;; The same liveness and address restrictions apply to narrow HI stores.
 (define_peephole2
   [(set (match_operand:SI 0 "register_operand" "")
-	(zero_extend:SI
-	 (subreg:HI (match_operand:SI 1 "register_operand" "") 2)))
-   (set (match_operand:SI 2 "memory_operand" "")
-	(match_dup 0))]
-  "GET_MODE (operands[2]) == SImode
+        (zero_extend:SI (match_operand:HI 1 "register_operand" "")))
+   (set (match_operand:HI 2 "memory_operand" "")
+        (match_dup 1))]
+  "REG_P (operands[0]) && REG_P (operands[1])
+   && REGNO (operands[0]) == REGNO (operands[1])
    && pdp10_scalar_mem_p (operands[2])
+   && !reg_overlap_mentioned_p (operands[0], XEXP (operands[2], 0))
    && peep2_reg_dead_p (2, operands[0])"
   [(set (match_dup 2) (match_dup 1))])
 
-(define_peephole
+;; HRRZM performs an exact HI-to-SI zero-extended store in one word.
+;; Unlike a partial store or raw MOVEM, it defines all 36 result bits.
+(define_peephole2
   [(set (match_operand:SI 0 "register_operand" "")
-	(zero_extend:SI
-	 (subreg:HI (match_operand:SI 1 "register_operand" "") 2)))
+        (zero_extend:SI (match_operand:HI 1 "register_operand" "")))
    (set (match_operand:SI 2 "memory_operand" "")
-	(match_dup 0))]
-  "REGNO (operands[0]) == REGNO (operands[1])
-   && pdp10_scalar_mem_p (operands[2])"
-  "hrlm %1,%W2")
+        (match_dup 0))]
+  "REG_P (operands[0])
+   && !reg_overlap_mentioned_p (operands[0], XEXP (operands[2], 0))
+   && peep2_reg_dead_p (2, operands[0])"
+  [(set (match_dup 2) (zero_extend:SI (match_dup 1)))])
 
 (define_insn "*sgeu"
   [(set (match_operand:SI 0 "register_operand" "=x")
@@ -2079,7 +2065,10 @@
   [(set (match_operand:SI 0 "nonimmediate_operand" "")
         (match_operand:SI 1 "general_operand" ""))]
   ""
-  "/* The old generic expander promotes packed parameter char fields
+  "if (pdp10_expand_packed_word_store (operands[0], operands[1]))
+     DONE;
+
+   /* The old generic expander promotes packed parameter char fields
      to full SImode MEMs at the same word address.  Their field bit
      positions must become explicit RTL before CSE can merge them.  */
    if (GET_CODE (operands[1]) == MEM
@@ -2111,7 +2100,8 @@
   [(set (match_operand:SI 0 "nonimmediate_operand" "=r,r,r,r,r,r,r,x,m,m,m,r")
 	;; ADDRESS: the S constraint allows a symbol.
         (match_operand:SI 1 "general_operand" "rm,I,S,L,M,N,P,i,O,M,r,i"))]
-  "TARGET_CACHE && !optimize_size"
+  "TARGET_CACHE && !optimize_size
+   && !pdp10_packed_word_store_position (operands[0])"
   "*return pdp10_output_movsi (insn, which_alternative);"
   [(set (attr "length")
 	(cond [(and (eq_attr "alternative" "0")
@@ -2124,7 +2114,7 @@
   [(set (match_operand:SI 0 "nonimmediate_operand" "=r,r,r,r,r,r,r,r,m,m,m")
 	;; ADDRESS: the S constraint allows a symbol.
         (match_operand:SI 1 "general_operand" "rm,I,S,L,M,N,P,i,O,M,r"))]
-  ""
+  "!pdp10_packed_word_store_position (operands[0])"
   "*return pdp10_output_movsi (insn, which_alternative);"
   [(set (attr "length")
 	(if_then_else
@@ -2139,7 +2129,8 @@
 	(ior:SI (ashift:SI (match_operand:SI 1 "immediate_operand" "p")
 			   (const_int 18))
 		(match_operand:SI 2 "immediate_operand" "p")))]
-  ""
+  "pdp10_halfword_constant_v139 (operands[1], 0)
+   && pdp10_halfword_constant_v139 (operands[2], 0)"
   "move %0,[%1,,%2]")
 
 ;; Build the PDP-10 BLT control word atomically enough that combine/reload
@@ -4573,9 +4564,10 @@
 	     && INTVAL (operands[2]) == -1)
       return "ashc %0,-1\;tlze %0,0400000\;tlz %Z0,0400000";*/
     else if (GET_CODE (operands[2]) == CONST_INT
-	     && (n = INTVAL (operands[2])) >= -18)
+	     && (n = INTVAL (operands[2])) >= -18 && n <= 0)
       {
-        int mask = (0777777 << (18 + n)) & 0777777;
+        /* Form the high-half fill mask without signed host overflow.  */
+        unsigned int mask = 0777777U ^ (0777777U >> -n);
 	static char insn[100];
 
 	snprintf (insn, sizeof insn,
@@ -4772,7 +4764,7 @@
   ""
   "if (!TARGET_71BIT)
      {
-       HOST_WIDE_INT mask;
+       unsigned HOST_WIDE_INT mask;
        /*rtx op0hi = gen_rtx_SUBREG (SImode, operands[0], 0);
        rtx op0lo = gen_rtx_SUBREG (SImode, operands[0], 4);*/
        rtx temp = gen_reg_rtx (SImode);
@@ -4785,7 +4777,7 @@
 	   if (n <= 35)
 	     {
 	       label = gen_label_rtx ();
-	       mask = (HOST_WIDE_INT)1 << (35 - n);
+	       mask = (unsigned HOST_WIDE_INT)1 << (35 - n);
 	       emit_insn (gen_lshrdi3 (operands[0], operands[1], operands[2]));
 	       emit_jump_insn (gen_test_and_skip (gen_rtx_EQ (VOIDmode,
 							      NULL_RTX,
@@ -4793,14 +4785,16 @@
 						  gen_rtx_SUBREG (SImode,
 								  operands[0],
 								  0),
-						  gen_int_mode (mask, SImode),
+						  gen_int_mode ((HOST_WIDE_INT) mask, SImode),
 						  label));
+	       /* Keep sign-fill arithmetic unsigned, then retain target bits.  */
 	       mask = ~(mask - 1);
 	       if (n != 17 && n != 35)
 		 mask <<= 1;
+	       mask &= (((unsigned HOST_WIDE_INT) 1 << 36) - 1);
 	       emit_insn (gen_iorsi3 (gen_rtx_SUBREG (SImode, operands[0], 0),
 				      gen_rtx_SUBREG (SImode, operands[0], 0),
-				      gen_int_mode (mask, SImode)));
+				      gen_int_mode ((HOST_WIDE_INT) mask, SImode)));
 	       emit_label (label);
 	     }
 	   else if (n == 36)
@@ -5907,17 +5901,22 @@
   "TARGET_KL10up && TARGET_GFLOAT"
   "extend %0,[gdfix %1]")
 
+;; A narrow unsigned value has an exact 27-bit fraction, but may be
+;; unnormalized and have unrelated upper register bits.  Construct the
+;; positive unnormalized word and normalize it, including canonical zero.
 (define_insn "floatunsqisf2"
   [(set (match_operand:SF 0 "register_operand" "=r")
 	(unsigned_float:SF (match_operand:QI 1 "register_operand" "0")))]
   ""
-  "fsc %0,0233")
+  "andi %0,0777\;tlo %0,0233000\;fadri %0,0"
+  [(set_attr "length" "3")])
 
 (define_insn "floatunshisf2"
   [(set (match_operand:SF 0 "register_operand" "=r")
 	(unsigned_float:SF (match_operand:HI 1 "register_operand" "0")))]
   ""
-  "fsc %0,0233")
+  "andi %0,0777777\;tlo %0,0233000\;fadri %0,0"
+  [(set_attr "length" "3")])
 
 ;; Local targets use the existing exact nearest/ties-to-even helper.
 ;; Hardware FLTR rounds half-ULP ties differently from constant folding.
@@ -5969,12 +5968,15 @@
                       (const_int 1)
                       (const_int 11)))])
 
-;; The raw-72 library converts the entire unsigned magnitude directly,
-;; avoiding the generic signed conversion and floating rescale sequence.
+;; The bare runtime has direct unsigned conversions for both integer
+;; ABIs.  Use them instead of signed conversion and floating rescaling.
+;; Narrow unsigned conversions clear non-value register bits, install
+;; the exponent for the integer fraction, then normalize with FADRI 0.
+;; FSC alone only scales the exponent on Type 166, including zero.
 (define_expand "floatunsdisf2"
   [(set (match_operand:SF 0 "register_operand" "")
         (unsigned_float:SF (match_operand:DI 1 "reg_or_mem_operand" "")))]
-  "!TARGET_71BIT && !TARGET_EXTENDED"
+  "(!TARGET_71BIT || PDP10_BARE_LIBGCC_CONVERSIONS) && !TARGET_EXTENDED"
   {
     emit_library_call_value (gen_rtx_SYMBOL_REF (Pmode, "__floatundisf"),
                              operands[0], LCT_NORMAL, SFmode, 1,
@@ -5985,7 +5987,7 @@
 (define_expand "floatunsdidf2"
   [(set (match_operand:DF 0 "register_operand" "")
         (unsigned_float:DF (match_operand:DI 1 "reg_or_mem_operand" "")))]
-  "!TARGET_71BIT && !TARGET_EXTENDED && !TARGET_GFLOAT"
+  "(!TARGET_71BIT || PDP10_BARE_LIBGCC_CONVERSIONS) && !TARGET_EXTENDED && !TARGET_GFLOAT"
   {
     emit_library_call_value (gen_rtx_SYMBOL_REF (Pmode, "__floatundidf"),
                              operands[0], LCT_NORMAL, DFmode, 1,
@@ -5999,15 +6001,15 @@
   [(set (match_operand:DF 0 "register_operand" "=r")
 	(unsigned_float:DF (match_operand:QI 1 "register_operand" "0")))]
   "!TARGET_GFLOAT"
-  "fsc %0,0233\;movei %Z0,0"
-  [(set_attr "length" "2")])
+  "andi %0,0777\;tlo %0,0233000\;fadri %0,0\;movei %Z0,0"
+  [(set_attr "length" "4")])
 
 (define_insn "floatunshidf2"
   [(set (match_operand:DF 0 "register_operand" "=r")
 	(unsigned_float:DF (match_operand:HI 1 "register_operand" "0")))]
   "!TARGET_GFLOAT"
-  "fsc %0,0233\;movei %Z0,0"
-  [(set_attr "length" "2")])
+  "andi %0,0777777\;tlo %0,0233000\;fadri %0,0\;movei %Z0,0"
+  [(set_attr "length" "4")])
 
 (define_insn "pdp10_normalize_dfloat"
   [(set (match_operand:DF 0 "register_operand" "=r")
@@ -6175,17 +6177,25 @@
   [(set (match_operand:SF 0 "nonimmediate_operand" "")
 	(float_truncate:SF (match_operand:DF 1 "reg_or_mem_operand" "")))]
   "!TARGET_GFLOAT || TARGET_KL10up"
-  "")
+  {
+    if (PDP10_BARE_LIBGCC_CONVERSIONS && !TARGET_GFLOAT)
+      {
+        rtx result = gen_reg_rtx (SFmode);
+        emit_library_call_value (gen_rtx_SYMBOL_REF (Pmode, "__truncdfsf2"),
+                                 result, LCT_NORMAL, SFmode, 1,
+                                 operands[1], DFmode);
+        emit_move_insn (operands[0], result);
+        DONE;
+      }
+  })
 
-;; Truncate from D-float by just dropping the low-order word.
-;; See the floating-point note above: full PDP-10-compatible rounding is
-;; deferred until the floating-point runtime has coverage for positive and
-;; negative double-length fraction edge cases.
+;; Legacy non-bare configurations retain their existing conversion.
+;; The bare target uses the shared exact nearest-even helper.
 (define_insn "*truncdfsf2"
   [(set (match_operand:SF 0 "nonimmediate_operand" "=r,m,r,m")
 	(float_truncate:SF
 	 (match_operand:DF 1 "reg_or_mem_operand" "0,0,rm,r")))]
-  "!TARGET_GFLOAT"
+  "!TARGET_GFLOAT && !PDP10_BARE_LIBGCC_CONVERSIONS"
   "@
    \\t%; truncdfsf2
    \\t%; truncdfsf2
@@ -6234,20 +6244,23 @@
 ;; ADJBP instruction, and this form is intentionally untyped: the byte
 ;; size is carried only in the pointer's P,S field.  Therefore do not
 ;; lower this as a char-specific "SUBI + fixed number of IBP" sequence.
-;; Instead find the byte pointer whose next IBP is the original pointer.
-;; This works for all valid local PDP-10 byte sizes.
+;; Compute the predecessor from P and S, not by searching through IBP
+;; states.  For a valid in-word pointer, P+2*S <= 36 means P'=P+S
+;; in the same word.  Otherwise P'=P mod S in the preceding word.
+;; Preserve the non-position fields and wrap only the right-half Y.
 (define_insn "*ADJBP_noKL10up_minus_one"
-  [(set (match_operand:SI 0 "nonimmediate_operand" "=r,&r,m")
+  [(set (match_operand:SI 0 "nonimmediate_operand" "=x,&x")
 	(unspec:SI
-	 [(match_operand:SI 1 "reg_or_mem_operand" "0,rm,0")
+	 [(match_operand:SI 1 "reg_or_mem_operand" "0,rm")
 	  (const_int -1)]
 	 UNSPEC_ADJBP))]
   "!TARGET_KL10up"
+  ;; Reload a memory destination into an AC before saving scratch on SP.
+  ;; Changing Y must not borrow into the byte pointer's left half.
   "@
-   push 17,0\;push 17,%0\;subi %0,1\;move 0,%0\;ibp %0\;came %0,(17)\;jrst .-3\;move %0,0\;pop 17,0\;pop 17,0
-   move %0,%1\;push 17,0\;push 17,%0\;subi %0,1\;move 0,%0\;ibp %0\;came %0,(17)\;jrst .-3\;move %0,0\;pop 17,0\;pop 17,0
-   push 17,0\;move 0,%0\;push 17,0\;subi 0,1\;movem 0,%0\;ibp 0\;came 0,(17)\;jrst .-3\;pop 17,0\;pop 17,0"
-  [(set_attr "length" "12,13,13")
+   push 17,0\;push 17,%0\;ldb 0,[POINT 6,%0,11]\;ldb %0,[POINT 6,%0,5]\;add %0,0\;add %0,0\;caig %0,044\;jrst .+10\;sub %0,0\;caml %0,0\;jrst .-2\;hrrz 0,(17)\;subi 0,1\;hrrm 0,(17)\;jrst .+2\;sub %0,0\;dpb %0,[POINT 6,(17),5]\;pop 17,%0\;pop 17,0
+   move %0,%1\;push 17,0\;push 17,%0\;ldb 0,[POINT 6,%0,11]\;ldb %0,[POINT 6,%0,5]\;add %0,0\;add %0,0\;caig %0,044\;jrst .+10\;sub %0,0\;caml %0,0\;jrst .-2\;hrrz 0,(17)\;subi 0,1\;hrrm 0,(17)\;jrst .+2\;sub %0,0\;dpb %0,[POINT 6,(17),5]\;pop 17,%0\;pop 17,0"
+  [(set_attr "length" "19,20")
    ;; This is a multi-instruction ADJBP emulation, not a real IBP
    ;; candidate for machine-dependent LDB/DPB reorganization.
    (set_attr "reorg_type" "none")])
@@ -6258,63 +6271,50 @@
 ;; pointers to packed byte aggregates.  It bypasses pdp10_expand_addbp3,
 ;; so non-KL10up targets need a recognizer fallback here too.  Positive
 ;; counts are simple IBP loops.  Negative counts are untyped, so repeat
-;; the general one-byte reverse search: find the byte pointer whose next
-;; IBP is the original pointer.  AC0 is saved and used only as a loop
-;; counter; the generated RTL remains a plain SET.
+;; the general P/S predecessor calculation from the -1 pattern above.
+;; AC0 is saved and used only as a loop
+;; scratch; the generated RTL remains a plain SET.  Keep the destination
+;; in an AC while SP changes, and use one counted loop for every nonzero
+;; constant.  Code size is independent of the adjustment magnitude.
 (define_insn "*ADJBP_noKL10up_const"
-  [(set (match_operand:SI 0 "nonimmediate_operand" "=r,&r,m")
+  [(set (match_operand:SI 0 "nonimmediate_operand" "=x,&x")
 	(unspec:SI
-	 [(match_operand:SI 1 "reg_or_mem_operand" "0,rm,0")
-	  (match_operand:SI 2 "const_int_operand" "n,n,n")]
+	 [(match_operand:SI 1 "reg_or_mem_operand" "0,rm")
+	  (match_operand:SI 2 "const_int_operand" "n,n")]
 	 UNSPEC_ADJBP))]
   "!TARGET_KL10up
    && INTVAL (operands[2]) != -1
    && INTVAL (operands[2]) != 0
    && INTVAL (operands[2]) != 1"
   {
-    static char buf[4096];
-    long n = (long) INTVAL (operands[2]);
+    HOST_WIDE_INT n = INTVAL (operands[2]);
 
-    /* Use %2 for loop counts so the target operand printer, rather than host
-       decimal sprintf formatting, owns assembler radix syntax.  */
-    if (which_alternative == 2)
-      {
-	if (n > 0)
-	  return "push 17,0\;movei 0,%2\;ibp %0\;sojg 0,.-1\;pop 17,0";
-	else
-	  {
-	    char *bp = buf;
-	    long i;
-
-	    *bp = 0;
-	    for (i = 0; i < -n; i++)
-	      {
-		if (bp != buf)
-		  {
-		    strcpy (bp, "\;");
-		    bp += strlen (bp);
-		  }
-		strcpy (bp,
-			"push 17,0\;move 0,%0\;push 17,0\;subi 0,1"
-			"\;movem 0,%0\;ibp 0\;came 0,(17)\;jrst .-3"
-			"\;pop 17,0\;pop 17,0");
-		bp += strlen (bp);
-	      }
-	    return buf;
-	  }
-      }
+    /* Reload has materialized any stack-relative source before SP changes. */
+    if (which_alternative == 1)
+      output_asm_insn ("move %0,%1", operands);
 
     if (n > 0)
-      return which_alternative == 0
-	? "push 17,0\;movei 0,%2\;ibp %0\;sojg 0,.-1\;pop 17,0"
-	: "move %0,%1\;push 17,0\;movei 0,%2\;ibp %0\;sojg 0,.-1\;pop 17,0";
+      {
+        /* MOVEI only has an 18-bit immediate field. */
+        return n <= 0777777
+          ? "push 17,0\;movei 0,%2\;ibp %0\;sojg 0,.-1\;pop 17,0"
+          : "push 17,0\;move 0,[%2]\;ibp %0\;sojg 0,.-1\;pop 17,0";
+      }
 
-    operands[2] = GEN_INT (-n);
-    return which_alternative == 0
-      ? "push 17,0\;movei 0,%2\;push 17,0\;push 17,%0\;push 17,0\;subi %0,1\;movem %0,(17)\;ibp %0\;came %0,-1(17)\;jrst .-3\;move %0,(17)\;pop 17,0\;pop 17,0\;sosle (17)\;jrst .-11\;pop 17,0\;pop 17,0"
-      : "move %0,%1\;push 17,0\;movei 0,%2\;push 17,0\;push 17,%0\;push 17,0\;subi %0,1\;movem %0,(17)\;ibp %0\;came %0,-1(17)\;jrst .-3\;move %0,(17)\;pop 17,0\;pop 17,0\;sosle (17)\;jrst .-11\;pop 17,0\;pop 17,0";
+    /* Keep a signed negative counter on the stack, avoiding negation of
+       the minimum signed count.  Each outer iteration saves the current
+       pointer, calculates its preceding position, updates the saved Y
+       only when crossing a word, and advances the counter toward zero.
+       The remainder loop is bounded by the six-bit P/S fields.  The
+       outer back edge returns to the pointer save. */
+    return "push 17,0\;move 0,[%2]\;push 17,0\;push 17,%0\;ldb 0,[POINT 6,%0,11]\;ldb %0,[POINT 6,%0,5]\;add %0,0\;add %0,0\;caig %0,044\;jrst .+10\;sub %0,0\;caml %0,0\;jrst .-2\;hrrz 0,(17)\;subi 0,1\;hrrm 0,(17)\;jrst .+2\;sub %0,0\;dpb %0,[POINT 6,(17),5]\;pop 17,%0\;aosge (17)\;jrst .-22\;pop 17,0\;pop 17,0";
   }
-  [(set_attr "length" "17,18,160")
+  [(set (attr "length")
+        (if_then_else (gt (symbol_ref "INTVAL (operands[2])") (const_int 0))
+                      (if_then_else (eq_attr "alternative" "0")
+                                    (const_int 5) (const_int 6))
+                      (if_then_else (eq_attr "alternative" "0")
+                                    (const_int 24) (const_int 25))))
    ;; This is a multi-instruction ADJBP emulation, not a real IBP
    ;; candidate for machine-dependent LDB/DPB reorganization.
    (set_attr "reorg_type" "none")])
@@ -6322,8 +6322,11 @@
 ;; Generic array-reference expansion can create raw UNSPEC_ADJBP RTX
 ;; through gen_rtx_ADJBP, bypassing pdp10_expand_addbp3.  On machines
 ;; before KS10/KL10 there is no ADJBP instruction.  Recognize the raw
-;; positive dynamic form and lower it to an IBP loop so these targets do
-;; not ICE during recog.  Constant zero and one are handled by
+;; signed dynamic form. A constant logical packed-array base can reach
+;; this pattern with either sign of runtime displacement. Positive counts
+;; use IBP; negative counts use the same local P/S predecessor calculation
+;; as the constant pattern. Zero preserves the original pointer.
+;; Constant zero and one are handled by
 ;; *ADJBP_0 and IBP above; typed pointer arithmetic still uses the
 ;; C expander fallback where possible.
 (define_insn "*ADJBP_noKL10up_dynamic"
@@ -6334,12 +6337,13 @@
 	 UNSPEC_ADJBP))]
   "!TARGET_KL10up"
   "@
-   move %0,%1\;push 17,0\;move 0,%2\;jumple 0,.+3\;ibp %0\;sojg 0,.-1\;pop 17,0
-   move %0,[%1]\;push 17,0\;move 0,%2\;jumple 0,.+3\;ibp %0\;sojg 0,.-1\;pop 17,0"
-  [(set_attr "length" "7,7")
+   move %0,%1\;push 17,0\;move 0,%2\;jumpg 0,.+30\;jumpe 0,.+31\;push 17,0\;push 17,%0\;ldb 0,[POINT 6,%0,11]\;ldb %0,[POINT 6,%0,5]\;add %0,0\;add %0,0\;caig %0,044\;jrst .+10\;sub %0,0\;caml %0,0\;jrst .-2\;hrrz 0,(17)\;subi 0,1\;hrrm 0,(17)\;jrst .+2\;sub %0,0\;dpb %0,[POINT 6,(17),5]\;pop 17,%0\;aosge (17)\;jrst .-22\;pop 17,0\;jrst .+3\;ibp %0\;sojg 0,.-1\;pop 17,0
+   move %0,[%1]\;push 17,0\;move 0,%2\;jumpg 0,.+30\;jumpe 0,.+31\;push 17,0\;push 17,%0\;ldb 0,[POINT 6,%0,11]\;ldb %0,[POINT 6,%0,5]\;add %0,0\;add %0,0\;caig %0,044\;jrst .+10\;sub %0,0\;caml %0,0\;jrst .-2\;hrrz 0,(17)\;subi 0,1\;hrrm 0,(17)\;jrst .+2\;sub %0,0\;dpb %0,[POINT 6,(17),5]\;pop 17,%0\;aosge (17)\;jrst .-22\;pop 17,0\;jrst .+3\;ibp %0\;sojg 0,.-1\;pop 17,0"
+  [(set_attr "length" "30,30")
    ;; This is not a single IBP instruction.  It builds a byte pointer
-   ;; from a base and a dynamic byte index, then walks it forward with
-   ;; IBP.  The loop uses AC0 as a temporary but saves and restores it,
+   ;; from a base and a signed dynamic byte index. The negative path
+   ;; uses three saved stack words, the positive/zero path only one.
+   ;; The loop uses AC0 as a temporary but saves and restores it,
    ;; so the RTL remains a plain SET and can match raw ADJBP RTX emitted
    ;; by generic array expansion.
    (set_attr "reorg_type" "none")])
@@ -7587,23 +7591,11 @@
   "!TARGET_EXTENDED"
   "pop %P1,%0")
 
-(define_insn "*popsi_combine"
-  [(parallel
-    [(set (match_operand:SI 0 "nonimmediate_operand" "=rm")
-	  (mem:SI (match_operand:SI 1 "register_operand" "+r")))
-     (set (match_dup 1)
-	  (plus:SI (match_dup 1) (const_int -1)))])]
-  "!TARGET_EXTENDED"
-  "pop %1,%0")
-
-(define_insn "*popsf_combine"
-  [(parallel
-    [(set (match_operand:SF 0 "nonimmediate_operand" "=rm")
-	  (mem:SF (match_operand:SI 1 "register_operand" "+r")))
-     (set (match_dup 1)
-	  (plus:SI (match_dup 1) (const_int -1)))])]
-  "!TARGET_EXTENDED"
-  "pop %1,%0")
+;; POP is a pushdown operation, not a load followed by a scalar
+;; decrement.  On local machines it decrements both pointer halves
+;; and may signal pushdown overflow.  Ordinary pointer arithmetic
+;; must therefore retain its scalar SETs.  The POP pattern above
+;; remains available for actual stack POST_DEC operands.
 
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
@@ -7677,123 +7669,95 @@
   "INTVAL (operands[2]) == INTVAL (operands[3])"
   [(set (match_dup 0) (match_dup 1))])
 
-;; Generate EXCH instructions.
+;; Exchange sequential assignments only when they access the same
+;; locations before and after the AC update.  EXCH evaluates its EA once.
 (define_peephole2
   [(set (match_operand:SI 0 "register_operand" "")
-	(match_operand:SI 1 "nonimmediate_operand" ""))
+        (match_operand:SI 1 "nonimmediate_operand" ""))
    (set (match_dup 1)
-	(match_operand:SI 2 "nonimmediate_operand" ""))
+        (match_operand:SI 2 "nonimmediate_operand" ""))
    (set (match_dup 2)
-	(match_dup 0))]
-  "find_reg_note (next_nonnote_insn (next_nonnote_insn (insn)),
-		  REG_DEAD, operands[0])
-   && (register_operand (operands[1], SImode)
-       || register_operand (operands[2], SImode))"
-  ;"peep2_reg_dead_p (2, operands[0]) && ..."
+        (match_dup 0))]
+  "REG_P (operands[0])
+   && (REG_P (operands[1]) || REG_P (operands[2]))
+   && (REG_P (operands[1]) || GET_CODE (operands[1]) == MEM)
+   && (REG_P (operands[2]) || GET_CODE (operands[2]) == MEM)
+   && !side_effects_p (operands[1]) && !side_effects_p (operands[2])
+   && !reg_overlap_mentioned_p (operands[0], operands[1])
+   && !reg_overlap_mentioned_p (operands[0], operands[2])
+   && (!REG_P (operands[1])
+       || !reg_overlap_mentioned_p (operands[1], operands[2]))
+   && peep2_reg_dead_p (3, operands[0])"
   [(parallel [(set (match_dup 1) (match_dup 2))
-	      (set (match_dup 2) (match_dup 1))])]
-  "if (register_operand (operands[1], SImode))
+              (set (match_dup 2) (match_dup 1))])]
+  "if (REG_P (operands[1]))
      {
        rtx tmp = operands[1];
        operands[1] = operands[2];
        operands[2] = tmp;
      }")
 
-;; Generate SETZB instructions.
+;; SETZB stores through the old EA before clearing the AC.  A memory
+;; store followed by a register clear can use that register as index;
+;; the reverse order cannot.
 (define_peephole2
   [(set (match_operand:SI 0 "nonimmediate_operand" "") (const_int 0))
    (set (match_operand:SI 1 "nonimmediate_operand" "") (const_int 0))]
-  "register_operand (operands[0], SImode)
-   || register_operand (operands[1], SImode)"
+  "(REG_P (operands[0]) || REG_P (operands[1]))
+   && (REG_P (operands[0])
+       || (GET_CODE (operands[0]) == MEM
+           && !side_effects_p (XEXP (operands[0], 0))))
+   && (REG_P (operands[1])
+       || (GET_CODE (operands[1]) == MEM
+           && !side_effects_p (XEXP (operands[1], 0))))
+   && (!REG_P (operands[0])
+       || !reg_overlap_mentioned_p (operands[0], operands[1]))"
   [(parallel [(set (match_dup 0) (const_int 0))
-	      (set (match_dup 1) (const_int 0))])]
-  "if (register_operand (operands[0], SImode))
+              (set (match_dup 1) (const_int 0))])]
+  "if (REG_P (operands[0]))
      {
        rtx tmp = operands[0];
        operands[0] = operands[1];
        operands[1] = tmp;
      }")
 
+;; Aligned aggregate copies are lowered as BLKmode in get_inner_reference.
+;; Do not infer a physical copy from unrelated arithmetic or spill RTL.
 
-
-
-;; Remove unneeded address recomputation before a BLT after reload.  Late
-;; aggregate bitfield expansion can extract a word-aligned two-word record
-;; into a temporary slot and immediately BLT that temporary to the real
-;; destination.  On the PDP-10 this is not only larger, it can be wrong when
-;; the source record is already laid out as whole words: the DI shift/repack
-;; path interprets the record pointer byte selector instead of copying the
-;; two physical words.  If the extracted source words, temporary words, and
-;; final BLT all describe consecutive word addresses, bypass the repack and
-;; BLT directly from the source record to the destination.
+;; Only direct, representable local addresses may become literal halves.
+;; UNSPEC_ADDRESS computes an EA, not an arbitrary 36-bit constant.
 (define_peephole2
   [(set (match_operand:SI 0 "register_operand" "")
-        (match_operand:SI 1 "memory_operand" ""))
-   (set (match_operand:SI 2 "register_operand" "")
-        (match_operand:SI 3 "memory_operand" ""))
-   (set (match_operand:DI 4 "register_operand" "")
-        (unspec:DI [(match_dup 4) (const_int 2)] UNSPEC_LSHC))
-   (set (match_operand:SI 5 "register_operand" "")
-        (lshiftrt:SI (match_dup 5) (neg:SI (const_int -1))))
-   (set (match_operand:DI 6 "register_operand" "")
-        (ashiftrt:DI (match_dup 6) (neg:SI (const_int -1))))
-   (set (match_operand:DI 7 "register_operand" "")
-        (ashift:DI (match_dup 6) (const_int -1)))
-   (set (match_operand:DI 8 "register_operand" "")
-        (ashiftrt:DI (match_dup 7) (neg:SI (const_int 1))))
-   (set (match_operand:SI 9 "memory_operand" "")
-        (match_operand:SI 10 "register_operand" ""))
-   (set (match_operand:SI 11 "memory_operand" "")
-        (match_operand:SI 12 "register_operand" ""))
-   (set (match_operand:SI 13 "register_operand" "")
-        (unspec:SI [(match_operand:SI 14 "address_operand" "")
-                    (match_operand:SI 15 "address_operand" "")]
-                   UNSPEC_BLT_SETUP))
-   (parallel [(unspec_volatile:BLK [(match_dup 13)] VUNSPEC_BLT)
-              (clobber (match_dup 13))
-              (use (match_operand:BLK 16 "memory_operand" ""))
-              (clobber (mem:BLK (scratch)))])]
-  "pdp10_word_address_plus_one_p (XEXP (operands[3], 0),
-                                  XEXP (operands[1], 0))
-   && pdp10_word_address_plus_one_p (XEXP (operands[9], 0),
-                                     XEXP (operands[11], 0))
-   && rtx_equal_p (operands[14], XEXP (operands[9], 0))
-   && pdp10_word_address_plus_one_p (operands[15], XEXP (operands[16], 0))"
-  [(set (match_dup 13)
-        (unspec:SI [(match_dup 17) (match_dup 15)] UNSPEC_BLT_SETUP))
-   (parallel [(unspec_volatile:BLK [(match_dup 13)] VUNSPEC_BLT)
-              (clobber (match_dup 13))
-              (use (match_dup 16))
-              (clobber (mem:BLK (scratch)))])]
-  "operands[17] = XEXP (operands[3], 0);")
-
-;; Optimize a block-copy operation with constant addresses.
-(define_peephole2
-  [(set (match_operand:SI 0 "register_operand" "")
-	(unspec:SI
-	 [(match_operand:SI 1 "immediate_operand" "")] UNSPEC_ADDRESS))
+        (unspec:SI
+         [(match_operand:SI 1 "immediate_operand" "")] UNSPEC_ADDRESS))
    (set (zero_extract:SI (match_dup 0) (const_int 18) (const_int 0))
-	(unspec:SI
-	 [(match_operand:SI 2 "immediate_operand" "")] UNSPEC_ADDRESS))]
-  ""
+        (unspec:SI
+         [(match_operand:SI 2 "immediate_operand" "")] UNSPEC_ADDRESS))]
+  "!TARGET_EXTENDED
+   && pdp10_halfword_constant_v139 (operands[1], 0)
+   && pdp10_halfword_constant_v139 (operands[2], 0)"
   [(set (match_dup 0)
-	(ior:SI (ashift:SI (match_dup 2) (const_int 18))
-		 (match_dup 1)))])
+        (ior:SI (ashift:SI (match_dup 2) (const_int 18))
+                 (match_dup 1)))])
 
-;; Optimize a block-clear operation with a constant address.
+;; The source AC must survive both address calculations unchanged, then
+;; die.  Form the adjacent address with the ordinary constant builder.
 (define_peephole2
   [(set (match_operand:SI 0 "register_operand" "")
-	(match_operand:SI 1 "immediate_operand" ""))
+        (match_operand:SI 1 "immediate_operand" ""))
    (set (match_operand:SI 2 "register_operand" "")
-	(ashift:SI (unspec:SI [(match_dup 0)] UNSPEC_ADDRESS)
-		    (const_int 18)))
+        (ashift:SI (unspec:SI [(match_dup 0)] UNSPEC_ADDRESS)
+            (const_int 18)))
    (set (zero_extract:SI (match_dup 2) (const_int 18) (const_int 18))
-	(unspec:SI [(plus:SI (match_dup 0) (const_int 1))] UNSPEC_ADDRESS))]
-  "dead_or_set_p (insn, operands[0])"
-  ;"peep2_reg_dead_p (0, operands[0])"
+        (unspec:SI [(plus:SI (match_dup 0) (const_int 1))] UNSPEC_ADDRESS))]
+  "!TARGET_EXTENDED && REG_P (operands[0]) && REG_P (operands[2])
+   && !reg_overlap_mentioned_p (operands[0], operands[2])
+   && peep2_reg_dead_p (3, operands[0])
+   && pdp10_halfword_constant_v139 (operands[1], 1)"
   [(set (match_dup 2)
-	(ior:SI (ashift:SI (match_dup 1) (const_int 18))
-		 (const:SI (plus:SI (match_dup 1) (const_int 1)))))])
+        (ior:SI (ashift:SI (match_dup 1) (const_int 18))
+                 (match_dup 3)))]
+  "operands[3] = plus_constant (operands[1], 1);")
 
 ;; Do not generate PUSHJ from the equivalent hand-written label-value
 ;; sequence here.  The sequence is only equivalent to PUSHJ if the stored
@@ -7816,34 +7780,9 @@
     [(call (mem:SI (match_dup 4)) (const_int 0))
      (use (match_dup 2))])])
 
-;; Generate a POP instruction from an equivalent sequence of
-;; instructions.
-(define_peephole2
-  [(set (match_operand:SI 0 "register_operand" "")
-	(mem:SI (match_operand:SI 1 "register_operand" "")))
-   (set (match_operand:SI 2 "nonimmediate_operand" "")
-	(match_dup 0))
-   (set (match_dup 1)
-	(plus:SI (match_dup 1) (const_int -1)))]
-  "optimize_size && !TARGET_EXTENDED"
-  [(parallel
-    [(set (match_dup 2)
-	  (mem:SI (match_dup 1)))
-     (set (match_dup 1)
-	  (plus:SI (match_dup 1) (const_int -1)))])])
-(define_peephole2
-  [(set (match_operand:SF 0 "register_operand" "")
-	(mem:SF (match_operand:SI 1 "register_operand" "")))
-   (set (match_operand:SF 2 "nonimmediate_operand" "")
-	(match_dup 0))
-   (set (match_dup 1)
-	(plus:SI (match_dup 1) (const_int -1)))]
-  "optimize_size && !TARGET_EXTENDED"
-  [(parallel
-    [(set (match_dup 2)
-	  (mem:SF (match_dup 1)))
-     (set (match_dup 1)
-	  (plus:SI (match_dup 1) (const_int -1)))])])
+;; Do not combine a scalar load/copy/decrement into POP.  Apart from
+;; the different pointer update, that substitution can discard a live
+;; loaded value or change the address used by the destination store.
 
 ;; MOVEI AC1,OFFSET(17); MOVE AC2,AC1 -> MOVEI AC2,OFFSET(17)
 ;; AC1 is dead.  Both the original and the replacement compute an
@@ -7997,7 +7936,7 @@
    (set (match_dup 1)
 	(smin:SI (match_dup 1) (match_operand 2 "const_int_operand" "")))]
   "REGNO (operands[1]) != 0
-   && (INTVAL (operands[2]) >= -1 || INTVAL (operands[2]) <= 1)"
+   && (INTVAL (operands[2]) >= -1 && INTVAL (operands[2]) <= 1)"
   {
     if (INTVAL (operands[2]) == 0)
       return "aosle %1,%0\;%_movei %1,0";
@@ -8018,7 +7957,7 @@
    (set (match_dup 1)
 	(smin:SI (match_dup 1) (match_operand 2 "const_int_operand" "")))]
   "REGNO (operands[1]) != 0
-   && (INTVAL (operands[2]) >= -1 || INTVAL (operands[2]) <= 1)"
+   && (INTVAL (operands[2]) >= -1 && INTVAL (operands[2]) <= 1)"
   {
     if (INTVAL (operands[2]) == 0)
       return "sosle %1,%0\;%_movei %1,0";
@@ -8039,7 +7978,7 @@
    (set (match_dup 1)
 	(smax:SI (match_dup 1) (match_operand 2 "const_int_operand" "")))]
   "REGNO (operands[1]) != 0
-   && (INTVAL (operands[2]) >= -1 || INTVAL (operands[2]) <= 1)"
+   && (INTVAL (operands[2]) >= -1 && INTVAL (operands[2]) <= 1)"
   {
     if (INTVAL (operands[2]) == 0)
       return "aosge %1,%0\;%_movei %1,0";
@@ -8060,7 +7999,7 @@
    (set (match_dup 1)
 	(smax:SI (match_dup 1) (match_operand 2 "const_int_operand" "")))]
   "REGNO (operands[1]) != 0
-   && (INTVAL (operands[2]) >= -1 || INTVAL (operands[2]) <= 1)"
+   && (INTVAL (operands[2]) >= -1 && INTVAL (operands[2]) <= 1)"
   {
     if (INTVAL (operands[2]) == 0)
       return "sosge %1,%0\;%_movei %1,0";
@@ -8083,7 +8022,7 @@
 	    (const_int 0)])
 	  (label_ref (match_operand 1 "" ""))
 	  (pc)))]
-  ""
+  "GET_CODE (operands[0]) != MEM || !MEM_VOLATILE_P (operands[0])"
   [(parallel
     [(set (pc)
 	  (if_then_else
@@ -8108,7 +8047,7 @@
 	    (const_int 0)])
 	  (label_ref (match_operand 1 "" ""))
 	  (pc)))]
-  ""
+  "GET_CODE (operands[0]) != MEM || !MEM_VOLATILE_P (operands[0])"
   [(parallel
     [(set (pc)
 	  (if_then_else
@@ -8136,7 +8075,8 @@
 	   (pc)))
      (set (match_operand:SI 2 "register_operand" "")
 	  (match_dup 0))])]
-  "REGNO (operands[2]) != 0"
+  "REGNO (operands[2]) != 0
+   && (GET_CODE (operands[0]) != MEM || !MEM_VOLATILE_P (operands[0]))"
   [(parallel
     [(set (pc)
 	  (if_then_else
@@ -8166,7 +8106,8 @@
 	   (pc)))
      (set (match_operand:SI 2 "register_operand" "")
 	  (match_dup 0))])]
-  "REGNO (operands[2]) != 0"
+  "REGNO (operands[2]) != 0
+   && (GET_CODE (operands[0]) != MEM || !MEM_VOLATILE_P (operands[0]))"
   [(parallel
     [(set (pc)
 	  (if_then_else
@@ -8382,3 +8323,15 @@
     output_asm_insn (pdp10_output_extzv (insn, ops), ops);
     return "";
   })
+
+;; A typed local byte-pointer word adjustment changes Y only.  Expose
+;; the base AC as a separate x-class operand so reload cannot substitute
+;; a memory-held index inside an UNSPEC_ADDRESS PLUS (v142b O0 ICE).
+(define_insn "pdp10_local_hrri_v142"
+  [(set (zero_extract:SI (match_operand:SI 0 "register_operand" "+r")
+                         (const_int 18) (const_int 18))
+        (and:SI (plus:SI (match_operand:SI 1 "register_operand" "x")
+                         (match_operand:SI 2 "const_int_operand" "I"))
+                (const_int RIGHT_HALF)))]
+  "!TARGET_EXTENDED && pdp10_const_ok_for_letter_p (INTVAL (operands[2]), 'I')"
+  "hrri %0,%2(%1)")

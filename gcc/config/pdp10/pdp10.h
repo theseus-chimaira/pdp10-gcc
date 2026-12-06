@@ -121,6 +121,7 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 /* A C string constant that tells the GCC driver program options to
    pass to CPP.  It can also specify how to translate options you give
    to GCC into options for GCC to pass to the CPP.  */
+#define PDP10_CANONICAL_CPU_OPTIONS 1
 #define CPP_SPEC "%(cpp_cpu_arch)"
 
 #define CPP_CPU_ARCH_SPEC "\
@@ -131,6 +132,10 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 %{march=ki10:-D__PDP10_KI10__ -Acpu=ki10} \
 %{march=ks10:-D__PDP10_KS10__ -Acpu=ks10} \
 %{march=kl10:-D__PDP10_KL10__ -Acpu=kl10} \
+%{march=sc20:-D__PDP10_KL10__ -Acpu=sc20} \
+%{march=sc25:-D__PDP10_KL10__ -Acpu=sc25} \
+%{march=sc30m:-D__PDP10_KL10__ -Acpu=sc30m} \
+%{march=sc40:-D__PDP10_KL10__ -Acpu=sc40} \
 %{march=xkl1:-D__PDP10_XKL1__ -Acpu=xkl1} \
 %{march=xkl2:-D__PDP10_XKL2__ -Acpu=xkl2} \
 %{!march=*: \
@@ -141,6 +146,10 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
  %{mcpu=ki10:-D__PDP10_KI10__ -Acpu=ki10} \
  %{mcpu=ks10:-D__PDP10_KS10__ -Acpu=ks10} \
  %{mcpu=kl10:-D__PDP10_KL10__ -Acpu=kl10} \
+%{mcpu=sc20:-D__PDP10_KL10__ -Acpu=sc20} \
+%{mcpu=sc25:-D__PDP10_KL10__ -Acpu=sc25} \
+%{mcpu=sc30m:-D__PDP10_KL10__ -Acpu=sc30m} \
+%{mcpu=sc40:-D__PDP10_KL10__ -Acpu=sc40} \
  %{mcpu=xkl1:-D__PDP10_XKL1__ -Acpu=xkl1} \
  %{mcpu=xkl2:-D__PDP10_XKL2__ -Acpu=xkl2} \
  %{!mcpu*:%(cpp_cpu_arch_default)}} \
@@ -249,7 +258,6 @@ extern int target_model;
 #define OPT_LONG_LONG_71BIT 0x00100000	/* User selected 71-bit long long. */
 #define OPT_LONG_LONG_72BIT 0x00200000	/* User selected raw 72-bit long long. */
 #define OPT_GFLOAT	0x00400000	/* User explicitly selected G-float. */
-#define OPT_PDP6_FLOAT	0x00800000	/* Placeholder: user requested PDP-6 FP. */
 #define OPT_KA10_FLOAT	0x01000000	/* Placeholder: user requested KA10 FP. */
 #define OPT_NO_FLOAT	0x02000000	/* Placeholder: user requested no FP. */
 #define OPT_ITS		0x04000000	/* ITS processor variant. */
@@ -272,7 +280,6 @@ extern int target_model;
 
 #define TARGET_EXTENDED	(target_flags & CPU_EXTENDED)
 #define TARGET_GFLOAT	(target_flags & CPU_GFLOAT)
-#define TARGET_PDP6_FLOAT	(target_flags & OPT_PDP6_FLOAT)
 #define TARGET_KA10_FLOAT	(target_flags & OPT_KA10_FLOAT)
 #define TARGET_EXPLICIT_NO_FLOAT (target_flags & OPT_NO_FLOAT)
 #define TARGET_ITS	(target_flags & OPT_ITS)
@@ -322,7 +329,6 @@ extern int target_model;
   { "unextended",   OPT_UNEXTENDED, "Don't use extended addressing"	}, \
   { "gfloat",	    CPU_GFLOAT | OPT_GFLOAT, "Use giant-format doubles"	}, \
   { "dfloat",	   -CPU_GFLOAT,	    "Use double-format doubles"		}, \
-  { "pdp6-float",  OPT_PDP6_FLOAT, "Request future PDP-6 floating point" }, \
   { "ka10-float",  OPT_KA10_FLOAT, "Request future KA10 floating point" }, \
   { "no-float",    OPT_NO_FLOAT,    "Request no floating point"		}, \
   { "its",         OPT_ITS,         "Enable the ITS processor variant"	}, \
@@ -646,6 +652,11 @@ extern char *pdp10_char_bytesize_arg;
 /* A code distinguishing the floating point format of the target
    machine.  */
 #define TARGET_FLOAT_FORMAT PDP10_FLOAT_FORMAT
+
+/* The bare target supplies exact independently extractable conversions. */
+#ifndef PDP10_BARE_LIBGCC_CONVERSIONS
+#define PDP10_BARE_LIBGCC_CONVERSIONS 0
+#endif
 
 
 
@@ -1564,6 +1575,11 @@ do {								\
     { int price = pdp10_speed_cost_v6 ((X), (OUTER_CODE));       \
       if (price >= 0) return price; }                            \
     break;                                                       \
+  case UNSIGNED_FLOAT:                                         \
+  case FLOAT_EXTEND:                                           \
+    { int price = pdp10_speed_cost_v6 ((X), (OUTER_CODE));       \
+      if (price >= 0) return price; }                          \
+    break;                                                     \
   case TRUNCATE:							     \
     { int price = pdp10_speed_cost_v6 ((X), (OUTER_CODE));       \
       if (price >= 0) return price; }                          \

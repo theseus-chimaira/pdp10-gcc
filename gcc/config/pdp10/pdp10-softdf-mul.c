@@ -82,6 +82,16 @@ decode_parts(double d, struct df_parts *p)
 
     p->exp = (int)((hi >> 27) & 0377U);
     mh = hi & DF_FRAC27;
+    /* The arithmetic kernels require a normalized magnitude.  A
+       zero fraction is zero independently of its exponent/sign bits.
+       Do not wrap the exponent until the final result is packed. */
+    if ((mh | lo) == 0)
+        return 0;
+    while (!(mh & 0400000000UL)) {
+        mh = (mh << 1) | (lo >> 34);
+        lo = (lo << 1) & DF_LOW35;
+        --p->exp;
+    }
     p->limb[0] = lo & LIMB_MASK;
     p->limb[1] = ((lo >> 18) & 0377777U) | ((mh & 1U) << 17);
     p->limb[2] = (mh >> 1) & LIMB_MASK;

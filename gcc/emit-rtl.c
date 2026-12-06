@@ -944,6 +944,18 @@ gen_lowpart_common (mode, x)
 
       i = INTVAL (x);
       r = REAL_VALUE_FROM_TARGET_SINGLE (i);
+#ifdef __PDP10_H__
+      /* A REAL_VALUE cannot describe every noncanonical bit pattern.
+         Do not replace such a raw word with a different float. */
+      if (GET_MODE_BITSIZE (mode) == 36)
+        {
+          long word;
+          REAL_VALUE_TO_TARGET_SINGLE (r, word);
+          if (trunc_int_for_mode ((HOST_WIDE_INT) word, SImode)
+              != trunc_int_for_mode (i, SImode))
+            return 0;
+        }
+#endif
       return CONST_DOUBLE_FROM_REAL_VALUE (r, mode);
   }
   else if (GET_MODE_CLASS (mode) == MODE_FLOAT
@@ -1024,6 +1036,20 @@ gen_lowpart_common (mode, x)
 	    }
 	  return 0;
 	}
+#endif
+
+#ifdef __PDP10_H__
+      /* Do not pack a 36-bit SF word into the generic 32-bit chunk
+         array.  Keep the full target representation and sign-extend
+         only at the destination integer mode's actual width. */
+      if (GET_MODE_BITSIZE (GET_MODE (x)) == 36
+          && GET_MODE_BITSIZE (mode) <= BITS_PER_WORD)
+        {
+          long word;
+          REAL_VALUE_FROM_CONST_DOUBLE (r, x);
+          REAL_VALUE_TO_TARGET_SINGLE (r, word);
+          return GEN_INT (trunc_int_for_mode ((HOST_WIDE_INT) word, mode));
+        }
 #endif
 
       /* Convert 'r' into an array of four 32-bit words in target word
@@ -1435,6 +1461,10 @@ constant_subword (op, offset, mode)
       REAL_VALUE_FROM_CONST_DOUBLE (rv, op);
       REAL_VALUE_TO_TARGET_SINGLE (rv, l);
 
+#ifdef __PDP10_H__
+      if (BITS_PER_WORD == 36 && GET_MODE_BITSIZE (mode) == 36)
+        return GEN_INT (trunc_int_for_mode ((HOST_WIDE_INT) l, SImode));
+#endif
       /* Sign extend from known 32-bit value to HOST_WIDE_INT.  */
       val = l;
       val = ((val & 0xffffffff) ^ 0x80000000) - 0x80000000;

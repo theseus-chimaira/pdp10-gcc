@@ -47,6 +47,8 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 int		pdp10_pointer_alignment PARAMS ((rtx x));
 int		pdp10_pointer_offset PARAMS ((rtx x));
 int		pdp10_scalar_mem_p PARAMS ((rtx op));
+int		pdp10_scalar_qi_word_slot_p PARAMS ((rtx op));
+extern int	pdp10_halfword_constant_v139 PARAMS ((rtx, int));
 int		pdp10_qi_mem_expr_bitpos PARAMS ((rtx mem, int *bitposp));
 
 /* Run-time Target Specification.  */
@@ -196,6 +198,8 @@ extern const char *
 extern const char *
 		pdp10_output_addsi PARAMS ((rtx insn, rtx *operands,
 					     int which_alternative));
+extern int	pdp10_packed_word_store_position PARAMS ((rtx mem));
+extern int	pdp10_expand_packed_word_store PARAMS ((rtx dest, rtx src));
 extern int	pdp10_packed_parm_byte_position PARAMS ((rtx mem));
 extern int	pdp10_packed_parm_byte_signed_p PARAMS ((rtx mem));
 extern int	pdp10_expand_packed_parm_byte_load PARAMS ((rtx dst, rtx src));
@@ -209,8 +213,6 @@ extern int	pdp10_expand_movstrsi PARAMS ((rtx *operands));
 extern int	pdp10_expand_memmove_words PARAMS ((rtx destination, rtx source, rtx length));
 extern void pdp10_expand_aligned_memop PARAMS ((rtx, rtx, HOST_WIDE_INT,
                                                unsigned HOST_WIDE_INT));
-extern int	pdp10_word_address_plus_one_p PARAMS ((rtx first,
-						      rtx second));
 extern int	pdp10_expand_clrstrsi PARAMS ((rtx *operands));
 extern int	pdp10_expand_cmpstrsi PARAMS ((rtx *operands));
 

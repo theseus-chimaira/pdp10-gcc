@@ -473,7 +473,8 @@ if [ "$TARGET" = pdp10-dec-none ]; then
 fi
 mkdir -p "$GCC_STAGE/share/gcc-pdp10/config/pdp10"
 install -m 644 "$SRC/gcc/config/pdp10/libgcc1.s" \
-    "$SRC/gcc/config/pdp10/"pdp10-raw72-*.s "$GCC_STAGE/share/gcc-pdp10/config/pdp10/"
+    "$SRC/gcc/config/pdp10/"pdp10-raw72-*.s \
+    "$SRC/gcc/config/pdp10/"pdp10-166-df-*.s "$GCC_STAGE/share/gcc-pdp10/config/pdp10/"
 test -x "$GCC_STAGE/bin/$TARGET-gcc"
 test -x "$GCC_EXEC_DIR/cc1"
 
@@ -518,7 +519,12 @@ if [ -d "$PREFIX/lib/kcc/freestanding" ]; then
 fi
 sh "$FREESTANDING_COMMON/install-core-v3.sh" "$P10C_INSTALL_STAGE" "$@"
 if [ "$TARGET" = pdp10-dec-none ]; then
-    test -s "$GCC_EXEC_DIR/raw72/libgcc.a"
+    for multilib in . raw72 pdp6 pdp6/raw72; do
+        test -s "$GCC_EXEC_DIR/$multilib/libgcc.a" || {
+            echo "error: missing staged libgcc multilib $multilib" >&2
+            exit 1
+        }
+    done
     sh "$FREESTANDING_SRC/build-raw72-libc-v39.sh" "$P10C_INSTALL_STAGE" \
         "$GCC_EXEC_DIR/raw72/freestanding"
     sh "$FREESTANDING_SRC/build-raw72-optional-v46.sh" "$FREESTANDING_COMMON" \

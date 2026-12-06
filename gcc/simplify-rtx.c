@@ -711,6 +711,11 @@ simplify_binary_operation (code, mode, op0, op1)
   rtx tem;
   rtx trueop0 = avoid_constant_pool_reference (op0);
   rtx trueop1 = avoid_constant_pool_reference (op1);
+  int native_sf = 0;
+#ifdef __PDP10_H__
+  native_sf = TARGET_166_NATIVE && mode == SFmode
+    && !flag_unsafe_math_optimizations;
+#endif
 
   /* Relational operations don't work here.  We must know the mode
      of the operands in order to do the comparison correctly.
@@ -888,7 +893,8 @@ simplify_binary_operation (code, mode, op0, op1)
 	     when x is NaN, infinite, or finite and non-zero.  They aren't
 	     when x is -0 and the rounding mode is not towards -infinity,
 	     since (-0) + 0 is then 0.  */
-	  if (!HONOR_SIGNED_ZEROS (mode) && trueop1 == CONST0_RTX (mode))
+	  if (!native_sf && !HONOR_SIGNED_ZEROS (mode)
+              && trueop1 == CONST0_RTX (mode))
 	    return op0;
 
 	  /* ((-a) + b) -> (b - a) and similarly for (a + (-b)).  These
@@ -1036,7 +1042,8 @@ simplify_binary_operation (code, mode, op0, op1)
 	     same as -x when x is NaN, infinite, or finite and non-zero.
 	     But if the mode has signed zeros, and does not round towards
 	     -infinity, then 0 - 0 is 0, not -0.  */
-	  if (!HONOR_SIGNED_ZEROS (mode) && trueop0 == CONST0_RTX (mode))
+	  if (!native_sf && !HONOR_SIGNED_ZEROS (mode)
+              && trueop0 == CONST0_RTX (mode))
 	    return gen_rtx_NEG (mode, op1);
 
 	  /* (-1 - a) is ~a.  */
@@ -1046,7 +1053,7 @@ simplify_binary_operation (code, mode, op0, op1)
 	  /* Subtracting 0 has no effect unless the mode has signed zeros
 	     and supports rounding towards -infinity.  In such a case,
 	     0 - 0 is -0.  */
-	  if (!(HONOR_SIGNED_ZEROS (mode)
+	  if (!native_sf && !(HONOR_SIGNED_ZEROS (mode)
 		&& HONOR_SIGN_DEPENDENT_ROUNDING (mode))
 	      && trueop1 == CONST0_RTX (mode))
 	    return op0;
@@ -1164,7 +1171,7 @@ simplify_binary_operation (code, mode, op0, op1)
 	  /* In IEEE floating point, x*1 is not equivalent to x for nans.
 	     However, ANSI says we can drop signals,
 	     so we can do this anyway.  */
-	  if (trueop1 == CONST1_RTX (mode))
+	  if (!native_sf && trueop1 == CONST1_RTX (mode))
 	    return op0;
 
 	  /* Convert multiply by constant power of two into shift unless
@@ -1179,8 +1186,9 @@ simplify_binary_operation (code, mode, op0, op1)
 	      && ! rtx_equal_function_value_matters)
 	    return gen_rtx_ASHIFT (mode, op0, GEN_INT (val));
 
-	  /* x*2 is x+x and x*(-1) is -x */
-	  if (GET_CODE (trueop1) == CONST_DOUBLE
+	  /* x*2 is x+x and x*(-1) is -x, except for the nonideal
+             Type 166 FMT normalization at negative boundaries. */
+	  if (!native_sf && GET_CODE (trueop1) == CONST_DOUBLE
 	      && GET_MODE_CLASS (GET_MODE (trueop1)) == MODE_FLOAT
 	      && GET_MODE (op0) == mode)
 	    {

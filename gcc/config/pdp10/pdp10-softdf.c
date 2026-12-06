@@ -111,6 +111,16 @@ decode_df(double d, struct u72_pair *m, int *exp)
        directly instead of shifting the pair eight times. */
     m->hi = (mh << 7) | (lo >> 28);
     m->lo = lo << 8;
+    /* Normalize before alignment, not just after the operation.
+       Otherwise cancellation of noncanonical inputs can lose bits
+       which are significant at the smaller result's exponent. */
+    if ((m->hi | m->lo) == 0)
+        return 0;
+    while (!(m->hi & DF_NORM_BIT)) {
+        m->hi = (m->hi << 1) | (m->lo >> 35);
+        m->lo <<= 1;
+        --*exp;
+    }
     return sign ? -1 : 1;
 }
 
@@ -153,7 +163,9 @@ encode_df(uword_t hi, uword_t lo, int exp, int sign)
 
     /* The sum of two 70-bit magnitudes has at most 71 bits. */
     if (hi & DF_CARRY_BIT) {
-        lo = (lo >> 1) | (hi << 35);
+        /* Preserve the sticky bit when normalization discards another
+           bit. Otherwise a value above halfway can become a false tie. */
+        lo = (lo >> 1) | (hi << 35) | (lo & 1U);
         hi >>= 1;
         ++exp;
     }

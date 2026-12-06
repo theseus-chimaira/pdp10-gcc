@@ -2,6 +2,9 @@
 #ifndef __PDP10_NONE_H__
 #define __PDP10_NONE_H__
 
+#undef PDP10_BARE_LIBGCC_CONVERSIONS
+#define PDP10_BARE_LIBGCC_CONVERSIONS 1
+
 /* DAS defaults to final DXR output.  Compiler assembly must instead produce
    relocatable DOBJ members for DARC/DLINK.  */
 #undef ASM_SPEC
@@ -40,8 +43,9 @@
    configure-time bootstrap path.  The latter is a build-only fallback. */
 #define PDP10_RELOCATABLE_TOOL_LOOKUP 1
 
-/* Never fall back to the native archive for an explicitly raw ABI. */
-#define PDP10_STRICT_RAW72_LIBGCC 1
+/* A missing architecture or integer-ABI archive is a link error,
+   not a reason to select a different static implementation. */
+#define PDP10_STRICT_LIBGCC_MULTILIB 1
 
 #undef STARTFILE_SPEC
 #define STARTFILE_SPEC ""

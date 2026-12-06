@@ -81,6 +81,9 @@ compilation is specified by a string called a "spec".  */
 #include "prefix.h"
 #include "gcc.h"
 #include "flags.h"
+#ifdef PDP10_CANONICAL_CPU_OPTIONS
+#include "pdp10/pdp10-cpu-names-v71.h"
+#endif
 
 #ifdef HAVE_SYS_RESOURCE_H
 #include <sys/resource.h>
@@ -1263,6 +1266,13 @@ static struct path_prefix exec_prefixes = { 0, 0, "exec" };
 /* List of prefixes to try when looking for startup (crt0) files.  */
 
 static struct path_prefix startfile_prefixes = { 0, 0, "startfile" };
+
+#ifdef PDP10_STRICT_LIBGCC_MULTILIB
+/* Compiler-owned archives must come from the active compiler tree or an
+   explicit -B override.  Ordinary startfile search can fall back to the
+   configured installation, even when a relocated compiler is incomplete. */
+static struct path_prefix libgcc_prefixes = { 0, 0, "libgcc" };
+#endif
 
 /* List of prefixes to try when looking for include files.  */
 
@@ -2935,6 +2945,71 @@ static struct switchstr *switches;
 
 static int n_switches;
 
+#ifdef PDP10_CANONICAL_CPU_OPTIONS
+/* Specs match literal switches, unlike cc1's CPU-name parser.  Resolve
+   the last value of each CPU option before specs or multilib selection
+   see it.  Keep explicit -march/-mtune independent of -mcpu defaults. */
+static void
+pdp10_canonical_cpu_options (void)
+{
+  static const char *const options[] = { "march=", "mtune=", "mcpu=" };
+  int last[3] = { -1, -1, -1 };
+  const char *names[3] = { NULL, NULL, NULL };
+  int i, j, out, gfloat = 0;
+
+  for (i = 0; i < n_switches; ++i)
+    {
+      const char *opt = switches[i].part1;
+      if (!strcmp (opt, "mpdp6-float") || !strcmp (opt, "mno-pdp6-float"))
+        fatal ("-%s is obsolete; use -march=pdp6 (166)", opt);
+      if (!strcmp (opt, "mgfloat"))
+        gfloat = 1;
+      for (j = 0; j < 3; ++j)
+        if (!strncmp (opt, options[j], strlen (options[j])))
+          last[j] = i;
+    }
+  for (j = 0; j < 3; ++j)
+    if (last[j] >= 0)
+      {
+        char *name = xstrdup (switches[last[j]].part1 + strlen (options[j]));
+        names[j] = pdp10_normalize_cpu_name (name);
+        if (!names[j])
+          fatal ("unknown CPU `%s' for -%s", name, options[j]);
+        switches[last[j]].part1 = concat (options[j], names[j], NULL);
+        free (name);
+      }
+  if (gfloat && (names[0] || names[2])
+      && !strcmp (names[0] ? names[0] : names[2], "166"))
+    fatal ("-mgfloat is incompatible with -march=pdp6 (166)");
+
+  /* Remove superseded values, not just their CPP effects.  All phases
+     and future archive selection must see the same effective options. */
+  for (i = out = 0; i < n_switches; ++i)
+    {
+      for (j = 0; j < 3; ++j)
+        if (i != last[j]
+            && !strncmp (switches[i].part1, options[j], strlen (options[j])))
+          break;
+      if (j == 3)
+        switches[out++] = switches[i];
+    }
+  n_switches = out;
+#ifdef PDP10_STRICT_LIBGCC_MULTILIB
+  /* -mcpu is an architecture default as well as a tuning default.
+     Materialize its architecture only when -march was absent, so the
+     generic multilib matcher and cc1 see the same effective option. */
+  if (!names[0] && names[2])
+    {
+      switches = (struct switchstr *) xrealloc (switches,
+                    (n_switches + 2) * sizeof (*switches));
+      memset (&switches[n_switches], 0, sizeof (*switches));
+      switches[n_switches++].part1 = concat ("march=", names[2], NULL);
+    }
+#endif
+  switches[n_switches].part1 = NULL;
+}
+#endif
+
 struct infile
 {
   const char *name;
@@ -3211,6 +3286,13 @@ process_command (argc, argv)
       add_prefix (&startfile_prefixes, gcc_exec_prefix, "GCC",
 		  PREFIX_PRIORITY_LAST, 0, NULL);
     }
+#ifdef PDP10_STRICT_LIBGCC_MULTILIB
+  /* At this point gcc_exec_prefix is the explicit or relocated root,
+     before main appends the target and version suffix. */
+  add_prefix (&libgcc_prefixes,
+              gcc_exec_prefix ? gcc_exec_prefix : standard_exec_prefix,
+              NULL, PREFIX_PRIORITY_LAST, 1, NULL);
+#endif
 
   /* COMPILER_PATH and LIBRARY_PATH have values
      that are lists of directory names with colons.  */
@@ -3591,6 +3673,10 @@ warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.\n\n"
 			    PREFIX_PRIORITY_B_OPT, 0, &warn_B);
 		add_prefix (&startfile_prefixes, value, NULL,
 			    PREFIX_PRIORITY_B_OPT, 0, &warn_B);
+#ifdef PDP10_STRICT_LIBGCC_MULTILIB
+                add_prefix (&libgcc_prefixes, value, NULL,
+                            PREFIX_PRIORITY_B_OPT, 0, &warn_B);
+#endif
 		add_prefix (&include_prefixes, concat (value, "include", NULL),
 			    NULL, PREFIX_PRIORITY_B_OPT, 0, NULL);
 		n_switches++;
@@ -5619,30 +5705,46 @@ find_file (name)
 {
   char *newname;
 
-  /* Try multilib_dir if it is defined.  */
+#ifdef PDP10_STRICT_LIBGCC_MULTILIB
+  if (!strcmp (name, "libgcc.a"))
+    {
+      int i, native = 0, raw = 0;
+      const char *expected;
+      for (i = 0; i < n_switches; i++)
+        {
+          if (!strcmp (switches[i].part1, "march=166"))
+            native = 1;
+          if (!strcmp (switches[i].part1, "mlong-long-72bit"))
+            raw = 1;
+        }
+      expected = native ? (raw ? "pdp6/raw72" : "pdp6")
+                        : (raw ? "raw72" : ".");
+      if (strcmp (expected, multilib_dir ? multilib_dir : "."))
+        fatal ("required libgcc multilib `%s' is not configured", expected);
+      if (multilib_dir)
+        {
+          const char *try = ACONCAT ((multilib_dir, dir_separator_str,
+                                      name, NULL));
+          newname = find_a_file (&libgcc_prefixes, try, R_OK);
+          if (!newname)
+            fatal ("required libgcc archive `%s' not found", try);
+          return newname;
+        }
+      newname = find_a_file (&libgcc_prefixes, name, R_OK);
+      if (!newname)
+        fatal ("required libgcc archive `%s' not found", name);
+      return newname;
+    }
+#endif
+  /* Other startfiles retain the usual multilib fallback. */
   if (multilib_dir != NULL)
     {
       const char *const try = ACONCAT ((multilib_dir, dir_separator_str, name, NULL));
-
       newname = find_a_file (&startfile_prefixes, try, R_OK);
-
-      /* If we don't find it in the multi library dir, then fall
-	 through and look for it in the normal places.  */
       if (newname != NULL)
-	return newname;
+        return newname;
     }
 
-#ifdef PDP10_STRICT_RAW72_LIBGCC
-  /* A default libgcc has a different integer ABI.  A missing raw archive
-     must be diagnosed even when this driver was built without multilib. */
-  if (!strcmp (name, "libgcc.a"))
-    {
-      int i;
-      for (i = 0; i < n_switches; i++)
-        if (!strcmp (switches[i].part1, "mlong-long-72bit"))
-          fatal ("raw 72-bit libgcc archive not found");
-    }
-#endif
   newname = find_a_file (&startfile_prefixes, name, R_OK);
   return newname ? newname : name;
 }
@@ -5865,6 +5967,9 @@ main (argc, argv)
      Decode switches that are handled locally.  */
 
   process_command (argc, argv);
+#ifdef PDP10_CANONICAL_CPU_OPTIONS
+  pdp10_canonical_cpu_options ();
+#endif
 
   /* Initialize the vector of specs to just the default.
      This means one element containing 0s, as a terminator.  */

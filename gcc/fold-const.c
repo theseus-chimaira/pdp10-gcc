@@ -4343,6 +4343,13 @@ fold_real_zero_addition_p (type, addend, negate)
 {
   if (!real_zerop (addend))
     return false;
+#ifdef __PDP10_H__
+  /* Type 166 EMNF may change a finite negative boundary fraction
+     even when adding zero.  Preserve native instruction semantics. */
+  if (TARGET_166_NATIVE && TYPE_MODE (type) == SFmode
+      && !flag_unsafe_math_optimizations)
+    return false;
+#endif
 
   /* Allow the fold if zeros aren't signed, or their sign isn't important.  */
   if (!HONOR_SIGNED_ZEROS (TYPE_MODE (type)))
@@ -4384,6 +4391,11 @@ fold (expr)
   /* WINS will be nonzero when the switch is done
      if all operands are constant.  */
   int wins = 1;
+  int native_sf = 0;
+#ifdef __PDP10_H__
+  native_sf = type && FLOAT_TYPE_P (type) && TYPE_MODE (type) == SFmode
+    && TARGET_166_NATIVE && !flag_unsafe_math_optimizations;
+#endif
 
   /* Don't try to process an RTL_EXPR since its operands aren't trees.
      Likewise for a SAVE_EXPR that's already been evaluated.  */
@@ -5228,10 +5240,10 @@ fold (expr)
 	  /* In IEEE floating point, x*1 is not equivalent to x for snans.
 	     However, ANSI says we can drop signals,
 	     so we can do this anyway.  */
-	  if (real_onep (arg1))
+	  if (!native_sf && real_onep (arg1))
 	    return non_lvalue (convert (type, arg0));
-	  /* x*2 is x+x */
-	  if (! wins && real_twop (arg1)
+	  /* Type 166 FMT and FAT are not bit-equivalent at every boundary. */
+	  if (!native_sf && ! wins && real_twop (arg1)
 	      && (*lang_hooks.decls.global_bindings_p) () == 0
 	      && ! contains_placeholder_p (arg0))
 	    {
