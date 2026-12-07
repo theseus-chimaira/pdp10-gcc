@@ -655,7 +655,8 @@
         (zero_extend:SI
 	 (match_operand:QI 1 "pdp10_maybe_volatile_memory_operand" "m")))]
   "pdp10_scalar_mem_p (operands[1])"
-  "move %0,%W1\;andi %0,0777")
+  "move %0,%W1\;andi %0,0777"
+  [(set_attr "length" "2")])
 ; (define_insn ""
 ;   [(set (match_operand:SI 0 "register_operand" "=r")
 ; 	(and:SI
@@ -671,7 +672,8 @@
 		    (match_operand 2 "const_int_operand" "")]
 		   UNSPEC_ZERO_EXTEND))]
   "pdp10_scalar_mem_p (operands[1])"
-  "move %0,%W1\;andi %0,0777")
+  "move %0,%W1\;andi %0,0777"
+  [(set_attr "length" "2")])
 
 ;; Store scalar chars using MOVEM.
 (define_insn ""
@@ -1690,7 +1692,7 @@
 
 (define_insn "*sstorehi"
   [(set (match_operand:SI 0 "memory_operand" "=m")
-        (sign_extend:SI (match_operand:HI 1 "memory_operand" "r")))]
+        (sign_extend:SI (match_operand:HI 1 "register_operand" "r")))]
   ""
   "hrrem %1,%0")
 
@@ -2515,7 +2517,8 @@
 			 (match_operand:SI 2 "reg_or_mem_operand" "rm"))
 		(const_int SIGNBIT)))]
   ""
-  "add %0,%2\;tlc %0,0400000")
+  "add %0,%2\;tlc %0,0400000"
+  [(set_attr "length" "2")])
 
 ;; Calculate the truth value of unsigned addition carry tests with ADD
 ;; and JCRY0.  Generic DImode addition lowering commonly tests carry as
@@ -2533,30 +2536,42 @@
 				(match_dup 1))
 		       (const_int SIGNBIT))))]
   ""
-  "jfcl 17,.+1\;add %0,%1\;jcry0 .+2\;%_tdza %0,%0\;movei %0,1")
+  "jfcl 17,.+1\;add %0,%1\;jcry0 .+2\;%_tdza %0,%0\;movei %0,1"
+  [(set_attr "length" "5")])
 
+
+;; The separate destination is written before operand 2 (including
+;; its address) is read.  Tie the in-place form to operand 1 and use
+;; earlyclobber for the separate form; a late carry output may overlap
+;; an input because both addends have already been consumed.
 (define_insn ""
-  [(set (match_operand:SI 0 "register_operand" "=r")
-	(plus:SI (match_operand:SI 1 "register_operand" "r")
-		 (match_operand:SI 2 "reg_or_mem_operand" "rm")))
-   (set (match_operand:SI 3 "register_operand" "=r")
+  [(set (match_operand:SI 0 "register_operand" "=r,&r")
+	(plus:SI (match_operand:SI 1 "register_operand" "0,r")
+		 (match_operand:SI 2 "reg_or_mem_operand" "rm,rm")))
+   (set (match_operand:SI 3 "register_operand" "=r,r")
 	(lt:SI (xor:SI (plus:SI (match_dup 1)
 				(match_dup 2))
 		       (const_int SIGNBIT))
 	       (xor:SI (match_dup 1)
 		       (const_int SIGNBIT))))]
   "REGNO (operands[0]) != REGNO (operands[3])"
-  "move %0,%1\;jfcl 17,.+1\;add %0,%2\;jcry0 .+2\;%_tdza %3,%3\;movei %3,1")
+  "@
+   jfcl 17,.+1\;add %0,%2\;jcry0 .+2\;%_tdza %3,%3\;movei %3,1
+   move %0,%1\;jfcl 17,.+1\;add %0,%2\;jcry0 .+2\;%_tdza %3,%3\;movei %3,1"
+  [(set_attr "length" "5,6")])
 
 (define_insn ""
-  [(set (match_operand:SI 0 "register_operand" "=r")
-	(lt:SI (xor:SI (plus:SI (match_operand:SI 1 "register_operand" "r")
-				(match_operand:SI 2 "reg_or_mem_operand" "rm"))
+  [(set (match_operand:SI 0 "register_operand" "=r,&r")
+	(lt:SI (xor:SI (plus:SI (match_operand:SI 1 "register_operand" "0,r")
+				(match_operand:SI 2 "reg_or_mem_operand" "rm,rm"))
 		       (const_int SIGNBIT))
 	       (xor:SI (match_dup 1)
 		       (const_int SIGNBIT))))]
   ""
-  "move %0,%1\;jfcl 17,.+1\;add %0,%2\;jcry0 .+2\;%_tdza %0,%0\;movei %0,1")
+  "@
+   jfcl 17,.+1\;add %0,%2\;jcry0 .+2\;%_tdza %0,%0\;movei %0,1
+   move %0,%1\;jfcl 17,.+1\;add %0,%2\;jcry0 .+2\;%_tdza %0,%0\;movei %0,1"
+  [(set_attr "length" "5,6")])
 
 (define_insn "*sccsi"
   [(set (match_operand:SI 0 "register_operand" "=r,r")
@@ -3601,7 +3616,7 @@
   "@
    div %0,%2
    divi %0,%2
-   div %0,[%D2]")
+   div %0,[%2]")
 
 (define_insn "*DIVM"
   [(set (match_operand:SI 0 "nonimmediate_operand" "=rm")
@@ -3844,13 +3859,13 @@
 
 (define_insn "*MOVNI_reg"
   [(set (match_operand:SI 0 "register_operand" "=r")
-	(neg:SI (and:SI (match_operand:SI 1 "register_operand" "r")
+	(neg:SI (and:SI (match_operand:SI 1 "register_operand" "x")
 			(const_int RIGHT_HALF))))]
   ""
   "movni %0,(%1)")
 (define_insn "*MOVNI_const_plus_reg"
   [(set (match_operand:SI 0 "register_operand" "=r")
-	(neg:SI (and:SI (plus:SI (match_operand:SI 1 "register_operand" "r")
+	(neg:SI (and:SI (plus:SI (match_operand:SI 1 "register_operand" "x")
 				 (match_operand:SI 2 "const_int_operand" "I"))
 			(const_int RIGHT_HALF))))]
   "pdp10_const_ok_for_letter_p (INTVAL (operands[2]), 'I')"
@@ -5160,14 +5175,14 @@
 
 (define_insn "*XORI_reg"
   [(set (match_operand:SI 0 "register_operand" "=r")
-        (xor:SI (and:SI (match_operand:SI 1 "register_operand" "r")
+        (xor:SI (and:SI (match_operand:SI 1 "register_operand" "x")
 			(const_int RIGHT_HALF))
 		(match_operand:SI 2 "register_operand" "0")))]
   ""
   "xori %0,(%1)")
 (define_insn "*XORI_const_plus_reg"
   [(set (match_operand:SI 0 "register_operand" "=r")
-        (xor:SI (and:SI (plus:SI (match_operand:SI 1 "register_operand" "r")
+        (xor:SI (and:SI (plus:SI (match_operand:SI 1 "register_operand" "x")
 				 (match_operand:SI 2 "const_int_operand" "I"))
 			(const_int RIGHT_HALF))
 		(match_operand:SI 3 "register_operand" "0")))]
@@ -5175,7 +5190,7 @@
   "xori %0,%2(%1)")
 (define_insn "*TLC_reg"
   [(set (match_operand:SI 0 "register_operand" "=r")
-        (xor:SI (ashift:SI (match_operand:SI 1 "register_operand" "r")
+        (xor:SI (ashift:SI (match_operand:SI 1 "register_operand" "x")
 			   (const_int 18))
 		(match_operand:SI 2 "register_operand" "0")))]
   ""
@@ -5204,16 +5219,21 @@
   ""
   "xorb %1,%0")
 
+;; Replicate a raw 36-bit mask across a 72-bit pair.  The mask is
+;; consumed twice, after the high word has already been overwritten.
+;; Do not permit it to overlap the earlyclobbered result pair.
+;; The 71-bit ABI has a different limb radix.
 (define_insn "xordisi3"
-  [(set (match_operand:DI 0 "register_operand" "=r")
-        (xor:DI (match_operand:DI 1 "register_operand" "%0")
+  [(set (match_operand:DI 0 "register_operand" "=&r")
+        (xor:DI (match_operand:DI 1 "register_operand" "0")
                 (plus:DI
 		 (ashift:DI
 		  (zero_extend:DI (match_operand:SI 2 "register_operand" "r"))
 		  (const_int 36))
 		 (zero_extend:DI (match_dup 2)))))]
-  ""
-  "xor %0,%2\;xor %Z0,%2")
+  "!TARGET_71BIT"
+  "xor %0,%2\;xor %Z0,%2"
+  [(set_attr "length" "2")])
 
 ;; IOR -- iorsi3
 
@@ -5904,18 +5924,28 @@
 ;; A narrow unsigned value has an exact 27-bit fraction, but may be
 ;; unnormalized and have unrelated upper register bits.  Construct the
 ;; positive unnormalized word and normalize it, including canonical zero.
+;; On Type 166 opcode 145 is FADRL (memory operand and AC+1 result),
+;; not FADRI.  Use rounded single-word addition with a zero operand.
 (define_insn "floatunsqisf2"
   [(set (match_operand:SF 0 "register_operand" "=r")
 	(unsigned_float:SF (match_operand:QI 1 "register_operand" "0")))]
   ""
-  "andi %0,0777\;tlo %0,0233000\;fadri %0,0"
+  {
+    if (TARGET_166)
+      return "andi %0,0777\;tlo %0,0233000\;fadr %0,[0]";
+    return "andi %0,0777\;tlo %0,0233000\;fadri %0,0";
+  }
   [(set_attr "length" "3")])
 
 (define_insn "floatunshisf2"
   [(set (match_operand:SF 0 "register_operand" "=r")
 	(unsigned_float:SF (match_operand:HI 1 "register_operand" "0")))]
   ""
-  "andi %0,0777777\;tlo %0,0233000\;fadri %0,0"
+  {
+    if (TARGET_166)
+      return "andi %0,0777777\;tlo %0,0233000\;fadr %0,[0]";
+    return "andi %0,0777777\;tlo %0,0233000\;fadri %0,0";
+  }
   [(set_attr "length" "3")])
 
 ;; Local targets use the existing exact nearest/ties-to-even helper.
@@ -5971,7 +6001,7 @@
 ;; The bare runtime has direct unsigned conversions for both integer
 ;; ABIs.  Use them instead of signed conversion and floating rescaling.
 ;; Narrow unsigned conversions clear non-value register bits, install
-;; the exponent for the integer fraction, then normalize with FADRI 0.
+;; the exponent for the integer fraction, then normalize with a zero floating add.
 ;; FSC alone only scales the exponent on Type 166, including zero.
 (define_expand "floatunsdisf2"
   [(set (match_operand:SF 0 "register_operand" "")
@@ -6001,14 +6031,22 @@
   [(set (match_operand:DF 0 "register_operand" "=r")
 	(unsigned_float:DF (match_operand:QI 1 "register_operand" "0")))]
   "!TARGET_GFLOAT"
-  "andi %0,0777\;tlo %0,0233000\;fadri %0,0\;movei %Z0,0"
+  {
+    if (TARGET_166)
+      return "andi %0,0777\;tlo %0,0233000\;movei %Z0,0\;fadr %0,%Z0";
+    return "andi %0,0777\;tlo %0,0233000\;fadri %0,0\;movei %Z0,0";
+  }
   [(set_attr "length" "4")])
 
 (define_insn "floatunshidf2"
   [(set (match_operand:DF 0 "register_operand" "=r")
 	(unsigned_float:DF (match_operand:HI 1 "register_operand" "0")))]
   "!TARGET_GFLOAT"
-  "andi %0,0777777\;tlo %0,0233000\;fadri %0,0\;movei %Z0,0"
+  {
+    if (TARGET_166)
+      return "andi %0,0777777\;tlo %0,0233000\;movei %Z0,0\;fadr %0,%Z0";
+    return "andi %0,0777777\;tlo %0,0233000\;fadri %0,0\;movei %Z0,0";
+  }
   [(set_attr "length" "4")])
 
 (define_insn "pdp10_normalize_dfloat"
@@ -6707,7 +6745,7 @@
   [(parallel [(set (pc)
 		   (if_then_else
 		    (const_int 1)
-		    (mem:SI (plus:SI (match_operand:SI 0 "register_operand" "r")
+		    (mem:SI (plus:SI (match_operand:SI 0 "register_operand" "x")
 				     (label_ref (match_operand 1 "" ""))))
 		    (label_ref (match_operand 2 "" ""))))
 	      (use (label_ref (match_dup 1)))])]

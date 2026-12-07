@@ -96,6 +96,7 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 #include "pdp6-prices-native-v109.h"
 #include "pdp6-prices-portable-v109.h"
 #include "pdp6-inline-float-prices-v113.h"
+#include "pdp6-inline-float-prices-v225.h"
 #include "pdp6-cost-model-v7.h"
 #include "c-tree.h"
 #include "hash.h"
@@ -3497,13 +3498,13 @@ pdp10_pdp6_inline_float_ticks_v113 (rtx x)
   if (GET_CODE (x) == UNSIGNED_FLOAT && REG_P (a))
     {
       if (from == QImode && mode == SFmode)
-        return PDP6_QI_SF_INLINE_SAMPLE_V113 + PDP6_MOVE_AC;
+        return PDP6_QI_SF_INLINE_SAMPLE_V225 + PDP6_MOVE_AC;
       if (from == HImode && mode == SFmode)
-        return PDP6_HI_SF_INLINE_SAMPLE_V113 + PDP6_MOVE_AC;
+        return PDP6_HI_SF_INLINE_SAMPLE_V225 + PDP6_MOVE_AC;
       if (from == QImode && mode == DFmode)
-        return PDP6_QI_DF_INLINE_SAMPLE_V113 + PDP6_MOVE_AC;
+        return PDP6_QI_DF_INLINE_SAMPLE_V225 + PDP6_MOVE_AC;
       if (from == HImode && mode == DFmode)
-        return PDP6_HI_DF_INLINE_SAMPLE_V113 + PDP6_MOVE_AC;
+        return PDP6_HI_DF_INLINE_SAMPLE_V225 + PDP6_MOVE_AC;
       return -1;
     }
   if (GET_CODE (x) != FLOAT_EXTEND || mode != DFmode || from != SFmode)

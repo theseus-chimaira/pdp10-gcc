@@ -25,7 +25,8 @@ pdp10.o: $(srcdir)/config/pdp10/pdp6-prices-v2.h \
          $(srcdir)/config/pdp10/pdp6-prices-v43.h \
          $(srcdir)/config/pdp10/pdp6-prices-native-v109.h \
          $(srcdir)/config/pdp10/pdp6-prices-portable-v109.h \
-         $(srcdir)/config/pdp10/pdp6-inline-float-prices-v113.h
+         $(srcdir)/config/pdp10/pdp6-inline-float-prices-v113.h \
+         $(srcdir)/config/pdp10/pdp6-inline-float-prices-v225.h
 
 # Shared driver/backend architecture-name table.
 gcc.o pdp10.o: $(srcdir)/config/pdp10/pdp10-cpu-names-v71.h

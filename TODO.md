@@ -4251,6 +4251,622 @@ source_complete=false, deployment_ready=false.
   No new guest evidence. Manifest: PDP6-GCC-TEST-OWNERSHIP-20261206-V221A.json.
 
 
+#### G5 injection and transaction rebind (2026-12-06 v222)
+
+- [x] Re-run 24 synthetic configurations / 864 injection witnesses;
+  all original assembly, objects, links and 48 guest results exact.
+- [x] Rebind 96 transaction configurations / 1536 intervals. Eight
+  changed O0 cells freshly observed, 88 exact retained; all contracts
+  and negative controls pass. Two independent verifications identical.
+- [ ] Rebind natural producer provenance and trace controls; complete
+  112 remaining price joins. Current V5 DAS host requalification open;
+  retained v221 source and tools used. G2/G5-G7 remain open.
+
+Manifest: PDP6-GCC-OBSERVER-REBIND-FINAL-20261206-V222.json.
+SHA256: 8053097de5d7373b3a8597aafc87474eda6ff3e27370aef52c971c69cdc19beb.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-OBSERVER-REBIND-20261206-V222.MD.
+source_complete=false, deployment_ready=false.
+
+
+#### G5 current producer provenance and V5 host equivalence (v223)
+
+- [x] Rebind 844 main derived traces and 296 scalar subgrid traces
+  to v220b exact assemblies. 13232 final bitfield calls, 64 actual
+  reconstructions, 1480 scalar flag acceptances; no AC0 conflict or
+  early split in this natural domain. 14 changed register assignments
+  already qualified by v220b. Independent reparse exact.
+- [x] Repeat 24 early split, 42 derived and two fallback positive
+  controls; all 5832 declaration probes pass.
+- [x] V5 host preprocessing and all six rebuilt host binaries exact
+  to V4, 16/16 fast suite. Host sources rebound; DSH Makefile freeze
+  remains. Native acceptance separate. No new guest runs.
+- [ ] Join 112 remaining forms (20 FP, 92 integer). Close supported
+  producer/policy inventory, including unobserved paths, then G2/G5,
+  G6/G7. Residual size regressions remain. No production install.
+
+Manifest: PDP6-GCC-PROVENANCE-REBIND-FINAL-20261206-V223.json.
+SHA256: edcfc6590685bfd496723532eff88b08d8249504260ae8ae695337cb62096c40.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PROVENANCE-REBIND-20261206-V223.MD.
+source_complete=false, deployment_ready=false.
+
+
+#### G5 current integer form joins (v224)
+
+- [x] All 92 integer forms (90 decoded shapes) have bounded policies;
+  14324 new exact intervals, 266400 historical byte samples rechecked,
+  13 negative controls. Two independent runs identical. Conditional
+  unlinked DPB pointer class only. Current ledger 2233/2253 joined.
+- [ ] Join 20 FP forms; finish supported source producers and policy
+  closure. Current V6 host source rebind pending; exact qualified V5
+  snapshots retained. DSH Makefile still frozen. Residual size review,
+  G2/G5, G6/G7 open. No production install.
+
+Manifest: PDP6-GCC-INTEGER-JOIN-FINAL-20261206-V224.json.
+SHA256: 7ac593233d2c3e086bb4a3c5dda1a6d8470865517a3a2620a86ca966876b1df7.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-INTEGER-JOIN-20261206-V224.MD.
+source_complete=false, deployment_ready=false.
+
+
+#### G5 Type 166 narrow unsigned FP conversion repair (v225)
+
+- [x] Opcode 0145 is FADRL on PDP-6, not FADRI. Old conversion
+  reads AC0 and writes AC+1. Reproduce 5->6 and old compiled
+  negative results on both models. Correct four narrow SF/DF
+  machine patterns (base/PDP6); later profiles unchanged.
+- [x] 19068 full-sequence AAP checks twice exact; six old controls,
+  32 positive guest runs/10112 conversions, eight old negative
+  runs, eight unchanged later-CPU controls; 384 hook checks pass.
+- [ ] Rebuild archives, G3, natural/synthetic/observer/producer
+  rebinds; regenerate actual v225 form ledger. Old FADRI immediate
+  classification invalid. Join normalized FP and remaining source
+  policies. V5 host retained, newer DAS source rebind pending.
+- [ ] G2/G5, G6/G7, residual size review. No production install.
+
+Manifest: PDP6-GCC-NARROW-FLOAT-FINAL-20261206-V225.json.
+SHA256: 6d3029ec66aa5083306bb3f7676c6f1eb6bdd51ca576eda2d773df54c9ac2e72.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-NARROW-FLOAT-REPAIR-20261206-V225.MD.
+source_complete=false, deployment_ready=false.
+
+
+#### G5 current runtime and form rebind (v226)
+
+- [x] Rebuild 20 archives/263 members, 72 G3 objects, all identical.
+- [x] Recompile 924 natural and 126 floating cells; all assemblies
+  identical, retain 2100 exact guest results. No new guest runs.
+- [x] Reassemble/trace 14 hook objects, confirm all 56 corrected FADR
+  sequence occurrences. Remove two 145 forms, add three conversion-only
+  FADR forms; 2236/2254 bounded policies, 18 ordinary FP joins remain.
+- [ ] Synthetic/transaction/producer rebinds, 18 FP joins, finite
+  source/policy closure. Retained V5 host source; newer DAS/DSH
+  reconciliation pending. G2/G5-G7, residual size review.
+
+Manifest: PDP6-GCC-RUNTIME-REBIND-FINAL-20261206-V226.json.
+SHA256: 651eee63167c01659740ec5328489636f93009b8fa61e3aa3af88277f184f032.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-RUNTIME-REBIND-20261206-V226.MD.
+source_complete=false, deployment_ready=false.
+
+
+#### G5 current normalized floating joins (v227)
+
+- [x] All 18 ordinary rounded FP forms joined to existing models;
+  74494 new exact intervals and 140832 historical intervals, 96
+  components revalidated. Five negative controls, two identical runs.
+- [x] Current 2254/2254 bounded policies; distinguish shared FADR
+  ordinary and narrow-conversion contexts. No exact universal price.
+- [ ] Rebind synthetic controls, observer transactions and producer
+  provenance to v225. Finish finite source/policy coverage, residual
+  size review, G2/G5-G7 and current host source reconciliation.
+
+Manifest: PDP6-GCC-FLOATING-JOIN-FINAL-20261206-V227.json.
+SHA256: 5a345c697a1e63c2a11addd21d6e7ddf3476f6dfec6c65808725e74da7941ce7.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-FLOATING-JOIN-20261206-V227.MD.
+source_complete=false, deployment_ready=false.
+
+
+#### G5 current synthetic and transaction rebind (v228)
+
+- [x] Re-run 24 synthetic injection cells / 864 witnesses on v225;
+  exact objects, links and 48 retained guest results.
+- [x] Reparse 96 observer cells / 1536 intervals against exact
+  v226 image/map identities. All negative controls pass; two
+  verification reports identical. No new guest runs.
+- [ ] Rebind natural derived/scalar producer traces and positive
+  metadata controls. Complete finite supported producer and policy
+  coverage, residual size review, G2/G5-G7; host source reconciliation.
+
+Manifest: PDP6-GCC-OBSERVER-REBIND-FINAL-20261206-V228.json.
+SHA256: 53235d24ed294341944ede26d172284ca461ecb5ea57bc84f613891103edea91.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-OBSERVER-REBIND-20261206-V228.MD.
+source_complete=false, deployment_ready=false.
+
+
+#### G5 current extended producer provenance and V8 host equivalence (v229)
+
+- [x] Rebind 844 main derived and 296 scalar observer cells to v225;
+  per-cell semantic counts exact to v223, assemblies exact to v226.
+- [x] Trace all 80 supplementary SCmode/RH18 cells with both
+  observers. Total 924 derived / 376 scalar cells; 13540 bitfield
+  calls, 64 reconstructions, 1492 scalar flag acceptances. No natural
+  AC0 conflict or early split; exact independent trace reparses.
+- [x] Repeat 24 early split, 42 derived, two fallback and 5832
+  metadata positive controls. V8 host preprocessing and six rebuilt
+  binaries exact to V5, fast suite 16/16; native acceptance separate.
+- [ ] Close finite supported producer/policy inventory including
+  unobserved paths, residual size review, G2/G5, G6/G7. DSH Makefile
+  freeze remains. No production install.
+
+Manifest: PDP6-GCC-PROVENANCE-REBIND-FINAL-20261206-V229.json.
+SHA256: 6f3398a0644339a5b78038f4af1dd782456750799607e7b3621009129b0b5655.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PROVENANCE-REBIND-20261206-V229.MD.
+source_complete=false, deployment_ready=false.
+
+
+#### G2 current source inventory (v230)
+
+- [x] Regenerate 568 definitions/563 rows and 64 profiles. Seven
+  changed definitions from v196a tied to v200b/v225 repairs.
+- [x] Account for 577 alternatives and 104 lowering roots; 178
+  spellings encode exactly; 62 additional static opcodes in 94
+  alternatives all have historical samples. Four v225 conversions
+  context-qualified; no claim of general operand-form acceptance.
+- [ ] Join actual static operand/result/address classes, 121
+  remaining dynamic roots and 104 lowering roots to current
+  transitive helper and producer evidence. Reuse earlier reviewed
+  families, resolve unsupported and unobserved paths explicitly.
+- [ ] G2/G5 closure, residual size review, G6/G7. V9 host source
+  reconciliation and DSH freeze pending; no production install.
+
+Manifest: PDP6-GCC-SOURCE-INVENTORY-FINAL-20261206-V230.json.
+SHA256: f2c04e01ffe3abfa7782fcce1651396c671bcbbf7e2d78460692a57de33a2de9.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-SOURCE-INVENTORY-20261206-V230.MD.
+source_complete=false, deployment_ready=false.
+
+
+#### G2 static ordinary-word context extension (v231)
+
+- [x] 50 additional ordinary opcodes, 295245 exact isolated
+  intervals, all fast ACs, selected operand/EA/alias contexts;
+  five negative controls and two identical full runs.
+- [x] 72/94 static gap alternatives sampled for all additional
+  opcodes. Preserve 2254 observed-form count separately.
+- [ ] 12 special opcodes in 22 static alternatives; complete
+  constraint/sequence joins, 121 dynamic and 104 lowering roots.
+- [ ] G2/G5 closure, residual size review, G6/G7; current host
+  source and DSH freeze reconciliation. No production install.
+
+Manifest: PDP6-GCC-STATIC-WORD-FINAL-20261206-V231.json.
+SHA256: e34f2766f19d79f05b6d4347ac04c19d0457b9b193c7ef97133fbf22e9dfcbdd.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-STATIC-WORD-20261206-V231.MD.
+source_complete=false, deployment_ready=false.
+
+
+#### G2 static special context extension (v232)
+
+- [x] 12 additional special opcodes, 496691 intervals; ROTC/FSC,
+  rounded FP M/B, successful IMULB/DIVM. Two exact measurement
+  sets, twelve negative controls. All 62 additional static opcode
+  contexts / 94 gap paths sampled (791936 intervals v231+v232).
+- [ ] Full 382 static alternative constraint/sequence joins, 121
+  dynamic and 104 lowering roots; no inference of full reachability.
+- [ ] G2/G5 closure, residual size review, G6/G7; current host
+  source and DSH freeze reconciliation. No production install.
+
+Manifest: PDP6-GCC-STATIC-SPECIAL-FINAL-20261206-V232.json.
+SHA256: fdaeba86c17402d6622b1e0aa39731937349efbd0c9fc0925fa7a1484f516279.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-STATIC-SPECIAL-20261206-V232.MD.
+source_complete=false, deployment_ready=false.
+
+
+#### G2 static sequence and length audit (v233)
+
+- [x] Inventory 382 static alternatives and repair seven missing length
+  attributes; 350 observed length errors corrected. All 381 non-split
+  templates now have exact lengths. 94 natural alternatives, 209778
+  complete static sequence matches, three negative controls.
+- [x] Private v233 build; 64 unchanged profiles, 924 ordinary and
+  300 floating translation units (126 configurations) byte-identical.
+- [ ] Rebind v233 archives, hooks, synthetic and transaction/producer
+  observers and form ledger. Join 283 unwitnessed static templates,
+  121 dynamic and 104 lowering roots; G2/G5, G6/G7 remain open.
+
+Manifest: PDP6-GCC-STATIC-LENGTH-FINAL-20261206-V233.json.
+SHA256: 598ee9d5c111d8e3e1282a366cf774f272d6b43a6c84198adde0303d60bd6d61.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-STATIC-LENGTH-20261206-V233.MD.
+source_complete=false, deployment_ready=false.
+
+
+#### G2/G5 current compiler rebind (v234)
+
+- [x] v233: rebuild 20 archives / 263 members; 72 G3 objects,
+  669 natural roots and 426 FP roots exact. Replayed 924 natural and
+  126 FP images/maps; 2254 observed bounded forms, no pending join.
+- [x] 24 injections / 864 witnesses, 96 transaction observations /
+  1536 marked intervals; 924 producer cells / 376 scalar cells;
+  16 hook traces / 384 hook checks; 5832 declaration probes exact.
+- [x] Rebind current MD inventory and all dynamic/lowering bodies.
+- [ ] Join 283 unwitnessed static templates and full operand/sequence
+  contexts, 121 dynamic and 104 lowering roots; G2/G5, G6/G7 open.
+  Live DAS/DSH freeze reconciliation; no production installation.
+
+Manifest: PDP6-GCC-REBIND-FINAL-20261206-V234.json.
+SHA256: d49a27bc4ff9fea98882da1fcfce9f99926ffd7fea8939c072375b8c1095d335.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-REBIND-20261206-V234.MD.
+source_complete=false, deployment_ready=false.
+
+
+#### G2/G5 static count template context extension (v235)
+
+- [x] Actual current compiler printer: 51 count alternatives, 3818
+  cases / four profiles, 12800 added indirect cases; 16618 exact
+  result/flag/PC/timing intervals, repeat machine samples and objects.
+  42 formerly unwitnessed templates now have synthetic output contexts.
+- [ ] 241 static templates still lack natural or synthetic printer
+  witnesses. Complete semantic/RTL and operand/sequence reconciliation
+  (283 prior review obligations), 121 dynamic and 104 lowering roots.
+- [ ] KCC shared binary drift detected; separate probe prefix without
+  KCC; no new KCC qualification. Current DAS/DSH source reconciliation,
+  G2/G5, G6/G7, residual size review. No production installation.
+
+Manifest: PDP6-GCC-COUNT-CONTEXT-FINAL-20261206-V235.json.
+SHA256: 0c07ce56300de8b7269a7868cd58764631b409dcadff232b1514da2953ccf458.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-COUNT-CONTEXT-20261206-V235.MD.
+source_complete=false, deployment_ready=false.
+
+
+#### G2 AC0 indexed-immediate and sign-store repair (v236)
+
+- [x] Repair five reproduced AC0 index failures (XORI/MOVNI/TLC),
+  plus same tablejump constraint and inconsistent sstorehi predicate.
+  32 positive / 40 old-negative guest runs; 7680 positive checks,
+  four later-CPU compile controls. Eight synthetic recognizer cells,
+  12 HRREM words / 504 intervals exact. 924 prior natural outputs
+  byte-identical; 64 profiles and 563 generated rows unchanged.
+- [ ] Rebind new cc1 v236 runtime, floating hooks, injection,
+  transaction, producer, form and source context inventories.
+- [ ] Resume Boolean/halfword context matrix; initial failed broad
+  probe not accepted. Prior 42 count witnesses need current rebind;
+  241 still unwitnessed, 121 dynamic and 104 lowering roots open.
+  Live KCC/DAS/DSH reconciliation; G2/G5, G6/G7 open.
+
+Manifest: PDP6-GCC-INDEX-REPAIR-FINAL-20261206-V236.json.
+SHA256: a93cc3f094656c5f7a46799eba19b54cc8712b00e2721dc023e2fef0f0315f6b.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-INDEX-REPAIR-20261206-V236.MD.
+source_complete=false, deployment_ready=false.
+
+
+#### G2/G5 current compiler rebind (v237)
+
+- [x] v236: 20 runtime archives / 263 members and 72 G3 objects
+  exact. Current KCC string recipe exact (not full KCC qualification).
+  924 natural / 126 floating image and form replays, 300 FP TUs,
+  16 hooks / 384 checks, 24 injections / 864 witnesses,
+  96 transaction configurations / 1536 intervals, 924 producer cells
+  and 5832 declaration probes exact.
+- [x] 2254 historical bounded forms plus eight actual linked AC0
+  regression forms / 544 exact intervals, 2262 total. Rebind 51
+  count templates / 3818 printer cases / 16618 exact intervals.
+- [x] Current 382 static IDs and operand definitions rebound;
+  235 still lack an output witness (six v236 witnesses added).
+- [ ] Resume Boolean/halfword context matrix; finish all 283 prior
+  semantic/RTL/operand/sequence context review obligations,
+  121 dynamic and 104 lowering roots. Reconcile live KCC/DAS/DSH,
+  residual size review, G6/G7. No production installation.
+
+Manifest: PDP6-GCC-REBIND-FINAL-20261206-V237.json.
+SHA256: 489f6e4e70d4c24535e4a19dd31c528088d3c948b1241e0284dee7742c75bd82.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-REBIND-20261206-V237.MD.
+source_complete=false, deployment_ready=false.
+
+
+#### G2/G5 Boolean and halfword template contexts (v238)
+
+- [x] 128 single-word logical/halfword templates, 16272 actual GCC
+  printer words / 216 literal relocations, 130176 exact result/PC/timing
+  intervals, repeat machine samples and DOBJ objects identical.
+  83 additional bounded synthetic output witnesses.
+- [ ] 152 static alternatives still lack an output witness; complete
+  all 283 prior semantic/RTL/operand/sequence context reviews, 121
+  dynamic and 104 lowering roots. Live tool reconciliation and G6/G7.
+
+Manifest: PDP6-GCC-LOGIC-CONTEXT-FINAL-20261206-V238.json.
+SHA256: 92fac019369760519daee91c40ec48555597f35bedb057a92ee47f2bb2077869.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-LOGIC-CONTEXT-20261206-V238.MD.
+source_complete=false, deployment_ready=false.
+
+
+#### G2/G5 ordinary movement and arithmetic contexts (v239)
+
+- [x] 45 single-word MOVE/ADD/SUB templates; 5208 actual printer
+  words / 72 literal relocations, 41664 exact result/PC/timing intervals;
+  repeat samples and objects identical. 34 additional bounded witnesses.
+- [ ] 118 static alternatives still lack an output witness; special
+  movement operands, EXCH, multiply/divide, other opcodes and multiword
+  sequences remain. Complete 283 prior semantic/RTL/operand/sequence
+  context reviews, 121 dynamic and 104 lowering roots, live tools and G6/G7.
+
+Manifest: PDP6-GCC-MOVE-ARITH-FINAL-20261206-V239.json.
+SHA256: 9f43f64033537f8bc804bfa71e014d7f9df1f6384960eea52d9584b7b5f6c6c6.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-MOVE-ARITH-20261206-V239.MD.
+source_complete=false, deployment_ready=false.
+
+
+#### G2 DIV single-word literal repair (v240)
+
+- [x] Repair *DIV/alt2: SI divisor uses %2, not %D2. Direct actual
+  emitter witness, 4 positive / 24 old-negative guest runs,
+  504 positive checks and 252 exact repeated timing intervals.
+  924 prior natural outputs exact; 64 profiles / 563 generated rows
+  unchanged. Only insn-output.c changes.
+- [ ] Rebind current v240 runtime, FP/hooks, synthetic, producer,
+  observer, form and static-context evidence. One new synthetic DIV
+  witness pending inventory join. Special movement/EXCH and remaining
+  multiplication/division and other static contexts remain.
+- [ ] Full RTL/semantic/sequence joins, 121 dynamic and 104 lowering
+  roots, live KCC/DAS/DSH, residual size review, G6/G7.
+
+Manifest: PDP6-GCC-DIV-LITERAL-FINAL-20261206-V240.json.
+SHA256: dec8fb1393607b98e5412d02bdbc58766ba18177709de282c4c8b685738944fe.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-DIV-LITERAL-20261206-V240.MD.
+source_complete=false, deployment_ready=false.
+
+
+#### G2/G5 differential compiler rebind (v241)
+
+- [x] v240 runtime/FP/images/hooks/injections/transactions exact.
+  397 host objects, only output table object changes; exact loaded
+  ELF delta and four negative controls. 563 actual table rows / 475
+  strings, 924 annotated output pairs / 723913 annotations exact.
+- [x] Fresh 136 main and 80 supplementary producer cells; 708 main
+  traces retained by exact delta. 2157 fresh printer cases; retain
+  188458 prior isolated intervals (not fresh). 2262 observed forms.
+  One new synthetic DIV witness integrated: 260/377, 117 unwitnessed.
+- [ ] Resume special movement, EXCH and multiplication/division;
+  all 283 semantic/RTL/operand/sequence reviews, 121 dynamic and
+  104 lowering roots; live tools, residual size review, G6/G7.
+
+Manifest: PDP6-GCC-REBIND-FINAL-20261206-V241.json.
+SHA256: 4bc75a90fe0f6c27c366b54a9b50a542c7cbac9306bae23d4b5dc0df45010a89.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-REBIND-20261206-V241.MD.
+source_complete=false, deployment_ready=false.
+
+
+#### G2/G5 special movement and integer arithmetic (v242)
+
+- [x] 15 additional static alternatives: MOVS, EXCH, two-half
+  literals, indexed IMULI, IMULB, MUL/MULI, DIV/DIVI/DIVM.
+  1726 actual printer words / 90 literal relocations, 27112 exact
+  result/PC/timing intervals; full repeated outputs identical.
+- [ ] 102 static alternatives lack an output witness; scalar QI/HI
+  metadata, test masks, floating, control/stack, multiword sequences.
+  All 283 prior semantic/RTL/operand/sequence reviews, 121 dynamic
+  and 104 lowering roots, live tools and G6/G7 remain.
+
+Manifest: PDP6-GCC-SPECIAL-CONTEXT-FINAL-20261206-V242.json.
+SHA256: 15c82b58ab6b8998e494f20169c837dcf80682837f41fa21892de1ee929844cb.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-SPECIAL-CONTEXT-20261206-V242.MD.
+source_complete=false, deployment_ready=false.
+
+
+#### G2/G5 scalar QI and test-mask contexts (v243)
+
+- [x] Eight additional static alternatives; 1676 actual printer
+  words, 756 positive and 1512 negative metadata checks, 26816 exact
+  result/PC/timing intervals. Repeat samples and DOBJ objects exact.
+- [ ] 94 static alternatives lack an output witness; floating,
+  control/stack and multiword sequences. All 283 prior semantic/RTL/
+  operand/sequence reviews remain. Specifically prove or repair
+  scalar SI sign_extract upper-bit observability and UNSPEC widths.
+  121 dynamic and 104 lowering roots, live tools and G6/G7 remain.
+
+Manifest: PDP6-GCC-SCALAR-MASK-FINAL-20261206-V243.json.
+SHA256: c88fad139446212d1b9ebcea4ce90ae49a3c0db831945c8933334459a671c1c0.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-SCALAR-MASK-20261206-V243.MD.
+source_complete=false, deployment_ready=false.
+
+
+#### G2/G5 rounded floating arithmetic contexts (v244)
+
+- [x] 18 additional SF arithmetic alternatives, 12 opcodes, 2640
+  actual printer cases / 96 literal relocations, 61632 exact
+  result/PC/timing intervals. Two full runs, predictor and repeat
+  samples/objects identical.
+- [ ] 76 static alternatives lack an output witness; control/stack,
+  floating comparisons/conversions and multiword sequences. All 283
+  semantic/RTL/operand/sequence reviews, 121 dynamic and 104 lowering
+  roots, live tools and G6/G7 remain.
+
+Manifest: PDP6-GCC-FP-CONTEXT-FINAL-20261206-V244.json.
+SHA256: a432e370bc13a66452382569008aeb4add24a5f46327cf6d8021465302758d33.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-FP-CONTEXT-20261206-V244.MD.
+source_complete=false, deployment_ready=false.
+
+
+#### G2/G5 control flow and stack contexts (v245)
+
+- [x] 11 additional control/stack alternatives, 488 actual printer
+  cases / 96 label and 36 literal relocations, 7808 exact result/PC/
+  timing intervals. Two full strengthened runs identical.
+- [ ] 65 static alternatives lack an output witness; multiword
+  sequences, including floating comparisons/conversions. All 283
+  semantic/RTL/operand/sequence reviews, 121 dynamic and 104 lowering
+  roots, live tools and G6/G7 remain.
+
+Manifest: PDP6-GCC-CONTROL-STACK-FINAL-20261206-V245.json.
+SHA256: 4bf37e3737768bcab05bbe06eb472452657b816972ad5121c19e2b4f8cd4693f.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-CONTROL-STACK-20261206-V245.MD.
+source_complete=false, deployment_ready=false.
+
+
+#### G2/G5 comparison and widening sequences (v246)
+
+- [x] 13 additional templates, 1020 actual sequences / 3024 words /
+  60 local branch relocations. 80 positive / 4 negative guest runs,
+  9180 positive sequence checks; 42 image/map and log replays exact.
+- [ ] 52 unwitnessed alternatives; min/max, conditional assignments,
+  pair arithmetic, shifts and byte adjustment. 283 semantic reviews,
+  121 dynamic and 104 lowering roots; timing joins and G6/G7 open.
+
+Manifest: PDP6-GCC-COMPARE-SEQUENCE-FINAL-20261206-V246.json.
+SHA256: af794737bb7a575f3c52137e0d86a9098f4d5ec5016f188e51f76ffe6edcac1c.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-COMPARE-SEQUENCE-20261206-V246.MD.
+
+
+#### G2/G5 signed and unsigned min/max sequences (v247)
+
+- [x] 22 additional templates, 1056 actual sequences / 2592 words /
+  216 literal relocations. 124 positive / 4 negative guest runs,
+  14784 positive sequence checks; 64 image/map and log replays exact.
+- [ ] 30 unwitnessed static alternatives; QI extensions, carry,
+  pair arithmetic, shifts, masks, byte/stack adjustment. 283 semantic
+  reviews, 121 dynamic and 104 lowering roots; timing joins and G6/G7.
+
+Manifest: PDP6-GCC-MINMAX-SEQUENCE-FINAL-20261206-V247.json.
+SHA256: 3bdf400935d207495f9fd61dd2f16ae809a2bf430ad9932773df4ccb957a0e78.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-MINMAX-SEQUENCE-20261206-V247.MD.
+
+
+#### G2/G5 carry overlap repair (v248)
+
+- [x] Repair codes 135/136: tied five-word and separate earlyclobber
+  six-word alternatives. 200 strict constraint checks, 24 unsafe
+  rejections, 136 guest runs, 4864 current positive checks; 924
+  natural assemblies identical. All 68 images/maps/logs revalidated.
+- [ ] Rebind v248 archives/G3/hooks/producer/observer/emitted forms
+  and retained static witnesses. 27 remaining unwitnessed static
+  alternatives after rebind; 283 semantic reviews, 121 dynamic and
+  104 lowering roots. Timing joins, live tools and G6/G7 open.
+
+Manifest: PDP6-GCC-CARRY-REPAIR-FINAL-20261207-V248.json.
+SHA256: 2aeb1e720f256b39c3b801b5a7629e8896d14e3383f332e8cb36f5bcade2e629.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-CARRY-REPAIR-20261207-V248.MD.
+
+
+#### G2/G5 partial v248 evidence rebind (v249)
+
+- [x] Rebuild 20 archives / 263 members; 72 G3 objects, 300 FP TUs,
+  924 natural and 126 FP images, 16 hook traces / 384 checks exact.
+  2254 historical forms; 16 AC0 and four HRREM configurations exact.
+- [x] 24 injections / 864 witnesses, 96 transaction bindings / 1536
+  intervals, 80 supplementary producer/scalar traces identical to v241.
+- [ ] Rebind 844 main producer cells and retained static contexts;
+  integrate eight additional index forms into current 2262-form ledger.
+  352/379 candidate witnesses, exact list of 27 pending alternatives
+  in v249 manifest; 283 semantic reviews, 121 dynamic and 104 lowering
+  roots, timing, live tools and G6/G7 still open.
+
+Manifest: PDP6-GCC-REBIND-PARTIAL-20261207-V249.json.
+SHA256: 678f463a4b7c86f22fd43e0877a75d0836fad46b4f8749cea5bb05f366a35206.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-REBIND-PARTIAL-20261207-V249.MD.
+source_complete=false, deployment_ready=false.
+
+
+#### G2/G5 producer and partial static rebind (v250)
+
+- [x] All 844 main producer configurations / 296 scalar observations
+  freshly replayed and exact against v237; including v249 supplementary
+  evidence, 924 / 376 current. All 24 split, 42 reconstruction, two
+  fallback and 5832 declaration controls exact.
+- [x] Rebind all 2262 observed forms; 544 exact index-model intervals.
+  563 compiled MD rows / 477 strings, only carry codes 135/136 differ.
+  924 annotated outputs / 723913 annotations exact.
+- [x] Rebind 87 static paths (8606 printer cases) and 36 DIV literal
+  printer cases; 193/352 candidate witnesses current.
+- [ ] Rebind remaining 159 candidate witnesses (count, logic, movement
+  matrices); qualify 27 unwitnessed static alternatives. 283 semantic
+  reviews, 121 dynamic and 104 lowering roots, timing, live tools and
+  G6/G7 remain.
+
+Manifest: PDP6-GCC-REBIND-PARTIAL-20261207-V250.json.
+SHA256: ae3d5ec8b915ef8c61870e9c5ca73b63c3c9afdc5da481c0b104346f5d45f744.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-REBIND-PARTIAL-20261207-V250.MD.
+source_complete=false, deployment_ready=false.
+
+
+#### G2/G5 complete static v248 rebind (v251), raw-pair XOR repair (v252)
+
+- [x] Rebind remaining 159 old static witnesses: 25298 printer cases,
+  188458 retained machine intervals. All 352/352 current for v248.
+- [x] Correct xordisi3 code 274: earlyclobber, noncommutative tied
+  operand, raw-72 guard. 48 strict probes, 24 guest runs, 924 ordinary
+  assemblies and six targeted configurations identical; only MD and
+  compiled operand entry 274 changed semantically.
+- [ ] Rebind historical evidence to new v252 compiler identity using
+  precise generated/compiled delta, re-emission and affected probes;
+  do not redo initial discovery for the previous 352.
+- [ ] Qualify 26 genuinely unwitnessed paths; 283 semantic reviews,
+  121 dynamic and 104 lowering roots, timing, live tools and G6/G7 open.
+
+v251 manifest: PDP6-GCC-STATIC-REBIND-FINAL-20261207-V251.json.
+SHA256: ef3a30c04c0d4294a8ce25cdf3bef877b6c09672012102c9c1c6b682b91f3549.
+v252 manifest: PDP6-GCC-XORDISI-REPAIR-FINAL-20261207-V252.json.
+SHA256: 41c53558a5fe206967a60616c4f925878e9a3c6c61523656adfde468da8f172d.
+Permanent results: pdp10-doc/TOOLCHAIN/GCC-PDP6-STATIC-REBIND-20261207-V251.MD,
+GCC-PDP6-XORDISI-REPAIR-20261207-V252.MD.
+source_complete=false, deployment_ready=false.
+
+
+#### G2/G5 complete v252 rebind and pair arithmetic witnesses (v253)
+
+- [x] Rebuild 20 archives / 263 members; 72 G3 objects exact.
+  924 final annotated outputs, 300 FP TUs, 2262 observed forms,
+  544 index-model intervals and 924 producer configurations current.
+- [x] Verify four shifted scalar observer sites from exact recognizer
+  insertion; 128 site-only changes in 32 cells. All 376 scalar
+  observer configurations and 5832 declaration controls current.
+- [x] Rebind all 353 previous static candidates, 33904 historical
+  printer cases, 36 DIV cases and 100 carry checks.
+- [x] New five pair paths 195/0, 195/1, 196/0, 217/0, 240/0:
+  60 strict printer cases, 816 positive guest checks, 14 guest runs.
+  358/379 static candidates current; 21 unwitnessed.
+- [ ] Qualify the 21 remaining paths, 283 semantic/context reviews,
+  121 dynamic and 104 lowering roots, timing joins, live tools,
+  G6/G7. Retain the v133 ADJSP positive-allocation scope.
+
+Manifest: PDP6-GCC-REBIND-FINAL-20261207-V253.json.
+SHA256: 0e3329cb2b50eeff48329b48816e735fff8a464453bad05f3f1eab262b6add0f.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-REBIND-AND-PAIR-ARITHMETIC-20261207-V253.MD.
+source_complete=false, deployment_ready=false.
+
+
+#### G2/G5 complete static candidate coverage (v254)
+
+- [x] Qualify final 21 static alternatives: 15 integer/shift/mask/
+  positive-stack cases and six QI/ADJBP paths. 852 actual strict
+  printer cases, 31272 positive guest checks, 556 AAP/SIMH runs.
+- [x] Exact source-bound ledger: all 384 static dispositions,
+  379/379 nonempty witnesses current for compiler v252; four zero
+  and one split. Five ledger negative controls. Compiler unchanged.
+- [ ] Resolve 283 semantic/context obligations. Keep static witnesses
+  separate from full RTL semantic proof and timing joins.
+- [ ] Qualify 121 dynamic emission and 104 lowering roots, reconcile
+  live DAS/KCC, complete timing and G6/G7. Do not rediscover the
+  379 already qualified candidate alternatives.
+
+Manifest: PDP6-GCC-STATIC-COVERAGE-FINAL-20261207-V254.json.
+SHA256: d78c251257b2682f1376a9cd92b37df8489cdf0d7f53acafe3185633a1db8f47.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-STATIC-CANDIDATE-COVERAGE-20261207-V254.MD.
+source_complete=false, deployment_ready=false.
+
+
+#### G2/G5 indexed mask semantic ledger (v255)
+
+- [x] Reconstruct 283 original v233 semantic obligation groups:
+  285 current alternatives after carry expansion. Separate 99
+  natural/zero/split dispositions; all static witnesses current.
+- [x] Close 17 indexed register-mask word equivalences (136
+  algebraic bit checks, 940 actual strict printer cases, 65800
+  positive checks / 740 simulator runs, 176 invalid constraints).
+- [ ] 266 historical groups / 268 current paths remain. Next
+  review Boolean memory/both-destination alias and volatile
+  access semantics. Retain independent timing/lowering obligations.
+- [ ] 121 dynamic / 104 lowering roots, timing, live tools, G6/G7.
+
+Manifest: PDP6-GCC-SEMANTIC-LEDGER-FINAL-20261207-V255.json.
+SHA256: 2ad85175556310c4b7ecbc6d5dd2bf7044db6c799db5e31ac110cb0c4c9bf1f9.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-INDEXED-MASK-SEMANTICS-20261207-V255.MD.
+source_complete=false, deployment_ready=false.
+
+
 ## Optimizer and code-size work
 
 - [x] Correct optimized KS10 signed 9-bit and 18-bit byte pointer
