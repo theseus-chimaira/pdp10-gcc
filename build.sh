@@ -500,7 +500,7 @@ P10C_INSTALL_STAGE=$(mktemp -d "$P10C_TMPBASE/gcc-p10c-install-v3.XXXXXXXX")
 P10_CORE_GCC="$GCC_STAGE/bin/$TARGET-gcc"
 export P10_CORE_GCC
 sh "$FREESTANDING_COMMON/build-core-v3.sh" "$P10C_INSTALL_STAGE"
-sh "$FREESTANDING_SRC/build-stdio-archive-v1.sh" "$FREESTANDING_SRC" \
+sh "$FREESTANDING_SRC/build-stdio-archive-v1.sh" "$FREESTANDING_COMMON" \
     "$P10C_INSTALL_STAGE/libp10stdio-v1.a" \
     "$P10C_INSTALL_STAGE/p10stdio-format-v1.s"
 sh "$FREESTANDING_SRC/build-stdio-archive-v2.sh" "$FREESTANDING_COMMON" \

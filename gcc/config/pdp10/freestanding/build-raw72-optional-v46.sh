@@ -21,20 +21,20 @@ compile_member()
     name=$1
     source=$2
     standard=$3
+    shift 3
     "$cc" -std="$standard" -ffreestanding -fno-builtin -fno-common \
         -march=base -mtune=166 -munextended -mno-string \
         -mlong-long-72bit -Os -I"$work/include" -I"$local_src/include" \
-        -S "$source" -o "$work/$name.s"
+        "$@" -S "$source" -o "$work/$name.s"
     "$das" -F -C -O "$work/$name.dobj" "$work/$name.s"
 }
 for version in 1 2 3; do
     name=p10stdio-format-v$version
     case $version in
-        1) source=$local_src/$name.c; standard=c89;;
-        2) source=$common/$name.c; standard=c89;;
-        3) source=$common/$name.c; standard=c99;;
+        1) compile_member "$name" "$common/p10stdio-format-v2.c" c89 -DP10STDIO_BUFFER_ONLY_V329;;
+        2) compile_member "$name" "$common/$name.c" c89;;
+        3) compile_member "$name" "$common/$name.c" c99;;
     esac
-    compile_member "$name" "$source" "$standard"
     "$darc" -o "$out/libp10stdio-v$version.a" "$work/$name.dobj"
     cp "$work/$name.s" "$out/"
 done

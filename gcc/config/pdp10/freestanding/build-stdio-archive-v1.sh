@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build the OS-independent PDP-10 in-memory stdio formatter.
+# Build the compact buffer-only profile of the shared formatter.
 # GCC's actual va_list ABI is required; KCC's sprintf entry is not used.
 set -eu
 
@@ -19,7 +19,7 @@ trap 'rm -rf "$work"' EXIT HUP INT TERM
 "${P10_CORE_GCC:-$PDP10_PREFIX/bin/pdp10-dec-none-gcc}" \
     -std=c89 -ffreestanding -fno-builtin -fno-common \
     -march=base -mtune=166 -munextended -mno-string \
-    -Os -S "$src/p10stdio-format-v1.c" -o "$work/p10stdio-format-v1.s"
+    -Os -DP10STDIO_BUFFER_ONLY_V329 -S "$src/p10stdio-format-v2.c" -o "$work/p10stdio-format-v1.s"
 "$PDP10_PREFIX/bin/das" -F -C -O \
     "$work/p10stdio-format-v1.dobj" "$work/p10stdio-format-v1.s"
 "$PDP10_PREFIX/bin/darc" -o "$output" "$work/p10stdio-format-v1.dobj"
