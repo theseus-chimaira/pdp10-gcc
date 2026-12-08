@@ -15855,6 +15855,32 @@ pdp10_add_local_pointer_words_v142 (rtx target, rtx source, rtx words)
 {
   rtx result = register_operand (target, Pmode) ? target : gen_reg_rtx (Pmode);
   long long displacement;
+  rtx base;
+  pdp10_word36 encoded;
+
+  /* A canonical symbolic local byte pointer carries P/S in its left
+     half and a right-half relocation supplies Y.  Restore that known
+     left half directly for variable displacements.  Require a valid
+     local P/S encoding with no I/X bits: the POINT printer constructs
+     precisely that left half.  At -O0, the register-only HRLI tends to
+     spill the result, while HLLM can restore a spilled pointer in place.
+     Keep the memory-capable expansion when optimization is disabled. */
+  if (optimize && !TARGET_EXTENDED && CONSTANT_P (source)
+      && pdp10_const_word36_byte_pointer_p (source)
+      && pdp10_decompose_symbolic_word36 (source, &base, &encoded)
+      && base != NULL_RTX
+      && ((encoded >> 18) & 077) == 0
+      && ((encoded >> 24) & 077) >= 1
+      && ((encoded >> 24) & 077) + (encoded >> 30) <= 36
+      && !pdp10_adjbp_count_v141 (words, &displacement))
+    {
+      emit_insn (gen_addsi3 (result, words, source));
+      emit_insn (gen_HRLI (result,
+          GEN_INT ((HOST_WIDE_INT) ((encoded >> 18) & ADDRESS_MASK))));
+      if (result != target)
+        emit_move_insn (target, result);
+      return;
+    }
 
   source = force_reg (Pmode, source);
   if (pdp10_adjbp_count_v141 (words, &displacement))
@@ -15869,11 +15895,18 @@ pdp10_add_local_pointer_words_v142 (rtx target, rtx source, rtx words)
     }
   else
     {
-      rtx sum = gen_reg_rtx (Pmode);
-      emit_insn (gen_addsi3 (sum, source, words));
-      if (!rtx_equal_p (result, source))
-        emit_move_insn (result, source);
-      emit_insn (gen_HRR (result, sum));
+      /* The sum already contains the required Y.  Preserve the source
+         until its original left half has been copied into the sum.
+         This lets reload reuse a dead displacement AC rather than
+         copying the source merely to replace its right half.  */
+      rtx sum = reg_overlap_mentioned_p (result, source)
+        ? gen_reg_rtx (Pmode) : result;
+      emit_insn (gen_addsi3 (sum, words, source));
+      emit_insn (gen_rtx_SET (VOIDmode,
+          gen_rtx_ZERO_EXTRACT (SImode, sum, GEN_INT (18), const0_rtx),
+          gen_rtx_LSHIFTRT (SImode, source, GEN_INT (18))));
+      if (sum != result)
+        emit_move_insn (result, sum);
     }
   if (result != target)
     emit_move_insn (target, result);
@@ -15898,17 +15931,16 @@ pdp10_begin_typed_ibp_v142 (rtx pointer)
 static void
 pdp10_end_typed_ibp_v142 (rtx pointer, rtx carrier)
 {
-  rtx sum;
   if (carrier == pointer)
     return;
-  /* Only the right half of the sum is meaningful.  Restore the entire
-     new left half, including I/X, using the existing HLL pattern. */
-  sum = gen_reg_rtx (Pmode);
-  emit_insn (gen_addsi3 (sum, pointer, carrier));
+  /* The carrier is a separate pseudo.  Add its word carry directly to
+     the destination and restore its complete new left half.  The old
+     pointer is dead here, so an intermediate sum pseudo and a final
+     copy only obstruct destructive ADD allocation. */
+  emit_insn (gen_addsi3 (pointer, pointer, carrier));
   emit_insn (gen_rtx_SET (VOIDmode,
-      gen_rtx_ZERO_EXTRACT (SImode, sum, GEN_INT (18), const0_rtx),
+      gen_rtx_ZERO_EXTRACT (SImode, pointer, GEN_INT (18), const0_rtx),
       gen_rtx_LSHIFTRT (SImode, carrier, GEN_INT (18))));
-  emit_move_insn (pointer, sum);
 }
 
 /* Adjust a local typed byte pointer without ADJBP.  Compute floor

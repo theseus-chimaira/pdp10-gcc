@@ -24,6 +24,10 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 #include "system.h"
 
 #include "rtl.h"
+/* Native wide arithmetic constant conversion (defined in expmed.c). */
+extern HOST_WIDE_INT pdp10_arith_const_value_v377 PARAMS ((rtx, enum machine_mode));
+extern rtx pdp10_arith_const_v377 PARAMS ((HOST_WIDE_INT, enum machine_mode));
+
 #include "tm_p.h"
 #include "regs.h"
 #include "hard-reg-set.h"
@@ -940,7 +944,7 @@ simplify_binary_operation (code, mode, op0, op1)
 	      else if (GET_CODE (lhs) == MULT
 		       && GET_CODE (XEXP (lhs, 1)) == CONST_INT)
 		{
-		  coeff0 = INTVAL (XEXP (lhs, 1)), lhs = XEXP (lhs, 0);
+		  coeff0 = pdp10_arith_const_value_v377 (XEXP (lhs, 1), mode), lhs = XEXP (lhs, 0);
 		  had_mult = 1;
 		}
 	      else if (GET_CODE (lhs) == ASHIFT
@@ -957,7 +961,7 @@ simplify_binary_operation (code, mode, op0, op1)
 	      else if (GET_CODE (rhs) == MULT
 		       && GET_CODE (XEXP (rhs, 1)) == CONST_INT)
 		{
-		  coeff1 = INTVAL (XEXP (rhs, 1)), rhs = XEXP (rhs, 0);
+		  coeff1 = pdp10_arith_const_value_v377 (XEXP (rhs, 1), mode), rhs = XEXP (rhs, 0);
 		  had_mult = 1;
 		}
 	      else if (GET_CODE (rhs) == ASHIFT
@@ -971,8 +975,18 @@ simplify_binary_operation (code, mode, op0, op1)
 
 	      if (rtx_equal_p (lhs, rhs))
 		{
-		  tem = simplify_gen_binary (MULT, mode, lhs,
-					GEN_INT (coeff0 + coeff1));
+                  unsigned HOST_WIDE_INT sum = (unsigned HOST_WIDE_INT) coeff0
+                    + (unsigned HOST_WIDE_INT) coeff1;
+                  HOST_WIDE_INT value = (HOST_WIDE_INT) sum;
+                  /* The native pair has more value bits than the host.
+                     A coefficient outside signed host precision cannot
+                     be represented by this single-host calculation. */
+                  if (TARGET_71BIT && mode == DImode
+                      && ((coeff0 < 0) == (coeff1 < 0))
+                      && ((value < 0) != (coeff0 < 0)))
+                    return 0;
+                  tem = simplify_gen_binary (MULT, mode, lhs,
+                    pdp10_arith_const_v377 (value, mode));
 		  return (GET_CODE (tem) == MULT && ! had_mult) ? 0 : tem;
 		}
 	    }
@@ -1177,7 +1191,7 @@ simplify_binary_operation (code, mode, op0, op1)
 	  /* Convert multiply by constant power of two into shift unless
 	     we are still generating RTL.  This test is a kludge.  */
 	  if (GET_CODE (trueop1) == CONST_INT
-	      && (val = exact_log2 (INTVAL (trueop1))) >= 0
+	      && (val = exact_log2 (pdp10_arith_const_value_v377 (trueop1, mode))) >= 0
 	      /* If the mode is larger than the host word size, and the
 		 uppermost bit is set, then this isn't a power of two due
 		 to implicit sign extension.  */
@@ -1280,7 +1294,7 @@ simplify_binary_operation (code, mode, op0, op1)
 	  /* Convert divide by power of two into shift (divide by 1 handled
 	     below).  */
 	  if (GET_CODE (trueop1) == CONST_INT
-	      && (arg1 = exact_log2 (INTVAL (trueop1))) > 0)
+	      && (arg1 = exact_log2 (pdp10_arith_const_value_v377 (trueop1, mode))) > 0)
 	    return gen_rtx_LSHIFTRT (mode, op0, GEN_INT (arg1));
 
 	  /* ... fall through ...  */
@@ -1331,8 +1345,9 @@ simplify_binary_operation (code, mode, op0, op1)
 	case UMOD:
 	  /* Handle modulus by power of two (mod with 1 handled below).  */
 	  if (GET_CODE (trueop1) == CONST_INT
-	      && exact_log2 (INTVAL (trueop1)) > 0)
-	    return gen_rtx_AND (mode, op0, GEN_INT (INTVAL (op1) - 1));
+	      && exact_log2 (pdp10_arith_const_value_v377 (trueop1, mode)) > 0)
+	    return gen_rtx_AND (mode, op0, pdp10_arith_const_v377
+                         (pdp10_arith_const_value_v377 (trueop1, mode) - 1, mode));
 
 	  /* ... fall through ...  */
 
