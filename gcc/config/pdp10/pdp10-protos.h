@@ -132,6 +132,7 @@ extern void	pdp10_print_operand_address PARAMS ((FILE *stream, rtx x,
 /* Miscellaneous Parameters.  */
 extern void	pdp10_register_target_pragmas PARAMS ((void *pfile));
 extern void	pdp10_machine_dependent_reorg PARAMS ((rtx first));
+extern void pdp10_elide_extensions PARAMS ((rtx first));
 
 /* Built-in Functions.  */
 extern void	pdp10_init_builtins PARAMS ((void));
@@ -146,6 +147,10 @@ extern void	pdp10_expand_builtin_va_start PARAMS ((int stdarg_p,
 extern rtx	pdp10_expand_builtin_va_arg PARAMS ((tree valist, tree type));
 
 /* Optimizations.  */
+extern int pdp10_unsigned_range_length PARAMS ((rtx offset, rtx bound,
+                                                int lt, int early, int branch));
+extern const char *pdp10_output_unsigned_range_bool PARAMS ((rtx *operands,
+                                                            int plus, int lt));
 extern const char *
 		pdp10_output_range_compare PARAMS ((rtx insn, rtx *operands,
 						    int trna));
@@ -163,6 +168,10 @@ extern const char *
 		pdp10_output_store_byte PARAMS ((rtx insn, rtx *operands));
 extern const char *
 		pdp10_output_movhi PARAMS ((rtx *operands, int sign_extend));
+extern int	pdp10_signed_qi_word_load_p PARAMS ((rtx mem));
+extern int	pdp10_loadhi_length PARAMS ((rtx mem));
+extern int	pdp10_signed_storehi_length PARAMS ((rtx mem, int store,
+						 int low_alignment));
 extern const char *
 		pdp10_output_halfword_insv PARAMS ((rtx insn, rtx *operands,
 						    int pos));
@@ -175,12 +184,18 @@ extern const char *
 		pdp10_output_extv PARAMS ((rtx insn, rtx *operands));
 extern const char *
 		pdp10_output_extv_sequence PARAMS ((rtx *operands));
+extern int pdp10_extv_length PARAMS ((rtx *operands));
 extern const char *
 		pdp10_output_extzv PARAMS ((rtx insn, rtx *operands));
 extern const char *
 		pdp10_output_extzv_sequence PARAMS ((rtx *operands));
 extern const char *
 		pdp10_output_lshiftrt_memory PARAMS ((rtx insn, rtx *operands));
+extern int pdp10_extzv_sequence_length PARAMS ((rtx *));
+extern int pdp10_ashiftrt_memory_length PARAMS ((rtx));
+extern int pdp10_nested_add_length PARAMS ((rtx *, int));
+extern const char *pdp10_output_nested_add PARAMS ((rtx *, int));
+extern int pdp10_lshiftrt_memory_length PARAMS ((rtx, rtx *));
 extern const char *
 		pdp10_output_ashiftrt_memory PARAMS ((rtx insn, rtx *operands));
 extern const char *
@@ -200,12 +215,14 @@ extern const char *
 					     int which_alternative));
 extern int	pdp10_packed_word_store_position PARAMS ((rtx mem));
 extern int	pdp10_expand_packed_word_store PARAMS ((rtx dest, rtx src));
+extern int	pdp10_expand_narrow_subreg_move PARAMS ((rtx dest, rtx src));
 extern int	pdp10_packed_parm_byte_position PARAMS ((rtx mem));
 extern int	pdp10_packed_parm_byte_signed_p PARAMS ((rtx mem));
 extern int	pdp10_expand_packed_parm_byte_load PARAMS ((rtx dst, rtx src));
 extern const char *
 		pdp10_output_movdi PARAMS ((rtx insn, rtx *operands,
 					       int which_alternative, int have_dmove));
+extern int pdp10_movdi_length PARAMS ((rtx, rtx *, int, int));
 extern int	pdp10_expand_dmove PARAMS ((rtx destination, rtx source));
 extern int	pdp10_pair_load_low_first_v14 PARAMS ((rtx, rtx));
 extern int	pdp10_expand_move_4 PARAMS ((rtx destination, rtx source));

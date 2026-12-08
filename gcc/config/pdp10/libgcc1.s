@@ -1172,6 +1172,9 @@ __udivdi3:
 	push 017,7
 	push 017,010
 	pushj 017,__p010_udivmoddi4
+; The core clears the redundant sign; public DI results are canonical.
+	tlne 1,0400000
+	 tlo 2,0400000
 	pop 017,010
 	pop 017,7
 	pop 017,6
@@ -1186,6 +1189,8 @@ __umoddi3:
 	pushj 017,__p010_udivmoddi4
 	move 1,3
 	move 2,4
+	tlne 1,0400000
+	 tlo 2,0400000
 	pop 017,010
 	pop 017,7
 	pop 017,6

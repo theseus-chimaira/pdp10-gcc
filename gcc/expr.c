@@ -11487,6 +11487,33 @@ expand_expr (exp, target, tmode, modifier)
 #endif
 
 #ifdef __PDP10_H__
+      /* QI and HI also contain exact-size integers.  A widening
+         conversion within one container mode must extend from the
+         source precision, not copy its undefined padding bits.
+         The low bits of the resulting value implement either
+         destination signedness; subsequent promotion uses its type.  */
+      if (modifier != EXPAND_INITIALIZER
+          && (mode == QImode || mode == HImode)
+          && TYPE_MODE (TREE_TYPE (TREE_OPERAND (exp, 0))) == mode
+          && INTEGRAL_TYPE_P (type)
+          && INTEGRAL_TYPE_P (TREE_TYPE (TREE_OPERAND (exp, 0)))
+          && TYPE_PRECISION (TREE_TYPE (TREE_OPERAND (exp, 0)))
+             < TYPE_PRECISION (type))
+        {
+          tree inner = TREE_TYPE (TREE_OPERAND (exp, 0));
+
+          op0 = expand_expr (TREE_OPERAND (exp, 0), NULL_RTX,
+                             VOIDmode, EXPAND_NORMAL);
+          op0 = pdp10_expr_extend_exact_integer_operand
+            (op0, TYPE_PRECISION (inner), TREE_UNSIGNED (inner));
+          if (target)
+            {
+              convert_move (target, op0, TREE_UNSIGNED (type));
+              return target;
+            }
+          return convert_to_mode (mode, op0, TREE_UNSIGNED (type));
+        }
+
       /* Exact 32-bit integers share SImode with 36-bit integers.
          Equal container modes do not make a conversion a no-op:
          narrowing or changing the sign of a narrow value changes

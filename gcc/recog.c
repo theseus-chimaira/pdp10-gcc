@@ -959,6 +959,11 @@ general_operand (op, mode)
   if (GET_MODE (op) != mode)
     return 0;
 
+#ifdef PDP10_HIGH_REG_SUBREG_P
+  if (PDP10_HIGH_REG_SUBREG_P (op))
+    return 0;
+#endif
+
   if (code == SUBREG)
     {
 #ifdef INSN_SCHEDULING
@@ -1048,6 +1053,11 @@ register_operand (op, mode)
 {
   if (GET_MODE (op) != mode && mode != VOIDmode)
     return 0;
+
+#ifdef PDP10_HIGH_REG_SUBREG_P
+  if (PDP10_HIGH_REG_SUBREG_P (op))
+    return 0;
+#endif
 
   if (GET_CODE (op) == SUBREG)
     {
@@ -1226,6 +1236,11 @@ nonmemory_operand (op, mode)
 
   if (GET_MODE (op) != mode && mode != VOIDmode)
     return 0;
+
+#ifdef PDP10_HIGH_REG_SUBREG_P
+  if (PDP10_HIGH_REG_SUBREG_P (op))
+    return 0;
+#endif
 
   if (GET_CODE (op) == SUBREG)
     {

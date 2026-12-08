@@ -1196,6 +1196,14 @@ gen_lowpart (mode, x)
 
       if (GET_MODE_SIZE (mode) < UNITS_PER_WORD)
         {
+          /* A narrow MEM can already carry a byte/halfword selector.
+             Its low part is relative to that selected value, not to
+             the containing physical word.  Load in the original mode
+             before selecting the register low part.  This also keeps
+             a volatile access in its original mode.  */
+          if (GET_MODE_SIZE (GET_MODE (x)) < UNITS_PER_WORD)
+            return gen_lowpart (mode, force_reg (GET_MODE (x), x));
+
           /* PDP-10 addresses memory in words.  For a subword of a
              multiword object, select its containing physical word
              before constructing the bit-field extraction.  Passing
@@ -1213,7 +1221,7 @@ gen_lowpart (mode, x)
             (mode, gen_rtx_ZERO_EXTRACT (word_mode, x,
                                          GEN_INT (GET_MODE_BITSIZE (mode)),
                                          GEN_INT (offset * BITS_PER_UNIT)),
-             0);
+             subreg_lowpart_offset (mode, word_mode));
         }
       else
 	return adjust_address (x, mode,
@@ -1936,6 +1944,7 @@ change_address_1 (memref1, mode, addr, validate)
 {
   rtx memref = memref1;
   rtx new;
+  enum machine_mode address_mode;
 
   /* PDP-10: dig out the MEM.  */
   if (GET_CODE (memref1) == SUBREG
@@ -1949,15 +1958,19 @@ change_address_1 (memref1, mode, addr, validate)
   if (addr == 0)
     addr = XEXP (memref, 0);
 
+  address_mode = (memref != memref1
+                  && GET_MODE_SIZE (mode) < UNITS_PER_WORD)
+                 ? SImode : mode;
+
   if (validate)
     {
       if (reload_in_progress || reload_completed)
 	{
-	  if (! memory_address_p (mode, addr))
+	  if (! memory_address_p (address_mode, addr))
 	    abort ();
 	}
       else
-	addr = memory_address (mode, addr);
+	addr = memory_address (address_mode, addr);
     }
 
   if (rtx_equal_p (addr, XEXP (memref1, 0)) && mode == GET_MODE (memref1))
@@ -2135,8 +2148,16 @@ offset_address (memref, offset, pow2)
      rtx offset;
      HOST_WIDE_INT pow2;
 {
-  rtx new, addr = XEXP (memref, 0);
+  rtx new, addr, base = memref;
   rtx mem;
+
+  /* A packed field is a SUBREG of a right-justified extraction.
+     Its operand is a value, not an address.  Offset the underlying
+     physical word and retain the field wrapper.  */
+  if (GET_CODE (base) == SUBREG
+      && GET_CODE (SUBREG_REG (base)) == ZERO_EXTRACT)
+    base = XEXP (SUBREG_REG (base), 0);
+  addr = XEXP (base, 0);
 
 #ifdef __PDP10_H__
   /* PDP-10 offsets are in words, not memory units.  */
@@ -2152,7 +2173,7 @@ offset_address (memref, offset, pow2)
      being able to recognize the magic around pic_offset_table_rtx.
      This stuff is fragile, and is yet another example of why it is
      bad to expose PIC machinery too early.  */
-  if (! memory_address_p (GET_MODE (memref), new)
+  if (! memory_address_p (GET_MODE (base), new)
       && GET_CODE (addr) == PLUS
       && XEXP (addr, 0) == pic_offset_table_rtx)
     {
@@ -2160,7 +2181,7 @@ offset_address (memref, offset, pow2)
       new = simplify_gen_binary (PLUS, Pmode, addr, offset);
     }
 
-  update_temp_slot_address (XEXP (memref, 0), new);
+  update_temp_slot_address (XEXP (base, 0), new);
   new = change_address_1 (memref, VOIDmode, new, 1);
 
   /* Update the alignment to reflect the offset.  Reset the offset, which
@@ -2175,7 +2196,7 @@ offset_address (memref, offset, pow2)
     = get_mem_attrs (MEM_ALIAS_SET (memref), MEM_EXPR (memref), 0, 0,
 		     MIN (MEM_ALIGN (memref),
 			  (unsigned HOST_WIDE_INT) pow2 * BITS_PER_UNIT),
-		     GET_MODE (new));
+		     GET_MODE (mem));
   return new;
 }
   
@@ -2191,7 +2212,11 @@ replace_equiv_address (memref, addr)
 {
   /* change_address_1 copies the memory attribute structure without change
      and that's exactly what we want here.  */
-  update_temp_slot_address (XEXP (memref, 0), addr);
+  rtx base = memref;
+  if (GET_CODE (base) == SUBREG
+      && GET_CODE (SUBREG_REG (base)) == ZERO_EXTRACT)
+    base = XEXP (SUBREG_REG (base), 0);
+  update_temp_slot_address (XEXP (base, 0), addr);
   return change_address_1 (memref, VOIDmode, addr, 1);
 }
 

@@ -514,6 +514,23 @@ extern char *pdp10_char_bytesize_arg;
 #define REAL_BITS_PER_UNIT 36
 #define REAL_UNITS_PER_WORD 1
 
+/* A narrow accumulator mode denotes the low bits of the physical word.
+   An upper or middle field of an SI register is not a register alias.
+   Keep the byte position until it is lowered to a bit-field operation. */
+#define PDP10_INTRAWORD_SUBREG_P(OUTER, INNER, BYTE) \
+  (((INNER) == HImode && (OUTER) == QImode && (BYTE) == 0) \
+   || (((INNER) == SImode || (INNER) == DImode) \
+       && (BYTE) < GET_MODE_SIZE (INNER) \
+       && (((OUTER) == HImode && (BYTE) % UNITS_PER_WORD == 0) \
+           || ((OUTER) == QImode \
+               && (BYTE) % UNITS_PER_WORD < 3))))
+
+#define PDP10_HIGH_REG_SUBREG_P(X) \
+  (GET_CODE (X) == SUBREG && REG_P (SUBREG_REG (X)) \
+   && PDP10_INTRAWORD_SUBREG_P (GET_MODE (X), \
+                               GET_MODE (SUBREG_REG (X)), SUBREG_BYTE (X)))
+
+
 /* The generic COMPONENT_REF expander can sometimes treat a small field as
    an ordinary narrow MEM reference when MEM_ALIGN says the containing word is
    aligned enough.  On the PDP-10, addressable C bytes are packed inside a
@@ -2358,6 +2375,10 @@ pdp10_asm_output_opcode (FILE *stream, const char *ptr)
    a C statement to act on the code starting at INSN.  */
 #define MACHINE_DEPENDENT_REORG(FIRST) \
   pdp10_machine_dependent_reorg (FIRST)
+
+/* Remove proven physical register no-ops after the final RTL splits. */
+#define MACHINE_DEPENDENT_PRE_SHORTEN_BRANCHES(FIRST) \
+  pdp10_elide_extensions (FIRST)
 
 /* Define this to the largest integer machine mode which can be used
    for operations other than load, store and copy operations.  */

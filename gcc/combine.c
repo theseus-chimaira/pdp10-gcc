@@ -6022,6 +6022,19 @@ make_extraction (mode, inner, pos, pos_rtx, len,
 
   inner_mode = GET_MODE (inner);
 
+  /* PDP-10 subword MEM addresses can contain a byte selector.
+     An extraction from part of the selected value cannot be
+     represented by a smaller MEM at the same address, or by
+     a physical word extraction using the logical bit position.
+     Retain the original load and extract from its register.
+     Whole-value extensions still use their original MEM mode.  */
+  if (REAL_BITS_PER_UNIT == BITS_PER_WORD
+      && GET_CODE (inner) == MEM
+      && GET_MODE_SIZE (inner_mode) < UNITS_PER_WORD
+      && (spans_byte || pos_rtx != 0
+          || pos != 0 || len != GET_MODE_BITSIZE (inner_mode)))
+    return 0;
+
   if (pos_rtx && GET_CODE (pos_rtx) == CONST_INT)
     pos = INTVAL (pos_rtx), pos_rtx = 0;
 

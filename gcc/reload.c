@@ -5752,8 +5752,25 @@ find_reloads_subreg_address (x, force_replace, opnum, type,
 	      unsigned outer_size = GET_MODE_SIZE (GET_MODE (x));
 	      unsigned inner_size = GET_MODE_SIZE (GET_MODE (SUBREG_REG (x)));
 
-	      XEXP (tem, 0) = plus_constant (XEXP (tem, 0), offset);
-	      PUT_MODE (tem, GET_MODE (x));
+	#if REAL_BITS_PER_UNIT == 36
+              /* SUBREG_BYTE counts C bytes, not physical addresses.
+                 Keep a narrow physical field attached to its word
+                 storage until the target's post-reload field lowering.
+                 Native narrow MEMs have a different pointer layout. */
+              int word_field = (GET_MODE (tem) == SImode
+                                || GET_MODE (tem) == DImode)
+                               && (GET_MODE (x) == QImode
+                                   || GET_MODE (x) == HImode);
+
+              if (!word_field)
+                {
+                  tem = adjust_address_nv (tem, GET_MODE (x),
+                                           offset / UNITS_PER_WORD);
+                }
+#else
+              XEXP (tem, 0) = plus_constant (XEXP (tem, 0), offset);
+              PUT_MODE (tem, GET_MODE (x));
+#endif
 
 	      /* If this was a paradoxical subreg that we replaced, the
 		 resulting memory must be sufficiently aligned to allow
@@ -5790,7 +5807,12 @@ find_reloads_subreg_address (x, force_replace, opnum, type,
 		PUT_MODE (emit_insn_before (gen_rtx_USE (VOIDmode,
 							 SUBREG_REG (x)),
 					    insn), QImode);
-	      x = tem;
+#if REAL_BITS_PER_UNIT == 36
+              x = word_field ? gen_rtx_SUBREG (GET_MODE (x), tem, offset)
+                             : tem;
+#else
+              x = tem;
+#endif
 	    }
 	}
     }

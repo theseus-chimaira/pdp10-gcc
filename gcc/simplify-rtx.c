@@ -2384,9 +2384,10 @@ simplify_subreg (outermode, op, innermode, byte)
       int final_offset = byte + SUBREG_BYTE (op);
       rtx new;
 
-      if (outermode == innermostmode
-	  && byte == 0 && SUBREG_BYTE (op) == 0)
-	return SUBREG_REG (op);
+      /* Do not fold a highpart narrowing followed by a paradoxical
+         widening back to the original register.  The byte-zero
+         shortcut loses defined low bits on big-endian targets.
+         Let the offset calculation below establish equivalence.  */
 
       /* The SUBREG_BYTE represents offset, as if the value were stored
 	 in memory.  Irritating exception is paradoxical subreg, where
@@ -2446,6 +2447,13 @@ simplify_subreg (outermode, op, innermode, byte)
 	return new;
       return gen_rtx_SUBREG (outermode, SUBREG_REG (op), final_offset);
     }
+
+#ifdef PDP10_INTRAWORD_SUBREG_P
+  /* A physical accumulator does not have separately addressable
+     high narrow registers.  Do not discard the field position. */
+  if (REG_P (op) && PDP10_INTRAWORD_SUBREG_P (outermode, innermode, byte))
+    return NULL_RTX;
+#endif
 
   /* SUBREG of a hard register => just change the register number
      and/or mode.  If the hard register is not valid in that mode,
@@ -2512,16 +2520,26 @@ simplify_subreg (outermode, op, innermode, byte)
     {
       if (GET_MODE_SIZE (outermode) < UNITS_PER_WORD)
 	{
-	  /* PDP-10 can't address data smaller than a word, so handle
-	     this like a bit field.  */
-	  rtx extr
-	    = gen_rtx_ZERO_EXTRACT (word_mode,
-				    adjust_address_nv (op,
-						       word_mode,
-						       0),
-				    GEN_INT (GET_MODE_BITSIZE (outermode)),
-				    GEN_INT (BITS_PER_UNIT * byte));
-	  return gen_rtx_SUBREG (outermode, extr, 0);
+	  rtx extr;
+
+	  /* A narrow MEM selects a logical byte or halfword through its
+	     address.  Recasting it as MEM:SI loses that selector; BYTE
+	     is relative to the selected value, not the physical word.
+	     Keep the original load unless the inner object is a word
+	     or larger.  */
+	  if (GET_MODE_SIZE (innermode) < UNITS_PER_WORD)
+	    return 0;
+
+	  /* Select the physical word first, then its intra-word field.
+             ZERO_EXTRACT is right justified; the resulting narrow
+             view must be its lowpart, not its highpart.  */
+          extr = gen_rtx_ZERO_EXTRACT
+            (word_mode, adjust_address_nv (op, word_mode,
+                                           byte / UNITS_PER_WORD),
+             GEN_INT (GET_MODE_BITSIZE (outermode)),
+             GEN_INT (BITS_PER_UNIT * (byte % UNITS_PER_WORD)));
+          return gen_rtx_SUBREG
+            (outermode, extr, subreg_lowpart_offset (outermode, word_mode));
 	}
       else
 	return adjust_address_nv (op, outermode, byte / UNITS_PER_WORD);

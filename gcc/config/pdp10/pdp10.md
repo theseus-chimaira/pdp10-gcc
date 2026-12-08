@@ -645,8 +645,10 @@
 	(unspec:SI [(subreg:SI (match_operand:QI 1 "memory_operand" "m") 0)
 		    (match_operand 2 "const_int_operand" "")]
 		   UNSPEC_SIGN_EXTEND))]
-  "pdp10_scalar_mem_p (operands[1]) && INTVAL (operands[2]) >= 18"
-  "move %0,%W1\;lsh %0,033\;ash %0,-033"
+  "pdp10_scalar_mem_p (operands[1])
+   && INTVAL (operands[2]) >= BITS_PER_WORD - BITS_PER_UNIT
+   && INTVAL (operands[2]) < BITS_PER_WORD"
+  "move %0,%W1\;lsh %0,%2\;ash %0,%N2"
   [(set_attr "length" "3")])
 
 ;; Load scalar unsigned chars using MOVE.
@@ -671,8 +673,10 @@
 	(unspec:SI [(subreg:SI (match_operand:QI 1 "memory_operand" "m") 0)
 		    (match_operand 2 "const_int_operand" "")]
 		   UNSPEC_ZERO_EXTEND))]
-  "pdp10_scalar_mem_p (operands[1])"
-  "move %0,%W1\;andi %0,0777"
+  "pdp10_scalar_mem_p (operands[1])
+   && INTVAL (operands[2]) >= BITS_PER_WORD - BITS_PER_UNIT
+   && INTVAL (operands[2]) < BITS_PER_WORD"
+  "move %0,%W1\;andi %0,%M2"
   [(set_attr "length" "2")])
 
 ;; Store scalar chars using MOVEM.
@@ -831,15 +835,10 @@
 		       (const_int SIGNBIT))
 	       (match_operand:SI 2 "const_int_operand" "")))]
   ""
-  {
-    HOST_WIDE_INT sign = (HOST_WIDE_INT)1 << 35;
-    operands[2] = gen_int_mode (INTVAL (operands[2]) ^ sign, SImode);
-    if (INTVAL (operands[2]) & ~(HOST_WIDE_INT)0777777)
-      return "skipl %0,%1\;%_caml %0,[%2]\;%_%_trna\;%_%_%_tdza %0,%0\;%_%_%_%_movei %0,1";
-    else
-      return "skipl %0,%1\;%_cail %0,%2\;%_%_trna\;%_%_%_tdza %0,%0\;%_%_%_%_movei %0,1";
-  }
-  [(set_attr "length" "5")])
+  "*return pdp10_output_unsigned_range_bool (operands, 0, 0);"
+  [(set (attr "length")
+        (symbol_ref "pdp10_unsigned_range_length (NULL_RTX, operands[2], 0, 0, 0)"))])
+
 
 (define_insn "*sgeu_plus"
   [(set (match_operand:SI 0 "register_operand" "=&r")
@@ -848,28 +847,10 @@
 		       (const_int SIGNBIT))
 	       (match_operand:SI 3 "const_int_operand" "")))]
   ""
-  {
-    HOST_WIDE_INT sign = (HOST_WIDE_INT)1 << 35;
-    HOST_WIDE_INT op2 = INTVAL (operands[2]);
+  "*return pdp10_output_unsigned_range_bool (operands, 1, 0);"
+  [(set (attr "length")
+        (symbol_ref "pdp10_unsigned_range_length (operands[2], operands[3], 0, 1, 0)"))])
 
-    output_asm_insn ("movei %0,0", operands);
-
-    operands[2] = gen_int_mode (-op2, SImode);
-    if (INTVAL (operands[2]) & ~(HOST_WIDE_INT)0777777)
-      output_asm_insn ("caml %1,[%2]", operands);
-    else
-      output_asm_insn ("cail %1,%2", operands);
-          
-    operands[3] = gen_int_mode ((INTVAL (operands[3]) ^ sign)
-				- op2, SImode);
-    if (INTVAL (operands[3]) & ~(HOST_WIDE_INT)0777777)
-      output_asm_insn ("%_caml %1,[%3]", operands);
-    else
-      output_asm_insn ("%_cail %1,%3", operands);
-
-    return "%_%_movei %0,1";
-  }
-  [(set_attr "length" "5")])
 
 (define_insn "*cbranchgeu"
   [(set (pc)
@@ -889,7 +870,9 @@
     ops[4] = operands[2];
     return pdp10_output_range_compare (insn, ops, 0);
   }
-  [(set_attr "length" "3")])
+  [(set (attr "length")
+        (symbol_ref "pdp10_unsigned_range_length (NULL_RTX, operands[1], 0, 0, 1)"))])
+
 
 (define_insn "*cbranchgeu_mem"
   [(set (pc)
@@ -910,7 +893,9 @@
     ops[4] = operands[2];
     return pdp10_output_range_compare (insn, ops, 0);
   }
-  [(set_attr "length" "4")])
+  [(set (attr "length")
+        (symbol_ref "pdp10_unsigned_range_length (NULL_RTX, operands[1], 0, 0, 1)"))])
+
 
 (define_insn "*cbranchgeu_plus"
   [(set (pc)
@@ -931,7 +916,9 @@
     ops[4] = operands[3];
     return pdp10_output_range_compare (insn, ops, 0);
   }
-  [(set_attr "length" "3")])
+  [(set (attr "length")
+        (symbol_ref "pdp10_unsigned_range_length (operands[1], operands[2], 0, 0, 1)"))])
+
 
 (define_insn "*sltu"
   [(set (match_operand:SI 0 "register_operand" "=x")
@@ -939,15 +926,10 @@
 		       (const_int SIGNBIT))
 	       (match_operand:SI 2 "const_int_operand" "")))]
   ""
-  {
-    HOST_WIDE_INT sign = (HOST_WIDE_INT)1 << 35;
-    operands[2] = gen_int_mode (INTVAL (operands[2]) ^ sign, SImode);
-    if (INTVAL (operands[2]) & ~(HOST_WIDE_INT)0777777)
-      return "skipl %0,%1\;%_caml %0,[%2]\;%_%_tdza %0,%0\;%_%_%_movei %0,1";
-    else
-      return "skipl %0,%1\;%_cail %0,%2\;%_%_tdza %0,%0\;%_%_%_movei %0,1";
-  }
-  [(set_attr "length" "4")])
+  "*return pdp10_output_unsigned_range_bool (operands, 0, 1);"
+  [(set (attr "length")
+        (symbol_ref "pdp10_unsigned_range_length (NULL_RTX, operands[2], 1, 0, 0)"))])
+
 
 (define_insn "*sltu_plus"
   [(set (match_operand:SI 0 "register_operand" "=x")
@@ -956,26 +938,10 @@
 		       (const_int SIGNBIT))
 	       (match_operand:SI 3 "const_int_operand" "")))]
   ""
-  {
-    HOST_WIDE_INT sign = (HOST_WIDE_INT)1 << 35;
-    HOST_WIDE_INT op2 = INTVAL (operands[2]);
+  "*return pdp10_output_unsigned_range_bool (operands, 1, 1);"
+  [(set (attr "length")
+        (symbol_ref "pdp10_unsigned_range_length (operands[2], operands[3], 1, 0, 0)"))])
 
-    operands[2] = gen_int_mode (-op2, SImode);
-    if (INTVAL (operands[2]) & ~(HOST_WIDE_INT)0777777)
-      output_asm_insn ("caml %1,[%2]", operands);
-    else
-      output_asm_insn ("cail %1,%2", operands);
-
-    operands[3] = gen_int_mode ((INTVAL (operands[3]) ^ sign)
-				- op2, SImode);
-    if (INTVAL (operands[3]) & ~(HOST_WIDE_INT)0777777)
-      output_asm_insn ("%_caml %1,[%3]", operands);
-    else
-      output_asm_insn ("%_cail %1,%3", operands);
-
-    return "%_%_tdza %0,%0\;%_%_%_movei %0,1";
-  }
-  [(set_attr "length" "4")])
 
 (define_insn "*cbranchltu"
   [(set (pc)
@@ -995,7 +961,9 @@
     ops[4] = operands[2];
     return pdp10_output_range_compare (insn, ops, 1);
   }
-  [(set_attr "length" "4")])
+  [(set (attr "length")
+        (symbol_ref "pdp10_unsigned_range_length (NULL_RTX, operands[1], 1, 0, 1)"))])
+
 
 (define_insn "*cbranchltu_mem"
   [(set (pc)
@@ -1016,7 +984,9 @@
     ops[4] = operands[2];
     return pdp10_output_range_compare (insn, ops, 1);
   }
-  [(set_attr "length" "4")])
+  [(set (attr "length")
+        (symbol_ref "pdp10_unsigned_range_length (NULL_RTX, operands[1], 1, 0, 1)"))])
+
 
 (define_insn "*cbranchltu_plus"
   [(set (pc)
@@ -1037,7 +1007,9 @@
     ops[4] = operands[3];
     return pdp10_output_range_compare (insn, ops, 1);
   }
-  [(set_attr "length" "4")])
+  [(set (attr "length")
+        (symbol_ref "pdp10_unsigned_range_length (operands[1], operands[2], 1, 0, 1)"))])
+
 
 (define_insn ""
   [(set (match_operand:SI 0 "register_operand" "=r")
@@ -1049,11 +1021,7 @@
     return pdp10_output_lshiftrt_memory (insn, operands);
   }
   [(set (attr "length")
-	(if_then_else
-	 (and (ne (symbol_ref "TARGET_LARGE") (const_int 0))
-	      (match_operand:SI 1 "pdp10_constaddr_memory_operand" ""))
-	 (const_int 1)
-	 (const_int 2)))])
+        (symbol_ref "pdp10_lshiftrt_memory_length (insn, operands)"))])
 
 (define_insn ""
   [(set (match_operand:SI 0 "memory_operand" "=m")
@@ -1146,8 +1114,11 @@
   [(set (match_operand:QI 0 "nonimmediate_operand" "")
         (match_operand:QI 1 "general_operand" ""))]
   ""
-  "if (GET_CODE (operands[0]) == SUBREG
-       && GET_CODE (SUBREG_REG (operands[0])) == ZERO_EXTRACT)
+  "if (pdp10_expand_narrow_subreg_move (operands[0], operands[1]))
+     DONE;
+   if (GET_CODE (operands[0]) == SUBREG
+       && GET_CODE (SUBREG_REG (operands[0])) == ZERO_EXTRACT
+       && subreg_lowpart_p (operands[0]))
      {
        rtx insv = SUBREG_REG (operands[0]);
        rtx val = operands[1];
@@ -1169,12 +1140,14 @@
 	   && GET_CODE (XEXP (val, 0)) == SUBREG
 	   && GET_MODE (XEXP (val, 0)) == QImode
 	   && GET_CODE (SUBREG_REG (XEXP (val, 0))) == REG
-	   && GET_MODE (SUBREG_REG (XEXP (val, 0))) == SImode)
+	   && GET_MODE (SUBREG_REG (XEXP (val, 0))) == SImode
+	   && subreg_lowpart_p (XEXP (val, 0)))
 	 val = SUBREG_REG (XEXP (val, 0));
        else if (GET_CODE (val) == SUBREG
 		&& GET_MODE (val) == QImode
 		&& GET_CODE (SUBREG_REG (val)) == REG
-		&& GET_MODE (SUBREG_REG (val)) == SImode)
+		&& GET_MODE (SUBREG_REG (val)) == SImode
+	   && subreg_lowpart_p (val))
 	 val = SUBREG_REG (val);
        else
 	 val = convert_to_mode (SImode, val, 1);
@@ -1195,7 +1168,10 @@
 	 {
 	   rtx temp = gen_reg_rtx (SImode);
 	   emit_move_insn (temp, SUBREG_REG (operands[1]));
-	   operands[1] = gen_rtx_SUBREG (QImode, temp, 3);
+	   emit_move_insn (operands[0],
+                         gen_rtx_SUBREG (QImode, temp,
+                                         SUBREG_BYTE (operands[1])));
+           DONE;
 	 }
        else if (GET_CODE (operands[1]) == CONST_INT)
    	 {
@@ -1248,9 +1224,7 @@
        register-held byte pointer has its own P/S selector; skipping
        LDB for such a QImode load reads the wrong signed byte on KS10.
        Preserve the fast path for known scalar or static addresses.  */
-    if ((pdp10_scalar_mem_p (operands[1])
-	 || CONSTANT_ADDRESS_P (XEXP (operands[1], 0)))
-	&& pdp10_pointer_alignment (XEXP (operands[1], 0)) >= UNITS_PER_WORD)
+    if (pdp10_signed_qi_word_load_p (operands[1]))
       {
 	rtx ops[4];
 	int offset = pdp10_pointer_offset (XEXP (operands[1], 0));
@@ -1279,7 +1253,8 @@
 	  return "ldb %0,%1\;trne %0,0400\;%_orcmi %0,0777";
       }
   }
-  [(set_attr "length" "3")
+  [(set (attr "length")
+        (symbol_ref "pdp10_signed_qi_word_load_p (operands[1]) ? 2 : 3"))
    (set_attr "reorg_type" "none,ldb")])
 
 (define_insn "*LDBqi"
@@ -1315,7 +1290,9 @@
   [(set (match_operand:HI 0 "nonimmediate_operand" "")
         (match_operand:HI 1 "general_operand" ""))]
   ""
-  "if (no_new_pseudos)
+  "if (pdp10_expand_narrow_subreg_move (operands[0], operands[1]))
+     DONE;
+   if (no_new_pseudos)
      {
        if (REG_P (operands[0]) && GET_CODE (operands[1]) == CONST_INT)
          operands[0] = gen_rtx_REG (SImode, REGNO (operands[0]));
@@ -1323,20 +1300,15 @@
    else
      {
        if (GET_CODE (operands[0]) == SUBREG
-	   && GET_CODE (SUBREG_REG (operands[0])) == ZERO_EXTRACT)
+	   && GET_CODE (SUBREG_REG (operands[0])) == ZERO_EXTRACT
+       && subreg_lowpart_p (operands[0]))
 	 {
-	   if (GET_CODE (XEXP (SUBREG_REG (operands[0]), 0)) == MEM
-	       && SUBREG_BYTE (operands[0]) == 2
-	       && GET_CODE (XEXP (SUBREG_REG (operands[0]), 1)) == CONST_INT
-	       && INTVAL (XEXP (SUBREG_REG (operands[0]), 1)) == 18
-	       && GET_CODE (XEXP (SUBREG_REG (operands[0]), 2)) == CONST_INT
-	       && INTVAL (XEXP (SUBREG_REG (operands[0]), 2)) == 18
-	       && pdp10_scalar_mem_p (XEXP (SUBREG_REG (operands[0]), 0)))
-	     emit_move_insn (XEXP (SUBREG_REG (operands[0]), 0),
-			     convert_to_mode (SImode, operands[1], 1));
-	   else
-	     emit_move_insn (SUBREG_REG (operands[0]),
-			     convert_to_mode (SImode, operands[1], 1));
+           /* A scalar memory flag does not establish that the upper
+              half is padding.  Preserve the neighboring bits of every
+              explicit field destination, including full-word scalars
+              and subwords of a double-word value.  */
+           emit_move_insn (SUBREG_REG (operands[0]),
+                           convert_to_mode (SImode, operands[1], 1));
 	   DONE;
 	 }
        else if (GET_CODE (operands[1]) == SUBREG
@@ -1344,7 +1316,10 @@
 	 {
 	   rtx temp = gen_reg_rtx (SImode);
 	   emit_move_insn (temp, XEXP (operands[1], 0));
-	   operands[1] = gen_rtx_SUBREG (HImode, temp, 2);
+	   emit_move_insn (operands[0],
+                         gen_rtx_SUBREG (HImode, temp,
+                                         SUBREG_BYTE (operands[1])));
+           DONE;
 	 }
        else if (GET_CODE (operands[1]) == CONST_INT)
    	 {
@@ -1469,15 +1444,8 @@
 		(const_int RIGHT_HALF)))]
   ""
   {
-    if (REG_P (operands[0]) && REG_P (operands[1])
-	&& REGNO (operands[0]) == REGNO (operands[1])
-	&& zero_extended_p (operands[0], 18, insn))
-      return "";
-    else
-      {
-        const char *insn[] = { "hrrz %0,%W1", "hrrzm %1,%W0" };
-	return insn[which_alternative];
-      }
+    const char *insn[] = { "hrrz %0,%W1", "hrrzm %1,%W0" };
+    return insn[which_alternative];
   })
 
 (define_insn "*HRRO"
@@ -1604,7 +1572,8 @@
       return "andi %0,%2";
     return "move %0,%1\;andi %0,%2";
   }
-  [(set_attr "length" "2")])
+  [(set (attr "length")
+        (symbol_ref "REGNO (operands[0]) == REGNO (operands[1]) ? 1 : 2"))])
 
 (define_insn "*native_qi_reg_store"
   [(set (match_operand:QI 0 "register_operand" "=r")
@@ -1618,7 +1587,8 @@
       return "andi %0,%2";
     return "move %0,%1\;andi %0,%2";
   }
-  [(set_attr "length" "2")])
+  [(set (attr "length")
+        (symbol_ref "REGNO (operands[0]) == REGNO (operands[1]) ? 1 : 2"))])
 
 (define_insn "*native_hi_reg_load"
   [(set (match_operand:SI 0 "register_operand" "=r")
@@ -1632,7 +1602,8 @@
       return "andi %0,%2";
     return "move %0,%1\;andi %0,%2";
   }
-  [(set_attr "length" "2")])
+  [(set (attr "length")
+        (symbol_ref "REGNO (operands[0]) == REGNO (operands[1]) ? 1 : 2"))])
 
 (define_insn "*native_hi_reg_store"
   [(set (match_operand:HI 0 "register_operand" "=r")
@@ -1646,26 +1617,33 @@
       return "andi %0,%2";
     return "move %0,%1\;andi %0,%2";
   }
-  [(set_attr "length" "2")])
+  [(set (attr "length")
+        (symbol_ref "REGNO (operands[0]) == REGNO (operands[1]) ? 1 : 2"))])
 
 (define_insn "*loadhi"
   [(set (match_operand:HI 0 "register_operand" "=r")
         (match_operand:HI 1 "memory_operand" "m>"))]
   ""
-  "*return pdp10_output_movhi (operands, 0);")
+  "*return pdp10_output_movhi (operands, 0);"
+  [(set (attr "length")
+        (symbol_ref "pdp10_loadhi_length (operands[1])"))])
 
 (define_insn "*zloadhi"
   [(set (match_operand:SI 0 "register_operand" "=r")
         (zero_extend:SI (match_operand:HI 1 "memory_operand" "m>")))]
   ""
-  "*return pdp10_output_movhi (operands, 0);")
+  "*return pdp10_output_movhi (operands, 0);"
+  [(set (attr "length")
+        (symbol_ref "pdp10_loadhi_length (operands[1])"))])
 
 (define_insn "*sloadhi_1"
   [(set (match_operand:SI 0 "register_operand" "=r")
         (sign_extend:SI
 	 (match_operand:HI 1 "pdp10_maybe_volatile_memory_operand" "m")))]
   "pdp10_pointer_alignment (XEXP (operands[1], 0)) >= UNITS_PER_WORD"
-  "*return pdp10_output_movhi (operands, 1);")
+  "*return pdp10_output_movhi (operands, 1);"
+  [(set (attr "length")
+        (symbol_ref "pdp10_signed_storehi_length (operands[1], 0, 0)"))])
 
 (define_insn "*sloadhi_2"
   [(set (match_operand:SI 0 "register_operand" "=r")
@@ -1676,13 +1654,16 @@
     output_asm_insn (pdp10_output_movhi (operands, 0), operands);
     return "hrre %0,%0";
   }
-  [(set_attr "length" "2")])
+  [(set (attr "length")
+        (symbol_ref "pdp10_signed_storehi_length (operands[1], 0, 1)"))])
 
 (define_insn "storehi"
   [(set (match_operand:HI 0 "memory_operand" "=m>")
 	(match_operand:HI 1 "register_operand" "r"))]
   ""
-  "*return pdp10_output_movhi (operands, 0);")
+  "*return pdp10_output_movhi (operands, 0);"
+  [(set (attr "length")
+        (symbol_ref "pdp10_signed_storehi_length (operands[0], 1, 0)"))])
 
 (define_insn "*zstorehi"
   [(set (match_operand:SI 0 "memory_operand" "=m")
@@ -1717,7 +1698,7 @@
 			 (match_operand:SI 3 "const_int_operand" "")))]
   "!TARGET_XKL2"
   "*return pdp10_output_extv_sequence (operands);"
-  [(set_attr "length" "3")])
+  [(set (attr "length") (symbol_ref "pdp10_extv_length (operands)"))])
 
 (define_insn "*extv_mem"
   [(set (match_operand:SI 0 "register_operand" "=r")
@@ -1726,7 +1707,7 @@
 			 (match_operand:SI 3 "const_int_operand" "")))]
   "!TARGET_XKL2"
   "*return pdp10_output_extv_sequence (operands);"
-  [(set_attr "length" "3")])
+  [(set (attr "length") (symbol_ref "pdp10_extv_length (operands)"))])
 
 (define_insn "*extv_memsi"
   [(set (match_operand:SI 0 "register_operand" "=r")
@@ -1735,7 +1716,7 @@
 			 (match_operand:SI 3 "const_int_operand" "")))]
   "!TARGET_XKL2"
   "*return pdp10_output_extv_sequence (operands);"
-  [(set_attr "length" "3")])
+  [(set (attr "length") (symbol_ref "pdp10_extv_length (operands)"))])
 
 (define_insn "*LDBE_reg"
   [(set (match_operand:SI 0 "register_operand" "=r")
@@ -1779,7 +1760,8 @@
 			 (match_operand:SI 3 "const_int_operand" "")))]
   "INTVAL (operands[2]) == 16 || INTVAL (operands[3]) == 0"
   "*return pdp10_output_extzv_sequence (operands);"
-  [(set_attr "length" "3")])
+  [(set (attr "length")
+        (symbol_ref "pdp10_extzv_sequence_length (operands)"))])
 
 ;; A scalar slot occupies a word, but a narrow store may preserve its
 ;; unused bits (DPB or HRRM).  An explicit zero_extract must therefore
@@ -1825,7 +1807,8 @@
 ;	       && INTVAL (XEXP (XEXP (operands[1], 0), 1))
 ;		  % UNITS_PER_WORD == 0)))"
   "*return pdp10_output_extzv_sequence (operands);"
-  [(set_attr "length" "3")])
+  [(set (attr "length")
+        (symbol_ref "pdp10_extzv_sequence_length (operands)"))])
 
 (define_insn "*extzv_mem_sequence"
   [(set (match_operand:SI 0 "register_operand" "=r")
@@ -1841,7 +1824,8 @@
 	       && INTVAL (XEXP (XEXP (operands[1], 0), 1))
 		  % UNITS_PER_WORD == 0)))"
   "*return pdp10_output_extzv_sequence (operands);"
-  [(set_attr "length" "3")])
+  [(set (attr "length")
+        (symbol_ref "pdp10_extzv_sequence_length (operands)"))])
 
 (define_insn "*extzv_reg"
   [(set (match_operand:SI 0 "register_operand" "=r")
@@ -1907,7 +1891,7 @@
   ""
   {
     output_asm_insn ("move %1,%2", operands);
-    return pdp10_output_store_byte (insn, operands);
+    return "dpb %1,[POINT 8,%W0,7]";
   }
   [(set_attr "length" "2")])
 
@@ -1949,7 +1933,9 @@
 			 (match_operand:SI 2 "const_int_operand" ""))
 	(match_operand:SI 3 "register_operand" "r"))]
   ""
-  "*return pdp10_output_insv (insn, operands);")
+  "*return pdp10_output_insv (insn, operands);"
+  [(set (attr "length")
+        (symbol_ref "INTVAL (operands[1]) == 36 && REG_P (operands[0]) && REG_P (operands[3]) && REGNO (operands[0]) == REGNO (operands[3]) ? 0 : 1"))])
 
 (define_insn "*insv_mem"
   [(set (zero_extract:SI (match_operand:QI 0 "memory_operand" "+m")
@@ -2159,7 +2145,8 @@
       case 3: return "movei %0,%a2\;hrli %0,%a1";
       default: abort ();
       }
-  })
+  }
+  [(set_attr "length" "2")])
 
 (define_insn "*MOVEI_const_plus_reg"
   [(set (match_operand:SI 0 "register_operand" "=r")
@@ -2256,7 +2243,8 @@
         (match_operand:DI 1 "general_operand" "ro,O,I,J,i,O,r"))]
   "!TARGET_KI10up"
   "* return pdp10_output_movdi (insn, operands, which_alternative, 0);"
-  [(set_attr "length" "2,1,2,7,2,2,2")])
+  [(set (attr "length")
+        (symbol_ref "pdp10_movdi_length (insn, operands, which_alternative, 0)"))])
 
 
 ;; Overlapping DImode register pairs are handled by pdp10_output_movdi().
@@ -2794,49 +2782,9 @@
 		  (match_operand:SI 2 "const_int_operand" "n,n"))
 	 (match_operand:SI 3 "const_int_operand" "n,n")))]
   ""
-  {
-    HOST_WIDE_INT n;
-
-    n = INTVAL (operands[2]) + INTVAL (operands[3]);
-
-    /* Keep synthesized instruction constants on the normal operand-printing
-       path.  DAS effective-address fields are octal by default.  */
-    if (which_alternative == 0)
-      {
-	if (pdp10_const_ok_for_letter_p (n, 'I'))
-	  {
-	    operands[2] = GEN_INT (n);
-	    return "addi %0,%2";
-	  }
-	else if (pdp10_const_ok_for_letter_p (n, 'J'))
-	  {
-	    operands[2] = GEN_INT (-n);
-	    return "subi %0,%2";
-	  }
-	operands[2] = GEN_INT (n);
-	return "add %0,[%2]";
-      }
-
-    if (pdp10_const_ok_for_letter_p (n, 'S'))
-      {
-	operands[2] = GEN_INT (n);
-	return TARGET_EXTENDED ? "xmovei %0,%2(%1)" : "movei %0,%2(%1)";
-      }
-    else if (pdp10_const_ok_for_letter_p (n, 'I'))
-      {
-	operands[2] = GEN_INT (n);
-	return "move %0,%1\;addi %0,%2";
-      }
-    else if (pdp10_const_ok_for_letter_p (n, 'J'))
-      {
-	operands[2] = GEN_INT (-n);
-	return "move %0,%1\;subi %0,%2";
-      }
-
-    operands[2] = GEN_INT (n);
-    return "move %0,%1\;add %0,[%2]";
-  }
-  [(set_attr "length" "2,2")])
+  "*return pdp10_output_nested_add (operands, which_alternative);"
+  [(set (attr "length")
+        (symbol_ref "pdp10_nested_add_length (operands, which_alternative)"))])
 
 (define_insn "*addsi3"
   [(set (match_operand:SI 0 "nonimmediate_operand" "=r,r,r,r,r,m,m,m")
@@ -3214,12 +3162,17 @@
    imul %0,[%2]
    imulm %2,%0")
 
+;; IMUL retains the mathematical product's sign on overflow, not
+;; bit 35 of the modular SImode result.  These legacy folds cannot
+;; replace the exact MUL/canonicalize sequence without a proof that
+;; the signed product fits.  Preserve their definitions for the
+;; source inventory, but do not recognize an unproved modular fold.
 (define_insn "*IMULI_reg"
   [(set (match_operand:SI 0 "register_operand" "=r")
 	(mult:SI (and:SI (match_operand:SI 1 "register_operand" "x")
 			 (const_int RIGHT_HALF))
 		 (match_operand:SI 2 "register_operand" "0")))]
-  ""
+  "0"
   "imuli %0,(%1)")
 (define_insn "*IMULI_const_plus_reg"
   [(set (match_operand:SI 0 "register_operand" "=r")
@@ -3227,7 +3180,7 @@
 				  (match_operand:SI 2 "const_int_operand" "I"))
 			 (const_int RIGHT_HALF))
 		 (match_operand:SI 3 "register_operand" "0")))]
-  "pdp10_const_ok_for_letter_p (INTVAL (operands[2]), 'I')"
+  "0"
   "imuli %0,%2(%1)")
 
 (define_insn "*IMULB1"
@@ -3235,14 +3188,14 @@
 	(mult:SI (match_dup 0) (match_operand:SI 1 "register_operand" "r")))
    (set (match_operand:SI 2 "register_operand" "=1")
 	(mult:SI (match_dup 0) (match_dup 1)))]
-  ""
+  "0"
   "imulb %1,%0")
 (define_insn "*IMULB2"
   [(set (match_operand:SI 0 "memory_operand" "+m")
 	(mult:SI (match_operand:SI 1 "register_operand" "r") (match_dup 0)))
    (set (match_operand:SI 2 "register_operand" "=1")
 	(mult:SI (match_dup 1) (match_dup 0)))]
-  ""
+  "0"
   "imulb %1,%0")
 
 (define_expand "mulsidi3"
@@ -4098,10 +4051,7 @@
         (zero_extend:SI (match_operand:QI 1 "register_operand" "0")))]
   ""
   {
-    if (zero_extended_p (operands[0], 27, insn))
-      return "";
-    else
-      return "andi %0,0777%; zero_extendqisi2";
+    return "andi %0,0777%; zero_extendqisi2";
   })
 
 (define_insn "zero_extendhisi2"
@@ -4109,10 +4059,7 @@
         (zero_extend:SI (match_operand:HI 1 "register_operand" "0")))]
   ""
   {
-    if (zero_extended_p (operands[0], 18, insn))
-      return "";
-    else
-      return "hrrzi %0,(%0)%; zero_extendhisi2";
+    return "hrrzi %0,(%0)%; zero_extendhisi2";
   })
 
 (define_insn "zero_extendsi"
@@ -4124,9 +4071,7 @@
   {
     int extend_bits = INTVAL (operands[2]);
     int bitsize = BITS_PER_WORD - extend_bits;
-    if (zero_extended_p (operands[0], extend_bits, insn))
-      return "";
-    else if (extend_bits > 18)
+    if (extend_bits > 18)
       {
         operands[2] = GEN_INT ((1 << bitsize) - 1);
         return "andi %0,%2";
@@ -4141,16 +4086,14 @@
   })
 
 (define_insn "*extendqisi2_reg"
-  [(set (match_operand:SI 0 "register_operand" "=r")
+  [(set (match_operand:SI 0 "register_operand" "=r,r")
         (sign_extend:SI
-	 (subreg:QI (match_operand:SI 1 "register_operand" "r") 0)))]
+	 (subreg:QI (match_operand:SI 1 "register_operand" "0,r") 0)))]
   ""
-  {
-    if (REGNO (operands[0]) == REGNO (operands[1]))
-      return "";
-    else
-      return "move %0,%1%; extendqisi2_reg";
-  })
+  "@
+   ash %0,-033
+   move %0,%1\;ash %0,-033"
+  [(set_attr "length" "1,2")])
 
 (define_expand "extendqisi2"
   [(set (match_operand:SI 0 "register_operand" "")
@@ -4175,9 +4118,7 @@
 	(sign_extend:SI (match_operand:QI 1 "register_operand" "0")))]
   "!TARGET_XKL2"
   {
-    if (sign_extended_p (operands[0], 27, insn))
-      return "";
-    else if (zero_extended_p (operands[0], 27, insn))
+    if (zero_extended_p (operands[0], 27, insn))
       return "trne %0,0400\;%_orcmi %0,0777";
     else
       return "lsh %0,033\;ash %0,-033";
@@ -4195,11 +4136,7 @@
 	(sign_extend:SI (match_operand:HI 1 "register_operand" "r")))]
   ""
   {
-    if (sign_extended_p (operands[1], 18, insn)
-	&& REGNO (operands[0]) == REGNO (operands[1]))
-      return "";
-    else
-      return "hrre %0,%1%; extendhisi2";
+    return "hrre %0,%1%; extendhisi2";
   })
 
 (define_insn "sign_extendsi"
@@ -4210,9 +4147,7 @@
   ""
   {
     int extend_bits = INTVAL (operands[2]);
-    if (sign_extended_p (operands[0], extend_bits, insn))
-      return "";
-    else if (extend_bits >= 18
+    if (extend_bits >= 18
              && zero_extended_p (operands[0], extend_bits, insn))
       {
         int bitsize = BITS_PER_WORD - extend_bits;
@@ -4222,7 +4157,8 @@
       }
     else
       return "lsh %0,%2\;ash %0,-%2";
-  })
+  }
+  [(set_attr "length" "2")])
 
 ;; A pointer converted to a full-width integer has the same bits, but
 ;; subsequent arithmetic is integer arithmetic, not address relocation.
@@ -4879,7 +4815,8 @@
     else
       return "move %0,%1\;ash %0,-043\;move %Z0,%0";
   }
-  [(set_attr "length" "2,3")])
+  [(set (attr "length")
+        (symbol_ref "REGNO (operands[0]) == REGNO (operands[1]) || REGNO (operands[0]) + 1 == REGNO (operands[1]) ? 2 : 3"))])
 
 (define_insn "ASHC_right"
   [(set (match_operand:DI 0 "register_operand" "=r,r")
@@ -6906,13 +6843,14 @@
 	 (label_ref (match_operand 2 "" ""))
 	 (pc)))
    (set (match_dup 0) (and:SI (match_dup 0) (not:SI (match_dup 1))))]
-  ""
+  "pdp10_const_ok_for_letter_p (INTVAL (operands[1]), 'L')"
   {
     pdp10_remove_unnecessary_label (insn, operands[2]);
+    operands[1] = GEN_INT ((INTVAL (operands[1]) >> 18) & 0777777);
     if (get_attr_length (insn) == 1)
       return "tlzn %0,%1";
     else
-      return "tlze %0,%1\;jrst %2";
+      return "tlze %0,%1\;jrst %l2";
   }
   [(set (attr "length")
 	(if_then_else (eq (minus (match_dup 2) (pc)) (const_int 1))
@@ -8257,10 +8195,13 @@
   "move %0,%1%; (set (subreg:QI (reg:SI %0) 3) (reg:QI %1)")
 
 (define_insn ""
-  [(set (match_operand:QI 0 "register_operand" "=r")
-	(subreg:QI (match_operand:SI 1 "register_operand" "0") 0))]
+  [(set (match_operand:QI 0 "register_operand" "=r,r")
+	(subreg:QI (match_operand:SI 1 "register_operand" "0,r") 0))]
   ""
-  "lsh %0,-033%; (set (reg:QI %0) (subreg:QI (reg:SI %1) 0))")
+  "@
+   lsh %0,-033
+   ldb %0,[POINT 9,%1,8]"
+  [(set_attr "length" "1,1")])
 
 (define_insn ""
   [(set (match_operand:HI 0 "register_operand" "=r")
@@ -8281,7 +8222,8 @@
 				    (const_int 18))
 		   0))]
   ""
-  "hrrz %0,%1%; (set (reg:HI %0) (subreg:HI (zero_extr:SI %1 18 18) 0))")
+  "move %0,%W1\;setz %0,"
+  [(set_attr "length" "2")])
 
 (define_insn ""
   [(set (match_operand:QI 0 "register_operand" "=r")
@@ -8290,15 +8232,7 @@
 				    (const_int 27))
 		   0))]
   ""
-  {
-    rtx ops[4];
-    ops[0] = operands[0];
-    ops[1] = operands[1];
-    ops[2] = GEN_INT (9);
-    ops[3] = GEN_INT (27);
-    output_asm_insn (pdp10_output_extzv_sequence (ops), ops);
-    return "";
-  }
+  "move %0,%W1\;setz %0,"
   [(set_attr "length" "2")])
 
 ;; Only used in KA10 expansion of FIX.
@@ -8319,7 +8253,8 @@
 		     (const_int 27)))]
   ""
   "*return pdp10_output_ashiftrt_memory (insn, operands);"
-  [(set_attr "length" "3")])
+  [(set (attr "length")
+        (symbol_ref "pdp10_ashiftrt_memory_length (operands[1])"))])
 
 (define_insn ""
   [(set (match_operand:QI 0 "register_operand" "=r")
@@ -8373,3 +8308,401 @@
                 (const_int RIGHT_HALF)))]
   "!TARGET_EXTENDED && pdp10_const_ok_for_letter_p (INTVAL (operands[2]), 'I')"
   "hrri %0,%2(%1)")
+
+
+;; Non-lowpart SI register fields.  The matched register is the whole
+;; accumulator, not a narrow alias; final operand cleanup cannot erase
+;; the byte offset.  Direct late moves need no scratch or stack space.
+
+(define_insn "pdp10_zero_extend_qi_field_0"
+  [(set (match_operand:SI 0 "register_operand" "=r")
+        (zero_extend:SI
+          (subreg:QI (match_operand:SI 1 "register_operand" "r") 0)))]
+  ""
+  "ldb %0,[POINT 9,%1,8]")
+
+(define_insn "pdp10_write_qi_field_0"
+  [(set (subreg:QI (match_operand:SI 0 "register_operand" "+r") 0)
+        (match_operand:QI 1 "register_operand" "r"))]
+  ""
+  "dpb %1,[POINT 9,%0,8]")
+
+(define_insn "pdp10_strict_qi_field_0"
+  [(set (strict_low_part (subreg:QI (match_operand:SI 0 "register_operand" "+r") 0))
+        (match_operand:QI 1 "register_operand" "r"))]
+  ""
+  "dpb %1,[POINT 9,%0,8]")
+
+(define_insn "pdp10_read_qi_field_1"
+  [(set (match_operand:QI 0 "register_operand" "=r")
+        (subreg:QI (match_operand:SI 1 "register_operand" "r") 1))]
+  ""
+  "ldb %0,[POINT 9,%1,17]")
+
+(define_insn "pdp10_zero_extend_qi_field_1"
+  [(set (match_operand:SI 0 "register_operand" "=r")
+        (zero_extend:SI
+          (subreg:QI (match_operand:SI 1 "register_operand" "r") 1)))]
+  ""
+  "ldb %0,[POINT 9,%1,17]")
+
+(define_insn "pdp10_sign_extend_qi_field_1"
+  [(set (match_operand:SI 0 "register_operand" "=r")
+        (sign_extend:SI
+          (subreg:QI (match_operand:SI 1 "register_operand" "r") 1)))]
+  ""
+  "ldb %0,[POINT 9,%1,17]\;lsh %0,033\;ash %0,-033"
+  [(set_attr "length" "3")])
+
+(define_insn "pdp10_write_qi_field_1"
+  [(set (subreg:QI (match_operand:SI 0 "register_operand" "+r") 1)
+        (match_operand:QI 1 "register_operand" "r"))]
+  ""
+  "dpb %1,[POINT 9,%0,17]")
+
+(define_insn "pdp10_strict_qi_field_1"
+  [(set (strict_low_part (subreg:QI (match_operand:SI 0 "register_operand" "+r") 1))
+        (match_operand:QI 1 "register_operand" "r"))]
+  ""
+  "dpb %1,[POINT 9,%0,17]")
+
+(define_insn "pdp10_read_qi_field_2"
+  [(set (match_operand:QI 0 "register_operand" "=r")
+        (subreg:QI (match_operand:SI 1 "register_operand" "r") 2))]
+  ""
+  "ldb %0,[POINT 9,%1,26]")
+
+(define_insn "pdp10_zero_extend_qi_field_2"
+  [(set (match_operand:SI 0 "register_operand" "=r")
+        (zero_extend:SI
+          (subreg:QI (match_operand:SI 1 "register_operand" "r") 2)))]
+  ""
+  "ldb %0,[POINT 9,%1,26]")
+
+(define_insn "pdp10_sign_extend_qi_field_2"
+  [(set (match_operand:SI 0 "register_operand" "=r")
+        (sign_extend:SI
+          (subreg:QI (match_operand:SI 1 "register_operand" "r") 2)))]
+  ""
+  "ldb %0,[POINT 9,%1,26]\;lsh %0,033\;ash %0,-033"
+  [(set_attr "length" "3")])
+
+(define_insn "pdp10_write_qi_field_2"
+  [(set (subreg:QI (match_operand:SI 0 "register_operand" "+r") 2)
+        (match_operand:QI 1 "register_operand" "r"))]
+  ""
+  "dpb %1,[POINT 9,%0,26]")
+
+(define_insn "pdp10_strict_qi_field_2"
+  [(set (strict_low_part (subreg:QI (match_operand:SI 0 "register_operand" "+r") 2))
+        (match_operand:QI 1 "register_operand" "r"))]
+  ""
+  "dpb %1,[POINT 9,%0,26]")
+
+(define_insn "pdp10_zero_extend_hi_field_0"
+  [(set (match_operand:SI 0 "register_operand" "=r")
+        (zero_extend:SI
+          (subreg:HI (match_operand:SI 1 "register_operand" "r") 0)))]
+  ""
+  "hlrz %0,%1")
+
+(define_insn "pdp10_sign_extend_hi_field_0"
+  [(set (match_operand:SI 0 "register_operand" "=r")
+        (sign_extend:SI
+          (subreg:HI (match_operand:SI 1 "register_operand" "r") 0)))]
+  ""
+  "hlre %0,%1")
+
+(define_insn "pdp10_write_hi_field_0"
+  [(set (subreg:HI (match_operand:SI 0 "register_operand" "+r") 0)
+        (match_operand:HI 1 "register_operand" "r"))]
+  ""
+  "hrl %0,%1")
+
+(define_insn "pdp10_strict_hi_field_0"
+  [(set (strict_low_part (subreg:HI (match_operand:SI 0 "register_operand" "+r") 0))
+        (match_operand:HI 1 "register_operand" "r"))]
+  ""
+  "hrl %0,%1")
+
+
+;; Physical HI/DI subword fields.  Do not match the field as a bare
+;; narrow AC.  Match the whole source/destination and retain the
+;; constant byte offset; %Z selects the second DI word.
+
+(define_insn "pdp10_read_hi_qi_0_field"
+  [(set (match_operand:QI 0 "register_operand" "=r")
+        (subreg:QI (match_operand:HI 1 "register_operand" "r") 0))]
+  ""
+  "ldb %0,[POINT 9,%1,26]")
+
+(define_insn "pdp10_zero_hi_qi_0_field"
+  [(set (match_operand:SI 0 "register_operand" "=r")
+        (zero_extend:SI (subreg:QI (match_operand:HI 1 "register_operand" "r") 0)))]
+  ""
+  "ldb %0,[POINT 9,%1,26]")
+
+(define_insn "pdp10_sign_hi_qi_0_field"
+  [(set (match_operand:SI 0 "register_operand" "=r")
+        (sign_extend:SI (subreg:QI (match_operand:HI 1 "register_operand" "r") 0)))]
+  ""
+  "ldb %0,[POINT 9,%1,26]\;lsh %0,033\;ash %0,-033"
+  [(set_attr "length" "3")])
+
+(define_insn "pdp10_write_hi_qi_0_field"
+  [(set (subreg:QI (match_operand:HI 0 "register_operand" "+r") 0)
+        (match_operand:QI 1 "register_operand" "r"))]
+  ""
+  "dpb %1,[POINT 9,%0,26]")
+
+(define_insn "pdp10_strict_hi_qi_0_field"
+  [(set (strict_low_part (subreg:QI (match_operand:HI 0 "register_operand" "+r") 0))
+        (match_operand:QI 1 "register_operand" "r"))]
+  ""
+  "dpb %1,[POINT 9,%0,26]")
+
+(define_insn "pdp10_read_di_qi_0_field"
+  [(set (match_operand:QI 0 "register_operand" "=r")
+        (subreg:QI (match_operand:DI 1 "register_operand" "r") 0))]
+  ""
+  "ldb %0,[POINT 9,%1,8]")
+
+(define_insn "pdp10_zero_di_qi_0_field"
+  [(set (match_operand:SI 0 "register_operand" "=r")
+        (zero_extend:SI (subreg:QI (match_operand:DI 1 "register_operand" "r") 0)))]
+  ""
+  "ldb %0,[POINT 9,%1,8]")
+
+(define_insn "pdp10_sign_di_qi_0_field"
+  [(set (match_operand:SI 0 "register_operand" "=r")
+        (sign_extend:SI (subreg:QI (match_operand:DI 1 "register_operand" "r") 0)))]
+  ""
+  "ldb %0,[POINT 9,%1,8]\;lsh %0,033\;ash %0,-033"
+  [(set_attr "length" "3")])
+
+(define_insn "pdp10_write_di_qi_0_field"
+  [(set (subreg:QI (match_operand:DI 0 "register_operand" "+r") 0)
+        (match_operand:QI 1 "register_operand" "r"))]
+  ""
+  "dpb %1,[POINT 9,%0,8]")
+
+(define_insn "pdp10_strict_di_qi_0_field"
+  [(set (strict_low_part (subreg:QI (match_operand:DI 0 "register_operand" "+r") 0))
+        (match_operand:QI 1 "register_operand" "r"))]
+  ""
+  "dpb %1,[POINT 9,%0,8]")
+
+(define_insn "pdp10_read_di_qi_1_field"
+  [(set (match_operand:QI 0 "register_operand" "=r")
+        (subreg:QI (match_operand:DI 1 "register_operand" "r") 1))]
+  ""
+  "ldb %0,[POINT 9,%1,17]")
+
+(define_insn "pdp10_zero_di_qi_1_field"
+  [(set (match_operand:SI 0 "register_operand" "=r")
+        (zero_extend:SI (subreg:QI (match_operand:DI 1 "register_operand" "r") 1)))]
+  ""
+  "ldb %0,[POINT 9,%1,17]")
+
+(define_insn "pdp10_sign_di_qi_1_field"
+  [(set (match_operand:SI 0 "register_operand" "=r")
+        (sign_extend:SI (subreg:QI (match_operand:DI 1 "register_operand" "r") 1)))]
+  ""
+  "ldb %0,[POINT 9,%1,17]\;lsh %0,033\;ash %0,-033"
+  [(set_attr "length" "3")])
+
+(define_insn "pdp10_write_di_qi_1_field"
+  [(set (subreg:QI (match_operand:DI 0 "register_operand" "+r") 1)
+        (match_operand:QI 1 "register_operand" "r"))]
+  ""
+  "dpb %1,[POINT 9,%0,17]")
+
+(define_insn "pdp10_strict_di_qi_1_field"
+  [(set (strict_low_part (subreg:QI (match_operand:DI 0 "register_operand" "+r") 1))
+        (match_operand:QI 1 "register_operand" "r"))]
+  ""
+  "dpb %1,[POINT 9,%0,17]")
+
+(define_insn "pdp10_read_di_qi_2_field"
+  [(set (match_operand:QI 0 "register_operand" "=r")
+        (subreg:QI (match_operand:DI 1 "register_operand" "r") 2))]
+  ""
+  "ldb %0,[POINT 9,%1,26]")
+
+(define_insn "pdp10_zero_di_qi_2_field"
+  [(set (match_operand:SI 0 "register_operand" "=r")
+        (zero_extend:SI (subreg:QI (match_operand:DI 1 "register_operand" "r") 2)))]
+  ""
+  "ldb %0,[POINT 9,%1,26]")
+
+(define_insn "pdp10_sign_di_qi_2_field"
+  [(set (match_operand:SI 0 "register_operand" "=r")
+        (sign_extend:SI (subreg:QI (match_operand:DI 1 "register_operand" "r") 2)))]
+  ""
+  "ldb %0,[POINT 9,%1,26]\;lsh %0,033\;ash %0,-033"
+  [(set_attr "length" "3")])
+
+(define_insn "pdp10_write_di_qi_2_field"
+  [(set (subreg:QI (match_operand:DI 0 "register_operand" "+r") 2)
+        (match_operand:QI 1 "register_operand" "r"))]
+  ""
+  "dpb %1,[POINT 9,%0,26]")
+
+(define_insn "pdp10_strict_di_qi_2_field"
+  [(set (strict_low_part (subreg:QI (match_operand:DI 0 "register_operand" "+r") 2))
+        (match_operand:QI 1 "register_operand" "r"))]
+  ""
+  "dpb %1,[POINT 9,%0,26]")
+
+(define_insn "pdp10_read_di_qi_4_field"
+  [(set (match_operand:QI 0 "register_operand" "=r")
+        (subreg:QI (match_operand:DI 1 "register_operand" "r") 4))]
+  ""
+  "ldb %0,[POINT 9,%Z1,8]")
+
+(define_insn "pdp10_zero_di_qi_4_field"
+  [(set (match_operand:SI 0 "register_operand" "=r")
+        (zero_extend:SI (subreg:QI (match_operand:DI 1 "register_operand" "r") 4)))]
+  ""
+  "ldb %0,[POINT 9,%Z1,8]")
+
+(define_insn "pdp10_sign_di_qi_4_field"
+  [(set (match_operand:SI 0 "register_operand" "=r")
+        (sign_extend:SI (subreg:QI (match_operand:DI 1 "register_operand" "r") 4)))]
+  ""
+  "ldb %0,[POINT 9,%Z1,8]\;lsh %0,033\;ash %0,-033"
+  [(set_attr "length" "3")])
+
+(define_insn "pdp10_write_di_qi_4_field"
+  [(set (subreg:QI (match_operand:DI 0 "register_operand" "+r") 4)
+        (match_operand:QI 1 "register_operand" "r"))]
+  ""
+  "dpb %1,[POINT 9,%Z0,8]")
+
+(define_insn "pdp10_strict_di_qi_4_field"
+  [(set (strict_low_part (subreg:QI (match_operand:DI 0 "register_operand" "+r") 4))
+        (match_operand:QI 1 "register_operand" "r"))]
+  ""
+  "dpb %1,[POINT 9,%Z0,8]")
+
+(define_insn "pdp10_read_di_qi_5_field"
+  [(set (match_operand:QI 0 "register_operand" "=r")
+        (subreg:QI (match_operand:DI 1 "register_operand" "r") 5))]
+  ""
+  "ldb %0,[POINT 9,%Z1,17]")
+
+(define_insn "pdp10_zero_di_qi_5_field"
+  [(set (match_operand:SI 0 "register_operand" "=r")
+        (zero_extend:SI (subreg:QI (match_operand:DI 1 "register_operand" "r") 5)))]
+  ""
+  "ldb %0,[POINT 9,%Z1,17]")
+
+(define_insn "pdp10_sign_di_qi_5_field"
+  [(set (match_operand:SI 0 "register_operand" "=r")
+        (sign_extend:SI (subreg:QI (match_operand:DI 1 "register_operand" "r") 5)))]
+  ""
+  "ldb %0,[POINT 9,%Z1,17]\;lsh %0,033\;ash %0,-033"
+  [(set_attr "length" "3")])
+
+(define_insn "pdp10_write_di_qi_5_field"
+  [(set (subreg:QI (match_operand:DI 0 "register_operand" "+r") 5)
+        (match_operand:QI 1 "register_operand" "r"))]
+  ""
+  "dpb %1,[POINT 9,%Z0,17]")
+
+(define_insn "pdp10_strict_di_qi_5_field"
+  [(set (strict_low_part (subreg:QI (match_operand:DI 0 "register_operand" "+r") 5))
+        (match_operand:QI 1 "register_operand" "r"))]
+  ""
+  "dpb %1,[POINT 9,%Z0,17]")
+
+(define_insn "pdp10_read_di_qi_6_field"
+  [(set (match_operand:QI 0 "register_operand" "=r")
+        (subreg:QI (match_operand:DI 1 "register_operand" "r") 6))]
+  ""
+  "ldb %0,[POINT 9,%Z1,26]")
+
+(define_insn "pdp10_zero_di_qi_6_field"
+  [(set (match_operand:SI 0 "register_operand" "=r")
+        (zero_extend:SI (subreg:QI (match_operand:DI 1 "register_operand" "r") 6)))]
+  ""
+  "ldb %0,[POINT 9,%Z1,26]")
+
+(define_insn "pdp10_sign_di_qi_6_field"
+  [(set (match_operand:SI 0 "register_operand" "=r")
+        (sign_extend:SI (subreg:QI (match_operand:DI 1 "register_operand" "r") 6)))]
+  ""
+  "ldb %0,[POINT 9,%Z1,26]\;lsh %0,033\;ash %0,-033"
+  [(set_attr "length" "3")])
+
+(define_insn "pdp10_write_di_qi_6_field"
+  [(set (subreg:QI (match_operand:DI 0 "register_operand" "+r") 6)
+        (match_operand:QI 1 "register_operand" "r"))]
+  ""
+  "dpb %1,[POINT 9,%Z0,26]")
+
+(define_insn "pdp10_strict_di_qi_6_field"
+  [(set (strict_low_part (subreg:QI (match_operand:DI 0 "register_operand" "+r") 6))
+        (match_operand:QI 1 "register_operand" "r"))]
+  ""
+  "dpb %1,[POINT 9,%Z0,26]")
+
+(define_insn "pdp10_read_di_hi_0_field"
+  [(set (match_operand:HI 0 "register_operand" "=r")
+        (subreg:HI (match_operand:DI 1 "register_operand" "r") 0))]
+  ""
+  "hlrz %0,%1")
+
+(define_insn "pdp10_zero_di_hi_0_field"
+  [(set (match_operand:SI 0 "register_operand" "=r")
+        (zero_extend:SI (subreg:HI (match_operand:DI 1 "register_operand" "r") 0)))]
+  ""
+  "hlrz %0,%1")
+
+(define_insn "pdp10_sign_di_hi_0_field"
+  [(set (match_operand:SI 0 "register_operand" "=r")
+        (sign_extend:SI (subreg:HI (match_operand:DI 1 "register_operand" "r") 0)))]
+  ""
+  "hlre %0,%1")
+
+(define_insn "pdp10_write_di_hi_0_field"
+  [(set (subreg:HI (match_operand:DI 0 "register_operand" "+r") 0)
+        (match_operand:HI 1 "register_operand" "r"))]
+  ""
+  "hrl %0,%1")
+
+(define_insn "pdp10_strict_di_hi_0_field"
+  [(set (strict_low_part (subreg:HI (match_operand:DI 0 "register_operand" "+r") 0))
+        (match_operand:HI 1 "register_operand" "r"))]
+  ""
+  "hrl %0,%1")
+
+(define_insn "pdp10_read_di_hi_4_field"
+  [(set (match_operand:HI 0 "register_operand" "=r")
+        (subreg:HI (match_operand:DI 1 "register_operand" "r") 4))]
+  ""
+  "hlrz %0,%Z1")
+
+(define_insn "pdp10_zero_di_hi_4_field"
+  [(set (match_operand:SI 0 "register_operand" "=r")
+        (zero_extend:SI (subreg:HI (match_operand:DI 1 "register_operand" "r") 4)))]
+  ""
+  "hlrz %0,%Z1")
+
+(define_insn "pdp10_sign_di_hi_4_field"
+  [(set (match_operand:SI 0 "register_operand" "=r")
+        (sign_extend:SI (subreg:HI (match_operand:DI 1 "register_operand" "r") 4)))]
+  ""
+  "hlre %0,%Z1")
+
+(define_insn "pdp10_write_di_hi_4_field"
+  [(set (subreg:HI (match_operand:DI 0 "register_operand" "+r") 4)
+        (match_operand:HI 1 "register_operand" "r"))]
+  ""
+  "hrl %Z0,%1")
+
+(define_insn "pdp10_strict_di_hi_4_field"
+  [(set (strict_low_part (subreg:HI (match_operand:DI 0 "register_operand" "+r") 4))
+        (match_operand:HI 1 "register_operand" "r"))]
+  ""
+  "hrl %Z0,%1")

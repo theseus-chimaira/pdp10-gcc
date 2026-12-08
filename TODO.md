@@ -18,20 +18,6 @@ model prices are not measured hardware timings.
 PDP-6 supported bare-target integration is functionally closed (v48-v50).
 The following seven tasks are required before KA10:
 
-- [x] Task A: Verify signed DIV/MOD memory-divisor cost selection;
-  explicit register-divisor estimate, equivalent prices and focused tests
-  complete (v55).
-- [x] Task B: Revalidate the source-bound audit after the native DAS commit;
-  current host build, exact retained objects and V8 review pass (v56).
-- [x] Task C: Review exceptional RTL cost fallbacks within supported shapes;
-  scalar QI memory extension pricing and bounded family checks complete (v57).
-- [x] Task D: Benchmark shared libc routines against scalar alternatives;
-  four memory members save 29 words, ten routines benchmarked (v58).
-- [x] Task E: Validate BLT crossovers; distinct runtime and compile-time
-  thresholds selected and qualified (v59).
-- [x] Task F: Implement and qualify native Type 166 floating point selected
-  by `-march=pdp6` (existing alias `-march=166`). No separate floating
-  option. The default/base architecture retains portable D-format.
 - [ ] Task G: Complete source-based coverage of supported compiler-generated
   instruction forms, operand/address classes and runtime/assembler output,
   including the native floating mode. Use finite reviewed inventories,
@@ -106,123 +92,6 @@ prototypes unchanged without review. Native long-result instructions
 remain candidates only when independently correct and profitable.
 
 #### Ordered subtasks and acceptance gates
-
-- [x] F0: Inspect current compiler, runtime, ABI and documentation; record
-  this architecture contract and split. Source inspection only, no builds.
-- [x] F1: Establish Type 166 native format and instruction semantics (v70,
-  bounded qualification; representation decision below). Read
-  DEC F-67 and historical software; trace AAP/SIMH floating paths and
-  test FADL/FSBL/FMPL/FDVL plus required supporting instructions. Derive
-  actual AC pair encoding, sign/zero, exponent displacement and endpoints,
-  effective precision, normalization, rounding, overflow/underflow and
-  flags. Use an independent host exact-arithmetic oracle and focused
-  emulator probes. Resolve simulator/assembler defects before lowering.
-  Distinguish machine long-result format from the chosen stored C double
-  if a conversion is necessary; do not assume 54 or 62 bits in advance.
-  - [x] F1a: Initial long-result diagnostic and rounded ADD/SUB repair
-    (v61-v63, bounded domain; see progress below).
-  - [x] F1b: Resolve SIMH FDVL/FDVRL negative-result normalization,
-    divide failure and raw remainder discrepancies. Build a full signed
-    quotient/remainder and NRT oracle, including flags and noncanonical
-    cases. Validate rounded/unrounded long and scalar controls (v64,
-    1872 paired cases, bounded domain; see progress below).
-  - [x] F1c: Extend ADD/SUB/MUL/DIV coverage to operand order, all
-    exponent endpoints, zero/noncanonical operands, flags, rounded
-    variants and supporting instructions. Compare independent model,
-    historical descriptions and both emulators; establish exact native
-    storage and arithmetic contract before F2.
-- [x] F2: Specify native C representation/ABI and implement consistent
-  architecture selection across driver, cc1 and CPP. Preserve two-word
-  DF storage and existing calling layout if F1 permits; specify alignment,
-  argument/return pairs, structures, varargs, float.h and incompatible
-  options. Plan legacy placeholder removal and migration of explicit
-  166 callers (v73; focused qualification below). No public activation until the required pieces below are
-  ready together; use a private staged toolchain throughout development.
-- [x] F3: Qualify canonical D-compatible constant encoding/decoding and
-  native scalar folding in GCC real arithmetic (v74-v78). Correct shared
-  conversion and double-rounding defects; retain unchanged representation
-  and unaffected architecture controls. Exact-word, runtime and literal
-  return checks complete for the bounded finite domain (result below).
-  Runtime conversions belong to F4; exceptional flag equivalence is not
-  claimed by the constant folder.
-- [x] F4: Qualify native DF movement, negation, absolute value,
-  comparisons and SF/DF/integer conversions (QI/HI/SI/DI, signed/unsigned,
-  native71/raw72), including correct DF-to-SF rounding (v79-v85).
-  Canonical finite PDP6 domain qualified, including pair liveness,
-  overlaps, indexed memory and reload. The redundant continuation sign
-  bit is ignored when narrowing. Separate pre-existing KI10 hardware
-  DF conversion sign discrepancy recorded below for later CPU work.
-- [x] F5: Implement add/sub/mul/div with useful Type 166 native long
-  instructions and compact supporting sequences. Compare inline and
-  separately extractable helper alternatives in complete resident words,
-  stack and modeled ticks. Check cancellation, carries/borrows, division,
-  normalization, rounding and exceptional domains against F1. Never
-  equate a long-result single-operand-pair instruction with a complete
-  double-by-double operation without evidence. Keep implementation
-  representation-correct, not a wrapper around portable D-format.
-  - [x] F5.1: Implement and qualify independently extractable native
-    MUL/DIV members (v86-v87, 112/116 words). Both integer ABIs;
-    direct exact-word and compiler-generated arithmetic checks, ABI
-    and link replay, matched modeled ticks and stack writes complete.
-  - [x] F5.2: Optimize ADD/SUB and NEG (v88-v91): shared 132-word
-    ADD/SUB, separate 29-word NEG, exact alignment/rounding and
-    cancellation qualification. Repair portable normalization sticky
-    bit loss, with dedicated ordinary and directed regressions.
-  - [x] F5.3: Normalize noncanonical input fractions, qualify mixed
-    operations and final arithmetic (v92-v94). Keep the qualified
-    limb kernels; raw long results fail canonical DF equivalence.
-    Scope: software result bits, not hardware exception flags.
-- [x] F6: Implement architecture-aware multilib/install selection (v95-v99).
-  Verify D-compatible mixed objects and the existing integer ABI checks;
-  do not introduce a floating ABI tag without proven incompatibility.
-  Four logical libgcc combinations: portable/native arithmetic x native71/raw72.
-  Select by normalized architecture, reject missing/incompatible
-  archives, keep tune-only changes ABI-neutral. Test GCC direct link,
-  `-S`/DAS, p10run, archive extraction, partial links, old object reading,
-  and explicit mismatches. F2-F5 development and F6 may overlap, but
-  do not install or expose an incomplete architecture combination.
-  - [x] F6.1: Build and install four static multilib combinations,
-    canonical driver selection, strict missing-archive diagnostics,
-    p10run architecture propagation (v95-v96). No runtime dispatch.
-  - [x] F6.2: Complete link/fixture qualification (v97-v99), including
-    legacy ABI replay, supported relocatable MRES packages, old object
-    controls, and architecture propagation in the semantic matrix.
-    Generic GNU -r remains unsupported and is explicitly tested.
-- [x] F7: Qualify all shipped floating-dependent libc/optional runtime
-  members (printf varargs, math, any conversions) for native format and
-  both integer ABIs. Preserve common KCC-owned sources and portable
-  archives; do not duplicate neutral code unnecessarily. Review DAIMOS
-  interfaces and explicit 166 build sites; document rebuild/migration
-  requirements. Test calls across translation units, archive member
-  selection, formatting and public headers. Share D-format members only
-  after verifying equivalent storage and interfaces.
-  - [x] F7.1: Rebuild optional archives from canonical sources, qualify
-    shared portable members with both static runtime selections and
-    integer ABIs; propagate architecture to actual DAIMOS links (v100-v102).
-  - [x] F7.2: Cross-TU floating varargs and public header tests, conversion
-    archive inventory and finite math/formatter qualification (v103-v105).
-  - [x] F7.3: DAIMOS-specific formatter and console interfaces, migration
-    and rebuild qualification (v106-v108). Preserve KCC behavior and
-    shared ownership within the existing native71 OS contract.
-- [x] F8: Calibrate native RTL size and speed costs against F4/F5 actual
-  sequences (including calls, literals and address effects). RAM first,
-  modeled speed second; measure linked resident TEXT/DATA/BSS and stack,
-  not just isolated instruction counts. Preserve base and other CPU
-  controls. Extend source-form inventory for Task G.
-  - [x] F8.1: Recalibrate arithmetic helper execution prices from actual
-    static archives, both integer ABIs, and preserve non-bare and other
-    CPU controls (v109-v110).
-  - [x] F8.2: Qualify conversion and comparison RTL prices, call-site
-    word costs, literal/address effects and unsupported form boundaries
-    (v111-v114); eliminate redundant unsigned DF conversion dependency.
-  - [x] F8.3: Composed resident/stack and speed comparisons, source-form
-    inventory for Task G and final F8 cost-policy review (v115-v117).
-- [x] F9: Focused integration and acceptance. Fresh private build, both
-  integer ABIs, PDP-6 AAP and SIMH, O0/O1/O2/Os, architecture aliases,
-  portable and other-CPU controls. Check actual assembly, DOBJ/DARC/DXR,
-  exact results and modeled costs. Reconcile source-bound audit and list
-  unsupported forms explicitly; no new full PDP-6 sweep. Update completed
-  task evidence in pdp10-doc and mark F closed only after all gates pass.
 
 Use the pdp10-testkit for compiler/assembler probes (existing
 `test-gcc-softdf-v43.py`, `test-gcc-raw72-float-v37.py`,
@@ -1101,18 +970,6 @@ against its actual evidence. Do not copy old PASS status onto new hashes.
 
 #### Subtasks and acceptance
 
-- [x] G0 - Initial survey and task decomposition (v121). Read current
-  backend, build/driver, DAS and audit source, compare source identities,
-  inspect installed candidate archive headers, reconcile Task F scope.
-  No exhaustive per-branch review or new qualification claimed.
-- [x] G1 - Freeze supported profiles and inventory MD (v122, bounded). Define stable IDs
-  for all definitions (including unnamed ones), alternatives, guards,
-  expanders, splits and peepholes. Extract using MD-aware parsing and
-  cross-check generated compiler tables, not only regex counts. Resolve
-  base/default versus explicit 166, native71/raw72, D-format, local
-  addressing, optimization and tuning selectors. Record other CPUs,
-  disabled features and unsupported options with source reasons. Exit:
-  all source entries accounted for; no unclassified profile guards.
 - [ ] G2 - Review dynamic emission and lowering. Walk every reachable
   MD output/template and C/H emission site, including prologue/epilogue,
   reorg, call/return, byte pointers, packed fields, wide carries, float
@@ -1120,22 +977,6 @@ against its actual evidence. Do not copy old PASS status onto new hashes.
   Expand computed mnemonics and distinguish instruction words from
   data/relocation records. Exit: each supported branch maps to finite
   normalized form IDs or an explicitly equivalent reviewed family.
-- [x] G3 - Review host DAS and link transformations (v163, bounded compiler-facing domain). Enumerate source
-  encoding aliases, pseudoinstructions, executable words and literals,
-  optimizer rewrite families with applicability guards, and DOBJ/DARC/
-  DXR relocations. Verify final opcode/AC/I/X/Y and destination semantics
-  with direct, indexed, indirect, literal and skip/XCT/layout controls.
-  Exit: every relevant encoder/rewrite has a source-bound mapping and
-  positive/negative evidence or an explicit exclusion by output mode.
-- [x] G4 - Review all shipped runtime members (v171a, bounded scope). Enumerate actual four
-  libgcc and sixteen optional archives, map member hashes, ABI tags,
-  exports/imports, build inputs, instruction and address families, and
-  extraction/relocation dependencies. Deduplicate only proven identical
-  objects or equivalent reviewed families; include optional stdio, heap,
-  math, ctype and FP helpers and GCC/KCC shared primitives. Reuse F,
-  D and E qualification. Exit: every member instance mapped, including
-  those never extracted by the 928-cell corpus; unused/unsupported
-  public domains explicit, no unaccounted instruction-generating body.
 - [ ] G5 - Close form, semantic and pricing gaps. Join G1-G4 against
   ordinary fixed forms, special formulas, exceptional RTL and F evidence.
   Normalize opcode/result variant, operand residency, immediate/literal
@@ -1232,24 +1073,6 @@ independently on this same baseline.
 
 #### G2 interim result (2026-12-04 v123)
 
-- [x] G2.1: reconcile static output templates and inventory all dynamic
-  output and lowering roots. 394 static paths, 640 instruction-template
-  occurrences, one split sentinel and four empty/comment-only paths.
-  The static corpus contains 23 operand-value literals and one POINT
-  byte-pointer literal, not executable literal code. Resolve comparison
-  suffixes from the actual six-condition predicate and printer; JCRY0
-  is the fixed-AC JFCL alias, not a missing mnemonic.
-- [x] G2.2: resolve dynamic output and helper families (closed at the
-  MD template-family level in v128; see final subsection below).
-  Initial v123 checkpoint: 52 of 119 dynamic
-  roots reviewed, covering 66 of 190 alternative paths and 117 branch
-  sequences. Reviewed: local addresses, calls and return, subreg word
-  transfer, DF pair overlap, BLT setup, direct signed division, unsigned
-  comparisons, integer extension/truncation, nested constant addition,
-  stack adjustment, shift combinations and four old-style peepholes.
-  67 roots / 124 paths remain unresolved. The 394 static and 66 reviewed
-  dynamic paths yield 407 template families and 187 mnemonic spellings
-  (186 opcode numbers). These are not operand-instantiated form counts.
 - [ ] G2.3: review lowering and non-MD output. All original 106 candidate
   generated lowering functions (82 expanders, 23 peephole2, one split)
   have exact genemit bodies and call expressions recorded. After the
@@ -1367,40 +1190,6 @@ V122-V124 unchanged. source_complete=false, deployment_ready=false.
 
 #### G2.2 ADJBP repair and source-family rebase (2026-12-04 v127)
 
-- [x] Repair the two pre-KL10 raw constant adjustment emitters. Remove
-  count-dependent host string construction, reload memory destinations
-  into an index AC before changing SP, and use full-word counts where
-  required. Replace reverse IBP searches with direct P/S predecessor
-  arithmetic, using a bounded remainder loop and preserving the other
-  local pointer fields. Keep signed negative counters and correct
-  relative control displacements and length attributes. The first
-  v126 candidate failed raw boundary checks; v127 replaces it rather
-  than dropping the cases. No assembler/emulator modification.
-  For valid in-word P/S, negative adjustments use local Y modulo 2^18;
-  positive raw IBP retains actual Type166 carry semantics at wrap.
-  No equivalence to later-CPU ADJBP at raw wrap is asserted for positive
-  counts. Negative constant emission is 24/25 instruction words plus
-  literals, with three saved stack words, independent of magnitude;
-  minus-one 19/20 words plus literals, two saved stack words. Positive
-  5/6 words plus a literal for counts outside the immediate field.
-- [x] Fresh private v127 build. Direct tests instantiate actual generated
-  templates: 1629 cases on each of AAP and SIMH, all pass, including
-  all 666 valid in-word P/S pairs at two negative counts, actual raw
-  positive wrap behavior, full-width positive count, AC0/SP preservation.
-  Existing C pointer torture guard 12/12 PASS (base/native166, AAP/SIMH,
-  O0/O2/Os). That guard does not instantiate the repaired negative raw
-  pattern; supported C reachability and actual reload witness remain
-  unestablished. Direct template tests are not a full RTL replay.
-- [x] Re-run G1: 575 stable IDs, 570 generated rows, all 64 actual
-  initialized profiles unchanged. Exactly two MD definitions changed;
-  other 573 identical modulo generated source locations. insn-codes.h
-  and insn-emit.c byte-identical to v119. Remove two alternatives;
-  393 static paths, 189 dynamic paths, 582 total. Reviewed dynamic
-  96/119 roots and 150/189 alternatives; 543/582 total paths mapped.
-  Repair 17 spelling encodings PASS, one additional CAIG. Earlier
-  semantic execution evidence remains historical, not a v127 replay.
-  Two source-family rebase generations byte-identical.
-
 G2.2 remains open: 23 dynamic roots / 39 alternatives (conditional
 control); check the raw dynamic ADJBP nonpositive-count guard/caller
 domain before final source completeness. No negative dynamic C failure
@@ -1418,50 +1207,6 @@ Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-ADJBP-REPAIR-20261204-V127.MD.
 Ownership audit: 767 scripts, zero issues.
 
 #### G2.2 signed dynamic ADJBP and conditional-control closure (2026-12-04 v128)
-
-- [x] A C witness with runtime negative displacement from a constant
-  packed logical exact16 array interior reaches the raw dynamic ADJBP
-  fallback. v127 incorrectly treats negative displacement as zero;
-  exact registered witness fails on both AAP and SIMH. The repaired
-  raw dynamic pattern accepts signed counts, dispatches positive/zero/
-  negative, reuses the bounded v127 P/S predecessor calculation and
-  keeps the original earlyclobber index-AC result constraints. It
-  preserves count AC, AC0, SP and local pointer fields on negative
-  adjustment; positive IBP retains Type166 raw address-wrap semantics.
-  Code size 7 -> 30 instruction words plus literals; one saved stack
-  word positive/zero, three negative; no permanent writable storage.
-  Negative cost is still linear in displacement magnitude. This is a
-  correctness repair, not a size/speed optimum.
-- [x] Fresh private v128 build. Dynamic generated-template cases
-  3407/3407 per emulator (6814 total), including all 666 valid P/S
-  pairs at both signs and zero, literal and stack-relative source,
-  count preservation, scratch and stack integrity. Actual C exact16
-  witness 12/12 native71 cells PASS, base/native166 AAP/SIMH O0/O2/Os;
-  emitted raw signed pattern required. Additional workspace-provided
-  exact32/native71/raw72 and exact16/raw72 replay 36/36 PASS, source,
-  tool, assembly and logs independently checked, tests registered.
-  v127 constant template replay 1629/1629 per emulator and C guard
-  12/12 PASS on v128. No general cross-CPU sweep.
-- [x] Review all remaining 23 dynamic conditional roots / 39 paths:
-  45 root branch descriptions, four shared output helpers with 40
-  branch descriptions, ten supporting routines. Record skip reversal,
-  CAI operand exchange, immediate vs literal masks/range bounds,
-  signed/float comparison families, conditional increment/decrement,
-  label-following and cycle-guarded final_scan_insn continuation.
-  Generic cbranchsi comparison predicate is wider than the six
-  conditions accepted by the target printer: unsigned sign-flip
-  lowering and absence of unsupported condition codes remain G2.3/G5
-  reachability obligations. No full semantic proof claimed.
-- [x] Actual DAS 73 subset spelling encodings PASS, 23 additional to
-  v127. Combined conservative envelope 221 names / 220 numeric
-  opcode fields. Comparison and live-loop-label guest replay 16/16;
-  cyclic goto compile/assemble 4/4 (do not execute infinite loop).
-- [x] Regenerated G1: 575 IDs, 570 generated rows, all 64 profile
-  states unchanged. Only the raw dynamic ADJBP MD definition changed
-  relative to v127; generated instruction codes and lowering unchanged.
-  Rebased prior static and dynamic source-family ledger: 393 static
-  and 189 dynamic paths, all 119 dynamic roots mapped. 582/582
-  candidate output paths. Two control ledger generations identical.
 
 G2.2 CLOSED within the bare local small canonical D MD template-family
 scope; G2.3 remains open (106 generated lowering roots, shared helpers,
@@ -1686,41 +1431,6 @@ overlap this ledger and must not be added to the 104-root count.
 
 #### G2.3 priority POP and frame audit (2026-12-04 v132)
 
-- [x] Independently replay the v131 scalar POP removal: three original
-  C witnesses fail as expected on both models (6/6 negative controls),
-  repaired scalar cases 32/32 and packed scratch-stack guards 4/4 PASS.
-  All 21 compilation cells reproduce identical assembly and results;
-  final RTL dumps match after removing only host addresses from block
-  notes. Original and replay raw RTL hashes retained separately.
-- [x] Qualify genuine frame POP independently of the scratch-stack
-  guards. Ordinary C functions keep one through four values across a
-  call; assembly caller checks results, all AC10..16 sentinels, and
-  the entire 36-bit SP. 20 configurations, 40/40 guest checks PASS,
-  base/native166, both ABIs, O0/O1/O2/Os and Os with explicit frame
-  pointer. 52 actual frame POP instructions across compiled fixtures.
-  Pure one-word saves use PUSH/POP at O1/O2/Os; two/three-word saves
-  at Os, fixed slots at O1/O2; four-word runs use BLT in optimized
-  default-frame cases. FP saved first and restored last. Existing
-  optimized true-stack paths remain intact.
-- [x] Source review of prologue, epilogue, sibcall_epilogue,
-  allocate_stack, ADJSP: 13 branch descriptions, 16 helper bodies,
-  13 candidate output families. Six live MD POP/POPJ families, two
-  direct C scratch POP sites, and profiling register POP macro mapped.
-  True POP operand requires MEM:SI POST_DEC of actual SP in the local
-  profile. No surviving scalar POP peephole. The profiler hook is empty;
-  no profiling runtime qualification. PUSH combine restricted to real
-  SP; generic SP-specific RTL/alias domain remains to review.
-- [x] Dynamic VLA aggregate/argument and split sibling-call guards:
-  16/16 compiler configurations, 32/32 guest checks PASS, both ABIs,
-  base/native166, O2/Os, both models. 16 dynamic stack-adjust and 12
-  O2 sibling-call final RTL occurrences; Os does not select sibling
-  calls for this fixture. Initial native71 link failure was missing
-  libc at the runner's conventional path, not guest failure. Isolated
-  v132 prefix copies v131 and provides lib/libc.a as a relative alias
-  of the existing native71 freestanding archive. Record both archive
-  hashes. Original prefix unchanged. Native71 runner lookup layout
-  remains an integration obligation for G3/G4.
-
 Raw register-count ADJSP replicates the count's right half and adds.
 For negative counts, carry from the right half gives the wrong left
 half even for an in-range stack. Current identified runtime callers
@@ -1864,47 +1574,6 @@ G2.3/G3-G7 open; source_complete=false, deployment_ready=false.
 
 #### G2.3 non-MD writer classification and numeric printer (2026-12-04 v135)
 
-- [x] Repair signed host left shift of -1 in pdp10_print_number. Use
-  unsigned HOST_WIDE_INT high-bit mask and value, truncate to the
-  target field before converting back. Same valid target-word
-  arithmetic; no new supported C miscompilation demonstrated.
-- [x] Reconcile all original 147 direct output and 254 stream writer
-  sites by exact call argument sequence and original ordinal. Actual
-  configured bare GAS preprocessing distinguishes 94 inactive sites;
-  nine extended-domain, four non-small-model and two overridden
-  macro sites separately excluded. 152 sites in 24 unchanged prior
-  MD helper bodies; 65 operand/opcode printer fragments; 30 data or
-  relocation, 21 directives, 14 host diagnostics, one invalid-output
-  marker, two formatting sites. Remaining seven executable-related
-  sites: two CDI word move/store sinks (eight existing MD roots),
-  one local direct nested-entry MOVE, two local trampoline instructions,
-  two generic profiling stack macros. Ten additional symbol/address
-  wrappers inventoried separately, four inactive under preprocessing.
-  Counts are source sites, not executed or distinct opcode counts.
-- [x] Pin 11 generic final/varasm/function entry bodies. Trace ordinary
-  output via final_scan_insn/get_insn_template/output_asm_insn and
-  target operand/opcode printers; prologue/epilogue hooks; integer
-  emission via targetm.asm_out.integer; trampoline template emitted
-  once, copied as two aligned words, HRR patches context and entry+1.
-  Profile_function generic PUSH/POP uses genuine SP; profiler hook
-  empty, no profiling runtime qualification. Data/relocation and
-  complete operand domain semantics remain G3/G5 obligations.
-- [x] Replay seven writer regression fixtures (nested closure,
-  trampoline, AC14 preservation, static label difference, packed
-  initializers, large indexed relocation, wide string constants).
-  84/84 compiler cells, 168/168 AAP/SIMH checks PASS; assembly and
-  DOBJ byte-identical before/after in all cells. Both ABIs, base/native166,
-  O0/O2/Os. Observed 36 local two-word templates, 84 direct-entry
-  moves, 96 symbolic BYTE directives in emitted assembly. All 20
-  target runtime archives byte-identical. No sampled target size or
-  instruction change. Native71 test prefix retains isolated libc alias.
-- [x] Fresh MD inventory: 570 definitions, 565 generated rows and
-  all 64 actual profile states identical; genemit/genoutput/code table
-  exact identities unchanged. 580/580 output paths and 103/103
-  lowering roots still mapped. Writer ledger regenerated byte-identically;
-  omitted/duplicate-site negative controls rejected. Ownership audit
-  788 scripts, zero issues.
-
 G2.3 non-MD original lexical queue classified. Do not equate this
 with exhaustive transitive generic RTL reachability or proof of
 printer domain correctness. Earlier runtime evidence historical
@@ -1986,34 +1655,6 @@ Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-OPTABS-DFSC-20261204-V137.MD.
 
 #### G2.3 scalar-store peephole repair (v138)
 
-- [x] Reproduce unsigned char/short live promoted result corruption
-  with ordinary C, volatile and nonvolatile scalar global destinations.
-  v137 late peepholes omit the required register extension. All four
-  old witnesses fail as expected on both models (8/8 negative checks).
-- [x] Remove four late output rules and two raw SI-store peephole2
-  rules. MEM_SCALAR_P includes full-word C scalars, not just narrow
-  slots. Replace with three post-reload rules requiring result death
-  and no destination-address overlap. QI/HI narrow-store RTL remains
-  unchanged; the full SI halfword store retains ZERO_EXTEND and uses
-  existing *zstorehi HRRZM. No raw unmasked SI replacement. No new
-  output families. Separate SI-rule C failure not established.
-- [x] New regression: 16 compiler cells, 32/32 guest checks across
-  both ABIs, base/native166, O0/O1/O2/Os. Three existing scalar/stack
-  fixtures: 24 compiler cells, 48/48 guest checks. Dead QI/HI stores
-  remain one instruction; existing dead witnesses simplify before
-  peephole2. Observed full-word HI store saves one instruction with
-  HRRZM. Live-result witnesses require the previously omitted word.
-  All 20 target archives byte-identical; no new target RAM scratch.
-- [x] Source rebase: six removed, three added, 564 unchanged stable
-  definitions; 567 total, 562 generated rows. 64 profile states match,
-  132 unchanged dynamic output and 120 unchanged lowering bodies.
-  All 576 candidate output paths and 104 lowering roots mapped;
-  three new constructors link to existing output families. Two rebase
-  runs byte-identical; three negative controls rejected. Ownership
-  audit 792 scripts, zero issues. Full static test inventory initially
-  found three pre-existing unowned v132/v133/v134 fixtures; registered
-  existing manual-suite owners. Recheck passes with zero orphans/errors.
-
 Scalar-store peephole obligation closed in the bounded v138 scope.
 General scalar MEM predicate and standalone store domain remain G5
 obligations. Next: combined assignment alias and liveness audit
@@ -2034,38 +1675,6 @@ Evidence: HOME/tmp/gcc-task-scalar-v138.tztgiN0o.
 Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-SCALAR-STORE-20261204-V138.MD.
 
 #### G2.3 combined-assignment correctness (2026-12-05 v139)
-
-- [x] Reproduce changing-index EXCH miscompilation in ordinary C,
-  including volatile array access. Sequential register update changes
-  the later EA; EXCH evaluates only the old EA. Four expected old
-  guest failures confirmed on AAP/SIMH. Correct code retains three
-  moves; independent-address and stable-index exchanges stay EXCH.
-- [x] Guard EXCH (536) with temporary death after the sequence,
-  operand/EA interference checks and non-side-effecting REG/MEM
-  operands. SETZB (537) allows memory-before-register clear with old
-  index, rejects reverse-order dependency and side-effecting addresses.
-  Ordinary and volatile memory-clear/zero-return controls retain SETZB.
-- [x] Guard halfword-address constructors 538/539 and named literal
-  output move_two_halves (116) with pdp10_halfword_constant_v139.
-  Local numeric/symbolic address fields must be representable; adjacent
-  pair additionally checks source death, distinct ACs and increment
-  range, then uses plus_constant. No raw encoded pointer or extended
-  symbolic address admitted. No separate C failure of these other
-  three rules established. Dedicated BLT setup unchanged.
-- [x] 16 repaired compiler cells, 32/32 guest checks; 24 adjacent BLT,
-  aggregate and scalar regressions assembly-identical, 48/48 guest
-  checks, 256 BLT occurrences retained. Total C replay 42/42 cells,
-  84 checks including four old expected failures. Actual cc1 GDB
-  predicate 220/220 and constructor/recog 32/32 checks pass; eight
-  linked literal-pair guest configurations (48 case executions) pass.
-  Synthetic RTL calls do not prove natural address-peephole reachability.
-  All 20 runtime archives identical.
-- [x] Five changed definitions, 562 unchanged, 567 total, 562
-  generated rows, all 64 profiles unchanged. 132 dynamic output and
-  120 lowering bodies unchanged; 576 output paths and 104 lowering
-  roots mapped. Actual generator replays match, two rebase generations
-  identical; four negative controls reject. Test ownership and full
-  static inventory pass (795 scripts, zero issues).
 
 Combined-assignment obligation closed in the bounded v139 scope.
 General operand domains and relocation semantics remain G5/G3 work.
@@ -2088,28 +1697,6 @@ Evidence: HOME/tmp/gcc-task-assign-v139.BnIY7klF.
 Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-ASSIGNMENT-COMBINE-20261205-V139.MD.
 
 #### G2.3 split pair memory repair (2026-12-05 v140)
-
-- [x] Reproduce discarded volatile DI/DF memory accesses in actual
-  C compiler output, direct fields and pointer-held addresses. O0
-  volatile pointer evaluated twice, O2 required pointee reads omitted.
-  Eight old negative codegen/RTL cells; not guest failure claims.
-- [x] Preserve MEM metadata in scalar splitting, stabilize indirect
-  pair address and reject it in pre-KI10 pair address predicate.
-  Read complete source before split MEM/MEM destination stores.
-  Separate physical word stride (1) from C metadata stride (4).
-  Repair generic direct store_field producer of invalid -3 field
-  offset; new high/low metadata offsets 0/4. General historical
-  MEM producers/alias domains remain G5 work.
-- [x] New fixture 16 cells, adjacent replay 52 cells, 136/136 guest
-  checks (both ABIs, base/native166, AAP/SIMH). Additional field
-  replay 80/80 cells, 160/160 guest checks after harness correction.
-  60 matched DOBJ storage comparisons: 41 same, eight save one
-  word, eleven grow (eight corrected volatile fixture cells and
-  three aggregate-copy cells). All 20 target archives identical.
-- [x] 567 MD definitions, 562 rows, 64 profiles unchanged. 576 output
-  paths and 104 lowering roots mapped; all six generated tables
-  identical. Two rebase runs identical, three negative controls
-  rejected. Both static audits pass (798 scripts, zero errors).
 
 Split pair obligation closed within bounded v140 scope. Next:
 constant ADJBP count narrowing (adjust_ps and all callers), then
@@ -2134,20 +1721,6 @@ Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-VOLATILE-PAIR-20261205-V140.MD.
 
 #### G2.3 signed constant ADJBP count repair (2026-12-05 v141a)
 
-- [x] Audit sole adjust_ps caller and constant expansion paths.
-  Nine v140 full-width RTL misfold controls reproduced; not defined
-  C object-domain failures. Preserve signed target count and use
-  floor quotient/remainder without overflowing host int.
-- [x] Reject v141 after direct numeric pointer construction regression;
-  v141a retains canonical absolute constants and symbolic addresses.
-- [x] 2116 repaired fold checks, 412 additional constructor checks,
-  64 emitted sequences, 72 compiler cells/144 AAP+SIMH guest checks.
-  All 72 C assembly cells and 20 archives identical to v140.
-- [x] 567 definitions, 562 rows, 64 profiles, six generated tables
-  unchanged; 576 output paths and 104 lowering roots mapped. Two
-  rebase runs identical, three negative controls rejected. Ownership
-  and inventory audits clean (801 scripts, 655 special suites).
-
 G2.3d closed in bounded scope. Next G2.3e: prove or repair typed byte
 pointer address wrap, including intermediate Y-address wrap, raw vs
 valid C object domain and full-word increment paths. G3-G7 remain open.
@@ -2169,20 +1742,6 @@ source_complete=false, deployment_ready=false.
 
 #### G2.3 typed local byte-pointer wrap (2026-12-05 v142d)
 
-- [x] Reproduce five typed lowering failures on both models; distinguish
-  synthetic pointer-word tests from defined C object-domain accesses.
-- [x] Preserve metadata with isolated Y addition and zero-Y IBP carrier;
-  floor quotient/remainder bounds residuals to at most 35 steps.
-  Retain raw IBP semantics. Explicit x/I constrained local HRRI fixes
-  the rejected v142b O0 reload failure.
-- [x] 116856 repaired synthetic checks, ten old mismatch checks,
-  2352 direct constructors, 144 C guest checks (72 cells), raw ADJBP
-  template replays, 80 optional archive configurations on both models.
-- [x] 568 definitions, 563 generated rows, 64 profiles, 577 output
-  paths, 104 lowering roots; 567 prior definitions unchanged. Two
-  identical rebases; three negative ledger controls rejected. Inventory
-  and ownership audits clean (805 scripts, 659 special suites).
-
 12 archives byte-identical including all four libgcc archives; eight
 optional archives change. v142d saves 88 resident words across changed
 archive instances versus v142c, but grows versus faulty v141a.
@@ -2198,18 +1757,6 @@ source_complete=false, deployment_ready=false.
 
 
 #### G3a host DAS optimizer repair and inventory (2026-12-05 v143)
-
-- [x] Repair signed immediate value normalization and opaque executable
-  word skip guards; include standard I/O next-word protection.
-- [x] 23 result cases, five output modes, both models: 230 repaired
-  comparisons pass, 108 expected old mismatches; direct file/pipe agree.
-  Correct folded image 131 words vs plain 140, old defective 118.
-- [x] Existing host fast/full, streaming, DOBJ/DARC/DLINK integration,
-  phase/layout and optimizer checks pass. Correct stale indexed-dot
-  zero-store oracle without weakening existing guard.
-- [x] Source inventory: 48 optimizer functions, 22 rewrite families.
-  72 actual GCC -c objects byte-identical; compiler and 20 archives
-  unchanged. Two inventory/object replays identical.
 
 G3a closed in bounded scope. G3b next: audit base encoding/aliases and
 strict profile checks. Confirmed outstanding -B acceptance probes:
@@ -2230,19 +1777,6 @@ source_complete=false, deployment_ready=false.
 
 #### G3b1 DAS shared strict-profile encoding (2026-12-05 v144)
 
-- [x] Establish early JRST bitmask semantics; preserve explicit masks,
-  reject later aliases, ADJSP/ADJBP and noncanonical IBP/XCT fields
-  in historical DAIMOS -B/-K profile. Keep raw numeric data unchanged.
-- [x] Centralize strict checks in shared instruction encoder, including
-  WORD and literal contexts; retain unrestricted encoding.
-- [x] 457 spellings, 8226 unrestricted comparisons, 2742 strict checks
-  per version, 520 old strict acceptances rejected. 342 focused mode
-  controls; G3a's 230 candidate comparisons pass again.
-- [x] 72 GCC -c objects identical, all 20 archives unchanged; two
-  identical rebases; existing DAS suites and inventory audits pass.
-- [x] Native builds: DAS2 saves three words; DAS/DAS1 unchanged.
-  Existing native DAS1 16K process and image gates remain unmet.
-
 G3b1 closed in bounded scope. G3b2 next: confirmed silent AC0 encoding
 for invalid AC tokens (20, 8, bogus), ignored literal index (2), and
 ignored arbitrary literal suffix. Investigate operand parsing and
@@ -2258,21 +1792,6 @@ source_complete=false, deployment_ready=false.
 
 
 #### G3b2a DAS operand fields and data directives (2026-12-05 v145b)
-
-- [x] Share bounded AC/index/device scanner; reject invalid tokens
-  and field overflow. Preserve indexed literal EAs and reject suffix
-  garbage. Nested POINT addresses and BYTE widths parse correctly;
-  reject empty BYTE fields, preserve intentional value truncation.
-- [x] 4495 candidate matrix words, 512 literal RH18 relocations,
-  six positive controls, 145 invalid mode controls (115 previously
-  accepted). 50 correct guest comparisons, 20 old mismatches on
-  both models; old nested POINT rejected in five modes.
-- [x] G3a/G3b1 replays and existing DAS suites pass. 72 GCC objects
-  byte-identical, 20 archives unchanged; two identical rebases.
-  Inventory and ownership audits pass.
-- [x] Native builds: compact v145b saves 39 image words per phase
-  vs v145a. DAS1 grows 37, DAS2 saves 37 vs v144; process peak
-  grows 37, DAS1 process 16752 (368 over 16K). No gate relaxation.
 
 G3b2a closed in bounded scope. G3b2b next: exact mnemonic and alias
 recognition. Confirmed MOV1E, MOVEI1, CONO0, JRSTF0 are accepted as
@@ -2291,21 +1810,6 @@ source_complete=false, deployment_ready=false.
 
 #### G3b2b DAS exact mnemonics and literal symbols (2026-12-05 v146b)
 
-- [x] Exact mnemonic and directive keys; shared 35-word fixed-AC
-  alias table. Preserve JCRY0/1 and valid aliases; reject malformed
-  spellings. Snapshot bare mutable symbols and preserve nested
-  instruction operators. Protect SIXBIT text and fix padding.
-- [x] 457 spellings, 8226 word comparisons, 2742 strict checks
-  per version; 457 collision controls (35 old failures); 240
-  malformed mode checks (180 old acceptances); 45 extra controls.
-  90 repaired literal guest comparisons on both models.
-- [x] G3a/G3b2a and existing suites pass; 72 GCC objects and
-  20 archives unchanged. Source reconciliation and identical
-  repeat ledger; ownership/inventory audits pass.
-- [x] Native builds: final v146b saves 283 image words compared
-  with first v146; DAS1 +105, DAS2 +42 vs v145b. DAS1 process
-  16857 words, 473 over 16K. No gate relaxation.
-
 G3b2b closed in bounded scope. G3b2c next: quote-aware literal
 scanning and documented data/literal boundaries. Confirmed
 .ascii /[123]/ emits a spurious octal 123 literal, and bracket
@@ -2322,18 +1826,6 @@ source_complete=false, deployment_ready=false.
 
 
 #### G3b2c1 DAS quoted text and literal boundaries (2026-12-05 v147e)
-
-- [x] Shared quote boundary handling; no phantom literals from text.
-  Preserve quoted punctuation and raw text before C-comment removal.
-  WORD-wrapped SIXBIT and LONG quoted comma handling corrected.
-- [x] 170 mode controls (95 old failures), 1415 matrix words,
-  315 literal relocations, 90 AAP/SIMH candidate comparisons pass.
-- [x] G3a/G3b2a/G3b2b and existing suites pass; 72 GCC objects and
-  20 archives unchanged; source reconciliation and two identical
-  repeat ledgers. Ownership and inventory audits pass.
-- [x] Native builds: compact v147e saves 29 DAS1 words vs complete
-  v147d, adds five DAS2 words. Compared with v146b, DAS1 +439,
-  DAS2 +265. DAS1 process 17296 words (912 over 16K). No gate relaxation.
 
 G3b2c1 closed in bounded scope. G3b2c2 next: macro argument
 LOAD [SIXBIT /]/] rejects; mixed pair [1,SIXBIT /A,B/] rejects
@@ -2352,22 +1844,6 @@ source_complete=false, deployment_ready=false.
 
 #### G3b2c2 DAS mixed literal fields (2026-12-05 v148c)
 
-- [x] Share raw two-word literal separator for sizing, emission
-  and mutable symbol resolution; preserve quoted punctuation,
-  nested pairs and halfword expressions.
-- [x] Reuse quoted spans in macro argument scan and comment
-  boundaries in macro/iterator substitution; reader distinguishes
-  LONG/raw pair fields from instruction operands via shared
-  classifier. The v148 comment-collision regression is repaired.
-- [x] 180 mode controls (95 old failures), 2520 independent
-  words, 630 relocations and 90 AAP/SIMH comparisons pass.
-- [x] Prior G3a/G3b2 replays and existing suites pass; 72 actual
-  GCC objects and 20 archives unchanged; source reconciliation
-  and two identical repeat ledgers. Inventory audits pass.
-- [x] Native v148c saves 160 image words vs v148b; vs v147e,
-  DAS1 +343, DAS2 +211. DAS1 process 17639 (1255 over 16K).
-  Native gates remain unmet; no gate relaxation.
-
 G3b2c2 and G3b2 closed in bounded compiler-facing scope. Not an
 exhaustive general macro/iterator grammar proof. G3c next:
 relocation and linker transformations, including ordinary GCC
@@ -2383,19 +1859,6 @@ source_complete=false, deployment_ready=false.
 
 
 #### G3c1 DXR LH18 representability (2026-12-05 v149)
-
-- [x] Reproduce installed integrated host DLINK byte-for-byte; repair
-  DAIMOS host/native DXR LH18 load-map loss. Fixed-base and absolute
-  LH18 preserved, RH18 unchanged. MRES two-bit map unchanged; paired
-  output requiring relative LH18 rejects invalid DXR companion.
-- [x] 378 link configurations: 306 identical valid images and 72 old
-  silent losses rejected. Six AAP/SIMH comparisons pass.
-- [x] DOBJ1/DOBJ3 and negative RH18 suites pass. 80 archive cells,
-  40 negative links and four relocated GCC architecture/ABI links
-  pass. 20 archives unchanged; v148c object evidence inherited.
-  Two source-bound rebase manifests identical; inventory audits pass.
-- [x] Native DLINK image 6727 -> 6731 words, BSS 2803 unchanged.
-  Native guest execution outstanding. DAS1 deployment gate unchanged.
 
 G3c1 closed in bounded scope. G3c2 next: DAS dot section identity.
 DATA first word .word .-1 incorrectly emits TEXT+0; multi-object
@@ -2413,19 +1876,6 @@ source_complete=false, deployment_ready=false.
 
 #### G3c2a DAS dot section identity (2026-12-05 v150a)
 
-- [x] Retain explicit dot section before evaluation, including
-  assignments, conditionals, repeats and TEXT literals. Preserve
-  leading dots in raw data expressions and numeric local labels.
-- [x] Original multi-object result corrected from 01000 to 01003.
-  242 object cells (186 old failures), 246 relocations, 1186
-  linked images, six negative and 15 direct controls, 60 candidate
-  AAP/SIMH comparisons pass.
-- [x] Prior G3a/G3b and existing suites pass; 201 v149 link
-  fixture objects, 72 GCC objects, 20 archives unchanged.
-  Two identical source-bound ledgers; inventory audits pass.
-- [x] Native DAS1/DAS2 image 15735/13799; BSS 836/638.
-  Process savings 44/64 words. DAS1 remains 1211 over 16K.
-
 G3c2a closed in bounded scope. G3c2b next: addend representability.
 Explicit RH/LH operands silently truncate out-of-range values;
 distinguish full-word packed metadata from address addends.
@@ -2442,14 +1892,6 @@ source_complete=false, deployment_ready=false.
 
 #### G3c2b DOBJ halfword addends and imported assignments (2026-12-05 v151)
 
-- [x] Validate exact signed-negative/unsigned RH18 and LH18 addends.
-  Preserve legacy packed full-word data and separate WORD36.
-- [x] Retain external EQU/SET identity in the shared spill symbol store;
-  remove the host-only snapshot relocation array and flattened fallback.
-- [x] Clear omitted-half metadata; 348 object and 26 assignment/link
-  cells PASS, 116 old failures. G3a/G3b and dot replays pass.
-- [x] 201 prior link fixture objects, 72 GCC objects and 20 archives
-  unchanged; two identical rebase ledgers; inventory audit PASS.
 - [ ] G3c2c: direct DXR explicit-address overflow still accepted;
   review representability against load-map semantics. Classify
   forward EQU of a later local label (both parent and candidate reject).
@@ -2469,13 +1911,6 @@ source_complete=false, deployment_ready=false.
 
 #### G3c2c1 direct DXR RH18 validation (2026-12-05 v152)
 
-- [x] Check resolved image-relative explicit relocatable RH18 fields
-  before masking, in shared host/native phase 2. Preserve absolute
-  and legacy packed full-word semantics.
-- [x] 315 direct cases PASS, 90 old failures, nine unchanged controls.
-  All seven earlier G3 replays, host fast/full and DOBJ link suites pass.
-- [x] 201 linker fixtures, 72 GCC objects, 20 archive hashes unchanged;
-  two identical source-bound rebases; inventory PASS.
 - [ ] G3c2c2: forward local EQU classification and source-order replay.
   v152 still rejects the prior later-label example as a redefinition.
 - [ ] Remaining G3c and G4-G7.
@@ -2492,17 +1927,6 @@ source_complete=false, deployment_ready=false.
 
 #### G3c2c2 forward assignment identity (2026-12-05 v153)
 
-- [x] Separate private forward anchors from DOBJ imports; finalize
-  single-base EQU/SET chains against completed symbol table before
-  phase export. Preserve true section identity for direct DXR.
-- [x] Retain source-order literal snapshots and duplicate-definition
-  checks. Deferred multi-base expressions replay at their assignment;
-  no general multi-base forward layout or dependency resolution claim.
-- [x] 288 assignment cells, 212 linked images, 174 old failures,
-  30 AAP/SIMH guest comparisons PASS. All eight prior G3 replays
-  and fast/full/link suites pass.
-- [x] 201 linker fixtures, 72 GCC objects, 20 archive hashes unchanged;
-  two identical source-bound rebases; inventory PASS.
 - [ ] G3c3: remaining relocation producer/consumer inventory and
   fold-plan, DOBJ3 WORD36, DARC and optional DXR/MRES modes.
 - [ ] G4-G7.
@@ -2519,14 +1943,6 @@ source_complete=false, deployment_ready=false.
 
 #### G3c3a absolute WORD36 constants (2026-12-05 v154)
 
-- [x] Host/native DLINK consume full 36-bit absolute symbol values
-  without address-range truncation; preserve address validation and
-  full symbol map values.
-- [x] 224 DXR, 14 MRES, four negative host controls; 136 old failures;
-  32 guest comparisons. Resident harness 112 positive/20 negative PASS.
-- [x] LH18, DOBJ1/2/3, WORD36, driver and archive replays pass.
-  1398 prior images, 72 GCC objects, 201 linker fixtures and 20
-  archive hashes unchanged; two identical canonical rebases.
 - [ ] G3c3b: remaining fold-plan and relocation/output domain inventory.
 - [ ] G4-G7.
 
@@ -2542,13 +1958,6 @@ source_complete=false, deployment_ready=false.
 
 #### G3c3b named TEXT fold addends (2026-12-05 v155)
 
-- [x] Remap original symbol offset plus addend, not mapped symbol
-  plus addend. Preserve ordinary links and section-end targets.
-- [x] 336 fold cases, 56 MRES, 160 old failures, 12 guest checks.
-- [x] Exact fold contract and v1141 regression; correct obsolete
-  zero-base LH18 expectation. Prior link/WORD36/LH18 suites pass.
-- [x] 1398 prior images, 72 GCC objects, 20 archive hashes unchanged.
-  Two identical rebases; native DLINK image byte-identical.
 - [ ] G3c3c: remaining relocation/output producer-consumer inventory,
   absolute import maps and optional image modes.
 - [ ] G4-G7.
@@ -2563,13 +1972,6 @@ source_complete=false, deployment_ready=false.
 
 #### G3c3c1 absolute import map validation (2026-12-05 v156)
 
-- [x] Reject malformed complete-map input, validate bounded unsigned
-  octal addresses; preserve the address-only -A contract.
-- [x] 240 valid configurations, 20 MRES cases, 17 malformed controls;
-  12 old incorrect acceptances reproduced.
-- [x] Prior fold/WORD36/LH18/DOBJ/link/driver/archive suites and XIP
-  v218 pass. 1398 prior images, 72 GCC objects, 20 archives unchanged.
-  Two identical rebases; native DLINK image byte-identical.
 - [ ] G3c3c2: optional output modes and UUO relaxation review.
 - [ ] Remaining producer/consumer inventory and G4-G7.
 
@@ -2583,12 +1985,6 @@ source_complete=false, deployment_ready=false.
 
 #### G3c3c2a relocation-aware PURE check (2026-12-05 v157)
 
-- [x] Host/native direct TEXT-write check uses existing RH bitmap.
-- [x] 1728 host policy/image cases; 20 old missed writes; 416
-  resident candidate cases, optimized and unoptimized.
-- [x] Old PURE-marked image modifies TEXT on SIMH; fixed link rejects.
-- [x] Prior linker, XIP and archive suites pass. 1398 prior images,
-  72 GCC objects and 20 archives unchanged; two identical rebases.
 - [ ] G3c3c2b: remaining optional output and UUO relaxation audit.
 - [ ] Final relocation producer/consumer inventory and G4-G7.
 
@@ -2603,12 +1999,6 @@ source_complete=false, deployment_ready=false.
 
 #### G3c3c2b1 resident UUO reference classification (2026-12-05 v158)
 
-- [x] Exact direct-call predicate in native archive resolution and
-  relocation; preserve address-taking and instruction-shaped DATA.
-- [x] 124 host, 320 resident candidate configurations; 52 old
-  incorrect resident results reproduced.
-- [x] PURE and native WORD36 replays; unchanged host tool/source
-  and archive identities; two identical acceptance ledgers.
 - [ ] G3c3c2b2: paired halfword interaction, full veneer table and
   remaining optional output modes.
 - [ ] Final relocation producer/consumer inventory and G4-G7.
@@ -2624,15 +2014,6 @@ source_complete=false, deployment_ready=false.
 
 #### G3c3c2b2 paired UUO relocations and veneer table (2026-12-05 v159)
 
-- [x] Whole-instruction rewrite requires exclusive relocation site
-  in both host and native archive classification and relocation.
-- [x] 224 host, 124 resident candidate cases, 36 host and 98 native
-  old failures. All 29 existing veneer names checked; legacy 065
-  continues to return unsupported.
-- [x] Previous 124 host references, PURE/native WORD36 and prior
-  linker/archive replays PASS. 1398 images, 72 GCC objects, 20
-  archive hashes unchanged; two identical rebases.
-- [x] G3c3c2c: remaining optional image modes and boundary checks (v160a).
 - [ ] Final relocation producer/consumer inventory and G4-G7.
 
 Resident DLINK image 7047 (+161), BSS unchanged 2803. DAS size
@@ -2646,13 +2027,6 @@ source_complete=false, deployment_ready=false.
 
 #### G3c3c2c DXR image extent validation (2026-12-05 v160a)
 
-- [x] Host BSS and fixed-base extent guards; native empty image guard.
-- [x] Preserve large unmarked non-DAIMOS DXR2; retain existing
-  native and mutable-compressible 0300000 image limit.
-- [x] 120 host DXR, 33 XIP cases; 30 old incorrect acceptances.
-  Native optimized/unoptimized layout and header checks pass.
-- [x] Prior linker/archive replays PASS. 1398 images, 72 GCC
-  objects, 20 archive hashes unchanged; two identical rebases.
 - [ ] G3c3d: final relocation producer/consumer inventory.
 - [ ] G4-G7.
 
@@ -2667,15 +2041,6 @@ source_complete=false, deployment_ready=false.
 
 #### G3c3d1 source-bound relocation inventory (2026-12-05 v161)
 
-- [x] Inventory all seven kind numbers, 15 source families (one
-  extended-mode exclusion), 17 replay and 11 suite identities.
-  Retain 47 optimizer functions and 22 rewrite families.
-- [x] Parse 201 fixture objects, 72 GCC objects, 263 archive
-  member instances (150 unique) across all 20 archives.
-  11916 observed relocation records, ABI/index/exports/imports
-  bound. Five companion host tools independently rebuilt identical.
-- [x] Two identical inventory manifests; distinguish integrated
-  DAIMOS tools from standalone daimos-tools bootstrap.
 - [ ] G3c3d2: fix malformed DARC member-count and member-length
   acceptance reproduced on v160a, review host/native archive
   boundary contract and final G3 reconciliation.
@@ -2692,13 +2057,6 @@ source_complete=false, deployment_ready=false.
 
 #### G3c3d2a DARC member framing (2026-12-05 v162a)
 
-- [x] Host/resident member count, framing and selected length checks;
-  writer length/index-offset guards; preserve large unindexed tails.
-- [x] 36 host and 72 resident candidate cases, 22 old host failures.
-  Two writer overflow controls and one compatibility control pass.
-- [x] All 20 archives reconstructed from 263 member instances,
-  byte-identical. 1398 prior images, 72 GCC objects unchanged;
-  prior linker and archive replays pass, two identical rebases.
 - [ ] G3c3d2b: remaining index/member semantic contract, resident
   writer qualification, historical native reference replay and
   final G3 inventory reconciliation.
@@ -2715,19 +2073,6 @@ source_complete=false, deployment_ready=false.
 
 #### G3c3d2b DARC index semantics and final G3 reconciliation (2026-12-05 v163)
 
-- [x] Selected archive entry must resolve its exported definition;
-  retain first-match duplicate selection and lazy unselected members.
-- [x] 12 host, 48 resident index cases; four old host acceptances.
-- [x] Complete v158 historical resident reference matrix: 320
-  candidate cases. Previous host reference replay: 124.
-- [x] Resident DARC writer: 16 complete small-output cases and
-  24 large sparse-input preflight cases, normal/short reads,
-  optimized/unoptimized. Large payload copy not executed.
-- [x] All prior linker/archive replays PASS; 1398 images, 72 GCC
-  objects and 20 archive hashes unchanged. Two identical rebases.
-- [x] Final inventory reconciled: 15 source families, 20 replay
-  and 11 suite identities; 11916 relocations. Original v161
-  malformed archive probes rejected. Two identical inventories.
 - [ ] G4: build-input, decoded instruction/body and semantic coverage
   for 263 member instances (150 distinct objects).
 - [ ] G5-G7.
@@ -2746,17 +2091,6 @@ source_complete=false, deployment_ready=false.
 
 #### G4a runtime build-input provenance (2026-12-05 v164)
 
-- [x] Recompile all 220 libgcc members from original actual
-  v142d command recipes using selected v163 compiler/assembler.
-  Independent assembly emission/preprocessing and reassembly
-  byte-identical; four archives exact.
-- [x] Rebuild all 16 optional archives (43 member instances)
-  from canonical GCC/KCC scripts; separate exact member reassembly.
-- [x] All 263 instances (150 distinct bytes), 20 archives exact.
-  Source, dependency, generated header, recipe and tool hashes bound.
-  Two independent rebuild manifests identical.
-- [x] Initial TEXT bit-pattern inventory: 19726 words, 161 numeric
-  opcode candidates and 239 address classes, not reachability proof.
 - [ ] G4b: executable instruction/data classification, relocation
   dependency and exact semantic/extraction evidence reconciliation;
   qualify remaining supported bodies, including unused corpus members.
@@ -2774,17 +2108,6 @@ source_complete=false, deployment_ready=false.
 
 #### G4b1 runtime stored-word provenance (2026-12-05 v165)
 
-- [x] Strict-base private instrumented DAS reassembly of all
-  263 runtime instances, exact original object bytes.
-- [x] 19726 TEXT words: 19021 instructions, 377 literals, 328
-  inline data. 680 DATA words; 15 optimizer replacements traced.
-- [x] 121 instruction opcodes; 193 comparable address classes
-  (214 with absolute/relocated distinction). All 4667 relocation
-  sites classified; 3646 examined direct local targets in code.
-- [x] Two identical manifests, source/tool/assembly/object/trace
-  identities bound. No production assembler instrumentation.
-- [x] G4b2: dependency, control-transfer and address/operand
-  reconciliation (v166).
 - [ ] G4c: exact semantic/extraction evidence reconciliation
   and uncovered supported bodies.
 - [ ] G2 parent and G5-G7.
@@ -2801,18 +2124,6 @@ source_complete=false, deployment_ready=false.
 
 #### G4b2 runtime dependency and operand review (2026-12-05 v166)
 
-- [x] All 263 member roots, 306 architecture/ABI profiles,
-  612 exact image/map links with independent relocation oracle.
-  Four missing external console service controls reject.
-- [x] All 19 imported names and transitive extraction edges
-  recorded; 333 local, 127 imported and four callback PUSHJ sites.
-- [x] 3646 local and 227 symbolic control targets checked;
-  496 stack returns, 26 never-branch AOJ and four HALT sites
-  classified. Callback semantics retained for G4c.
-- [x] 177 semantic operand/address categories. All 121 numeric
-  opcodes and candidate ordinary sample keys have prior samples;
-  no general dynamic pricing or execution claim.
-- [x] Two identical manifests, current source/tool identities.
 - [ ] G4c: exact semantic/execution evidence and uncovered
   supported runtime member bodies.
 - [ ] G2 parent and G5-G7.
@@ -2830,17 +2141,6 @@ source_complete=false, deployment_ready=false.
 
 #### G4c1 integer runtime semantic qualification (2026-12-05 v167)
 
-- [x] 24 directly called integer exports per libgcc profile;
-  four architecture/ABI profiles, both PDP-6 emulators.
-- [x] 190 exact linked images/maps, 380 guest runs, 33352
-  result-word/callee-save/SP oracle calls. 84 direct member
-  instances, 44 distinct object identities.
-- [x] Reuse v30/v36/v38 and add native71 division/checked vectors.
-  Initial unsigned sign-copy oracle corrected to documented v59m
-  ABI; entire final matrix passed. No implementation change.
-- [x] Two identical independent revalidation ledgers; exact
-  tested exports and status for all 263 archive instances.
-- [x] G4c2: floating/conversion semantic evidence, exact providers (v168).
 - [ ] G4c3: checked terminal paths, local tables/data and
   compatibility helpers, core libc and optional runtime semantics.
 - [ ] G2 parent and G5-G7.
@@ -2858,15 +2158,6 @@ source_complete=false, deployment_ready=false.
 
 #### G4c2 floating runtime semantic qualification (2026-12-05 v168)
 
-- [x] All 23 libgcc floating/conversion exports per four profiles,
-  plus ten native-only KCC conversion entry points on both archs.
-- [x] 112 exact image/map links, 224 guest runs, 20352 oracle
-  calls; 75 direct member instances and 47 distinct objects.
-- [x] Two identical independent revalidation ledgers; exact
-  cumulative member/export coverage joined to v167.
-- [x] Cumulative 159/263 member instances and 91/150 distinct
-  object identities directly exercised; 302 links, 604 guest runs,
-  53704 calls.
 - [ ] G4c3: checked terminal paths, table/data and compatibility
   classification, remaining libc/optional runtime semantics.
 - [ ] G2 parent and G5-G7.
@@ -2883,17 +2174,6 @@ source_complete=false, deployment_ready=false.
 
 #### G4c3a libgcc compatibility and terminal paths (2026-12-05 v169)
 
-- [x] 88 exact image/map links, 176 AAP/SIMH guest runs,
-  76 terminal links (72 overflow and four direct abort controls).
-- [x] Five local BADL tables in each of four profiles:
-  134 affine intervals per profile, 2144 executed endpoints.
-- [x] __main, __gcc_bcmp and __clear_cache execution; explicit
-  structural scope for 28 compatibility/data member instances,
-  including extended BADX exclusion and unsupported dummy divider.
-- [x] All 220 libgcc member instances have export dispositions.
-  Cumulative 223/263 instances, 122/150 distinct identities
-  accounted for (execution, data, or explicit exclusions).
-- [x] Two audit-only manifests match the execution manifest.
 - [ ] G4c3b: 40 optional member instances (28 distinct identities):
   libc/string/byte, ctype, heap, math/errno, stdio and console.
 - [ ] G2 parent and G5-G7.
@@ -2910,18 +2190,6 @@ source_complete=false, deployment_ready=false.
 
 #### G4c3a remaining libgcc contracts (2026-12-05 v169)
 
-- [x] All 18 remaining exports per libgcc profile accounted for.
-  All local byte-pointer adjustment tables: 134 affine intervals,
-  50855839 slot/difference combinations per profile; 268 endpoint
-  witnesses per profile on both PDP-6 emulators.
-- [x] Byte comparison, cache no-op, startup no-op, checked SI/DI
-  overflow and actual abort; 68 terminal cases per full run.
-- [x] All 220 libgcc member instances accounted for: 192 with
-  guest evidence, 28 static classifications. Extended pointer
-  tables excluded; generic division dummy not a division helper.
-- [x] Two full runs: each 80 links, 160 guest executions. Images
-  and results match; three SIMH post-HALT disassembly differences
-  retained in raw evidence. Two identical revalidation ledgers.
 - [ ] G4c3b: remaining 40 optional member instances (28 identities),
   core libc, ctype, heap, math, stdio and console adapter.
 - [ ] G2 parent and G5-G7.
@@ -2939,16 +2207,6 @@ source_complete=false, deployment_ready=false.
 
 #### G4c3b1 core libc and ctype semantics (2026-12-05 v170a)
 
-- [x] 74 exact image/map links, 148 AAP/SIMH guest results,
-  all remaining core libc exports on both ABIs and native ctype.
-- [x] Memory/BLT/string/packed-byte tests; bounded independent
-  search witnesses (960 per profile); all 512 C-locale characters
-  plus EOF. Exact caller relocation and provider identities.
-- [x] 25 additional member instances, 13 distinct identities.
-  Cumulative 248/263 instances and 135/150 identities with
-  dispositions. Two audit-only manifests equal execution.
-- [x] G4c3b2 (v171a): remaining 15 instances and distinct identities:
-  heap, math/errno, stdio v1/v2/v3 and native console adapter.
 - [ ] G2 parent and G5-G7.
 
 Initial Cartesian search stopped for simulator wall-time cost;
@@ -2964,16 +2222,6 @@ source_complete=false, deployment_ready=false.
 
 #### G4c3b2 remaining optional runtime semantics and G4 closure (2026-12-05 v171a)
 
-- [x] 102 exact image/map links, 204 AAP/SIMH runs, all 15
-  remaining member instances (15 distinct objects).
-- [x] Heap, math/errno, stdio v1/v2/v3, explicit callback and
-  mock WRITECHAR console semantics; actual provider identities.
-- [x] Two genuine console veneer links and two missing-veneer
-  controls; no booted monitor execution claimed.
-- [x] Every export of all 263 instances (150 distinct objects)
-  accounted for: 235/136 guest, 28/14 static/excluded.
-- [x] 566 cumulative exact semantic links, 1132 guest runs.
-  Two final source-bound G4 ledgers identical.
 - [ ] G2 parent reconciliation and G5-G7.
 
 G4 closed in bounded compiler-facing scope. Finite witness
@@ -2990,15 +2238,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5a1 scalar domain / named record array selector repair (2026-12-05 v172a)
 
-- [x] Reproduce direct dynamic right-half member-array selector
-  bug on both models: 01234 instead of 1.
-- [x] Correct shared native reference coordinate eligibility
-  for named word-addressed records with dynamic member subscripts.
-- [x] Private corrected cc1; 104 exact image/map links, 208
-  guest checks, two identical evidence audits. All 20 archives
-  and 263 members rebuild exactly.
-- [x] Rebase G1-G3 compiler source/tool and bounded emitted corpus
-  evidence to the new cc1 (v173; G2 semantic parent remains open).
 - [ ] General scalar predicate, standalone-store pricing and
   remaining G5 semantic/cost domains.
 - [ ] G2 parent and G6-G7.
@@ -3016,17 +2255,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5a2 compiler evidence rebase (2026-12-05 v173)
 
-- [x] Actual corrected cc1: 568 unchanged MD definitions,
-  563 generated rows, 64 profile states; six regenerated
-  tables byte-identical. 577 output paths and 104 lowering
-  root identities retained. Exact reviewed backend delta.
-- [x] Recompile 72 G3 objects: 60 byte-identical, 12 changed
-  byte-pointer torture configurations. 12 exact image/map
-  replays and 24 guest results PASS.
-- [x] 7004 relocations (previously 7068); unchanged form domain,
-  ABI and import/export identities (offsets may change).
-  All 20 archive hashes and G3 tool/source identities verified.
-- [x] Two identical audit manifests; three negative controls reject.
 - [ ] General scalar predicate, standalone-store pricing and
   remaining G2/G5 semantic domains; G6/G7.
 
@@ -3042,21 +2270,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5a3a direct standalone scalar-store pricing (2026-12-05 v174a)
 
-- [x] Actual cc1 audit identifies three recognized direct
-  stores with missing prices: scalar QI MOVEM, scalar HI HRRM,
-  full-word HI zero-extension HRRZM.
-- [x] One bounded shared helper for both cost hooks:
-  5650/8216/8216 ticks (6/8/8 GCC cost units). No MD or
-  general scalar predicate change.
-- [x] 444 old and 444 new recognition/cost probes; six
-  corrected positives, other 438 records identical.
-  62496 existing ordinary word timing samples validated.
-- [x] 104 exact semantic links, 208 guest results, all 104
-  assembly/object/image/map identities preserved. 20 archives
-  and 263 members independently rebuilt byte-identically.
-- [x] 72 G3 objects unchanged; 568 definitions, 563 generated
-  rows, 64 profiles and six generated tables preserved.
-  Two identical audit ledgers for each cost/semantic/rebase.
 - [ ] G5a3b: general scalar MEM predicate and remaining
   standalone store forms, including metadata/frame fallback.
 - [ ] Remaining G2/G5 semantic/pricing and G6-G7.
@@ -3075,16 +2288,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5a3b1 scalar field insert correctness repair (2026-12-05 v175a)
 
-- [x] Reproduce destructive low-nine-bit insert into full word:
-  old MOVEM loses upper 27 bits; both PDP-6 models fail.
-- [x] Require proven narrow declaration for destructive scalar
-  selection; use existing field insert emitter otherwise.
-  Three MD definitions changed; general predicate unchanged.
-- [x] 120 exact links, 240 guest results pass; four separate
-  old/new controls. Previous 104 semantic and 72 G3 objects
-  byte-identical. All 20 archives/263 members rebuilt exactly.
-- [x] Regenerated 568 definitions, 563 rows, 64 profiles and
-  six compiler tables verified; two matching audit passes.
 - [ ] General metadata/frame fallback predicate and remaining
   standalone-store pricing; other G2/G5 domains; G6/G7.
 
@@ -3101,13 +2304,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5a3b2a scalar metadata and frame qualification (2026-12-05 v176a)
 
-- [x] Actual cc1 metadata classifier matrix: 240 shapes,
-  12 profiles, 2880 probes; 8 narrow-slot, 113 general-only,
-  119 rejected. No profile differences.
-- [x] 96 exact semantic links, 192 guest results. Stack pointer
-  insertion, packed storage and new volatile local pointer/
-  scalar/record-array guard fixture.
-- [x] Two matching audit-only revalidations of both manifests.
 - [ ] G5a3b2b: bind broad-only classification to actual legal
   producer/consumer RTL; general frame fallback and remaining
   standalone store pricing.
@@ -3126,14 +2322,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5a3b2b bounded actual scalar provenance (2026-12-05 v177)
 
-- [x] 200 unique v175a/v176a caller configurations recompiled
-  under actual cc1 GDB trace; all assembly hashes identical.
-- [x] 1444 accepted calls at 15 branch/caller sites, all scalar
-  flag; no frame fallback observed. Every accepted MEM has
-  integer VAR/PARM declaration metadata and known zero offset.
-  All 88 gen_movhi calls concern 18-bit scalar declarations.
-- [x] Both fallback trace positive controls pass; repeated
-  evidence validation matches both reports.
 - [ ] Unobserved producer/consumer domains and remaining
   standalone-store / indexed/indirect pricing; G2/G5-G7.
 
@@ -3150,17 +2338,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5a3c preserving field-store pricing (2026-12-05 v178a)
 
-- [x] Three recognized but unpriced field-store shapes:
-  masked QI, QI subreg and HI subreg low-field inserts.
-- [x] Bounded shared helper: proven direct-symbol full-word
-  integer declaration, known zero offset, alignment and
-  no destination side effects. DPB 13167, HRRM 8216 ticks.
-- [x] 480 probes per compiler: 12 corrected, 468 unchanged.
-  62496 word samples and 400 byte components validated.
-- [x] 120 exact links, 240 guest results pass. All 120 prior
-  objects/images/maps, all 72 G3 objects, all 20 runtime
-  archives and 263 members unchanged. MD/profile and six
-  generated table identities retained. Matching audits.
 - [ ] Remaining indexed/indirect and uncertain-metadata
   scalar/store pricing; general fallback producer reachability.
 - [ ] Other G2/G5 domains and G6-G7.
@@ -3177,15 +2354,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5a3d1 indexed and indirect HRRZM pricing (2026-12-05 v179b)
 
-- [x] Ordinary indexed/indirect HRRZM priced by existing core
-  overlap model with binary-read rather than MOVEM schedule.
-- [x] 1512 probes per compiler, 40 corrected, 1472 unchanged.
-  62496 word samples, 224 additional EA bounds and five
-  representative schedule witnesses validated.
-- [x] 120 exact links, 240 guest runs, all prior 120 semantic
-  objects/images/maps, 72 G3 objects, 20 runtime archives and
-  263 member instances unchanged. MD/profile and six tables
-  unchanged. Two identical retained-evidence audits.
 - [ ] Remaining indexed narrow/field stores and uncertain
   metadata, symbolic indexed and other excluded address forms.
 - [ ] General predicate reachability, remaining G2/G5 and G6-G7.
@@ -3204,14 +2372,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5a3d2 indexed narrow scalar store pricing (2026-12-05 v180a)
 
-- [x] Price proven word-addressed indexed QI MOVEM and HI
-  HRRM using actual declaration metadata and shared EA model.
-- [x] 2112 probes per compiler: 48 corrected, 2064 unchanged.
-  62496 word samples and 192 additional EA bounds validated.
-- [x] 120 exact links, 240 guest results pass. All 120 prior
-  assemblies/objects/images/maps, 72 G3 objects, 20 runtime
-  archives and 263 member instances unchanged. MD/profile
-  inventory and six generated tables unchanged. Matching audits.
 - [ ] G5a3d3 indexed preserving field-store pricing.
 - [ ] Other excluded scalar metadata/address forms, general
   fallback provenance, remaining G2/G5 domains and G6-G7.
@@ -3229,14 +2389,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5a3d3 indexed preserving field-store pricing (2026-12-05 v181a)
 
-- [x] Reuse explicit-field timing for proven full-word indexed
-  masked QI and narrow subreg stores: DPB 14578, HRRM 8216-8296.
-- [x] 1392 probes per compiler: 96 corrected, 1296 unchanged.
-  62496 word samples, 400 byte components, 128 EA bounds.
-- [x] 120 exact links, 240 guest results pass. Prior 120
-  assembly/object/image/map identities, 72 G3 objects, 20
-  archives and 263 members unchanged. MD/profile inventory
-  and six generated tables unchanged; matching audits.
 - [ ] Remaining symbolic indexed, indirect and ambiguous
   scalar/field domains; general fallback reachability.
 - [ ] Other G2/G5 and G6-G7 obligations.
@@ -3254,17 +2406,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5a3d4 symbolic indexed store pricing (2026-12-05 v182b)
 
-- [x] Share ordinary local symbolic index guard and existing
-  unknown-Y carry prices across narrow, zero-extending and
-  preserving field stores.
-- [x] 1080 probes per compiler: 140 corrected, 940 unchanged.
-  62496 word samples, 400 byte components and 336 EA bounds.
-  Corrected audit expectation for eight legitimate unflagged
-  narrow frame fallbacks; candidate unchanged.
-- [x] 120 exact links, 240 guest results pass. All 120 prior
-  assemblies/objects/images/maps, 72 G3 objects, 20 runtime
-  archives and 263 members unchanged. MD/profile inventory
-  and six generated tables unchanged; matching audits.
 - [ ] Indirect reconstruction and remaining excluded
   scalar/field and metadata domains; fallback reachability.
 - [ ] Other G2/G5 and G6-G7 obligations.
@@ -3282,19 +2423,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5a3d5a indirect field reconstruction pricing (2026-12-05 v183a)
 
-- [x] Correct HRRZ pointer-fetch overlap in existing rebuilt
-  field access model; admit proven zero-offset full-word
-  declaration-backed nested SI field stores.
-- [x] 10584 probes per compiler: 80 new prices, 48 corrected
-  store and 36 corrected load prices; 10420 unchanged.
-  62496 word samples, 400 byte components, 176 EA bounds.
-- [x] Actual emitter fragments assembled into independent
-  preservation oracle; 72 stores and 72 readbacks on each
-  of both PDP-6 emulators. Exact DXR/map replay.
-- [x] 120 ordinary exact links, 240 guest runs, all prior
-  120 assembly/object/image/map hashes, 72 G3 objects,
-  20 archives and 263 members unchanged. MD/profile inventory
-  and six generated tables unchanged; matching audits.
 - [ ] G5a3d5b optional ADDI / PLUS(MEM,Y) output provenance
   and prior unrecognized anonymous price domain.
 - [ ] Remaining scalar metadata/fallback and G2/G5-G7.
@@ -3312,19 +2440,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5a3d5b displaced indirect field selector repair (2026-12-05 v185a)
 
-- [x] Reproduce negative-offset ADDI carry into pointer I/X:
-  old TLO corrupts adjacent memory on AAP and SIMH.
-- [x] Replace full selector half with HRLI after nonzero
-  displacement; keep zero-displacement TLO. Same instruction
-  count and scratch requirement.
-- [x] 189 stores/189 readbacks per emulator, seven offsets,
-  three widths, wrap and neighbour checks. Minimal old/new
-  controls pass their corrected expected failure/success.
-- [x] Reject invalid anonymous nested address prices:
-  4320 probes per compiler, 20 removed, 4300 unchanged.
-- [x] 120 ordinary links, 240 guest runs, prior 120 semantic
-  and 72 G3 objects, 20 archives/263 members unchanged.
-  MD/profile and six tables unchanged; matching audits.
 - [ ] Natural derived-address producer reachability, AC0
   alias/interference, remaining scalar metadata/fallback,
   pair operands and G2/G5-G7 obligations.
@@ -3343,13 +2458,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5a3d5c AC0 field reconstruction provenance (2026-12-05 v186)
 
-- [x] Review fixed AC0 and explicit split-store/fragment callers.
-- [x] 200 retained caller assemblies identical; 2392 final emitter
-  calls, 44 genuine reconstructions, all nonzero data registers.
-- [x] 84 additional exact links, 168 guest runs PASS; 1116 more
-  traced output calls and new packed cross-word preservation fixture.
-- [x] Actual emitter synthetic AC0-source collision reproduced;
-  five valid controls pass on both models. Two matching audits.
 - [ ] Natural split-store AC0 and derived-address producer reachability,
   remaining alias/interference, scalar metadata/fallback, pair
   operands and G2/G5-G7.
@@ -3366,19 +2474,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5a3d5d named packed scalar lowering (2026-12-05 v187c)
 
-- [x] Natural named volatile packed-word regression fails on both
-  models; first correction exposes independent memory-home parameter
-  failure. Preserve both negative control cohorts.
-- [x] Admit proven direct volatile and memory-resident parameter
-  scalar roots to early physical slices, preserving volatility and
-  assignment value without a reread.
-- [x] 316 candidate exact links, 632 guest runs PASS; six old/mid
-  negative control links and 12 expected-failure guest results.
-- [x] All 284 prior assemblies, 72 G3 objects, 20 archives and
-  263 runtime members unchanged; MD/profile/table rebase passes.
-- [x] Actual late split calls 54 old / 18 intermediate / 0 new;
-  48 volatile assignment functions have exact destination accesses.
-  Two matching audits.
 - [ ] Natural nested split-store AC0 and derived-address reachability,
   remaining scalar metadata/fallback, general alias/interference,
   pair operands and G2/G5-G7.
@@ -3395,16 +2490,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5a3d5e volatile packed array and parameter lowering (2026-12-05 v188a)
 
-- [x] Reproduce constant/dynamic array, volatile memory-home parameter
-  and multidimensional packed scalar failures.
-- [x] Admit already proven continuous-record array element and parameter
-  roots in the volatile access guard; retain physical coordinates.
-- [x] 364 candidate exact links, 728 guest runs PASS; five old
-  negative control links and ten expected-failure results.
-- [x] 316 historical assemblies, 72 G3 objects, all 20 archives and
-  263 runtime members identical. MD/profile/table rebase passes.
-- [x] Old late split calls 36, new zero; 32 exact constant-index
-  assignment functions without reread. Two matching audits.
 - [ ] Natural nested split-store AC0 and derived-address reachability,
   remaining scalar metadata/fallback, general alias/interference,
   pair operands and G2/G5-G7.
@@ -3421,15 +2506,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5a3d5f dynamic packed parameter subobjects (2026-12-05 v189a)
 
-- [x] Reproduce dynamic packed parameter stride error on both models.
-- [x] Admit proven memory-home continuous-record parameter scalar
-  subobjects with dynamic byte strides in the existing coordinate walker.
-- [x] 380 candidate exact links, 760 guest runs PASS; three old
-  negative control links and six expected-failure results.
-- [x] 364 historical assemblies, 72 G3 objects, all 20 archives
-  and 263 members identical. MD/profile/table rebase passes.
-- [x] 12 old/0 new late split calls in focused traces.
-  Two matching retained-evidence audits.
 - [ ] Natural nested split-store AC0 and derived-address reachability,
   remaining scalar metadata/fallback, general alias/interference,
   pair operands and G2/G5-G7.
@@ -3446,15 +2522,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5a3d5g packed subobjects of named enclosing aggregates (2026-12-05 v190a)
 
-- [x] Reproduce the enclosing-record volatile scalar failure.
-- [x] Accept proven named word-addressed record and union roots
-  in the existing physical-coordinate path.
-- [x] 396 candidate exact links, 792 guest runs PASS; three old
-  negative control links and six expected-failure results.
-- [x] 380 historical assemblies, 72 G3 objects, all 20 archives
-  and 263 members identical. MD/profile/table rebase passes.
-- [x] 12 old/0 new late split calls; 32 assignment deposit checks.
-  Two matching retained-evidence audits.
 - [ ] Natural nested split-store AC0 and derived-address reachability,
   remaining scalar metadata/fallback, general alias/interference,
   pair operands and G2/G5-G7.
@@ -3471,14 +2538,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5a3d5h packed indirect and parameter enclosing roots (2026-12-05 v191a)
 
-- [x] Reproduce indirect and dynamic word-stride parameter failures.
-- [x] Admit proven word-addressed indirect and memory-home parameter
-  roots; preserve word-stride coordinates in physical scalar lowering.
-- [x] 428 candidate exact links, 856 guest runs PASS; four old
-  negative control links and eight expected-failure results.
-- [x] 396 historical assemblies, 72 G3 objects, all 20 archives
-  and 263 members identical. MD/profile/table rebase passes.
-- [x] 22 old/0 new late split calls; two matching retained audits.
 - [ ] Natural nested split-store AC0 and derived-address reachability,
   remaining scalar metadata/fallback, general alias/interference,
   pair operands and G2/G5-G7.
@@ -3495,14 +2554,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5a3d5i packed union root qualification (2026-12-05 v192)
 
-- [x] Qualify indirect and memory-home union roots with dynamic
-  word strides, three crossing field positions and one-word
-  register/memory-home parameter forms.
-- [x] 32 new exact links, 64 guest results PASS; 700 traced calls
-  without nested/derived reconstruction or late scratch stores.
-- [x] Twenty O2 selector/function checks and two matching audits.
-- [x] Bind unchanged v191a source, compiler, tools and archives.
-  Retain 428 prior links; 460 distinct bounded cells overall.
 - [ ] Natural nested split-store AC0 and derived-address reachability,
   remaining scalar metadata/fallback, general alias/interference,
   pair operands and G2/G5-G7.
@@ -3519,14 +2570,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5a3d5j packed byte-stride subobjects of word roots (2026-12-05 v193a)
 
-- [x] Reproduce the mixed-stride packed scalar failure on both models.
-- [x] Preserve the byte/word displacement distinction, convert word
-  roots to byte zero for mixed strides and use existing physical lowering.
-- [x] 476 candidate exact links, 952 guest runs PASS; three old controls
-  and six expected-failure results.
-- [x] 460 historical assemblies, 72 G3 objects, all 20 archives and 263
-  members identical. MD/profile/table rebase passes.
-- [x] 36 old/0 new late split calls. Two matching retained audits.
 - [ ] Natural nested split-store AC0 and derived-address reachability,
   mixed dynamic word/byte strides and narrower fields, remaining scalar
   metadata/fallback, alias/interference, pair operands and G2/G5-G7.
@@ -3544,13 +2587,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5a3d5k combined packed word/byte stride qualification (2026-12-05 v194)
 
-- [x] Qualify combined dynamic word and byte strides, narrower
-  signed/unsigned crossing fields and aligned nine-bit parameter fields.
-- [x] 32 new exact links, 64 guest results PASS; 116 traced calls
-  in byte fixture, dynamic grid uses ordinary word operations.
-- [x] Sixteen O2 function checks and two matching evidence audits.
-- [x] Bind unchanged v193a sources, compiler, tools and archives.
-  Retain 476 previous cells; 508 distinct bounded cells overall.
 - [ ] Natural nested split-store AC0 and derived-address reachability,
   mixed-stride pair fields, general scalar metadata/fallback,
   alias/interference, exceptional RTL and G2/G5-G7.
@@ -3567,15 +2603,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5a3d5l mixed-stride D-format pair fields (2026-12-06 v195b)
 
-- [x] Reproduce the mixed-stride D-format pair failure on both models.
-- [x] Admit DFmode to existing physical-coordinate pair lowering;
-  retain the other pair-mode exclusions.
-- [x] 540 candidate exact links, 1080 guest runs PASS; three old
-  controls and six expected failures.
-- [x] Independent 24-word representation oracle in 16 new cells.
-- [x] 508 historical assemblies, 72 G3 objects, all 20 archives
-  and 263 members identical. MD/profile/table rebase passes.
-  Two matching retained audits.
 - [ ] Natural nested split-store AC0 and derived-address reachability,
   mixed-stride SCmode, volatile/memory-home pair fields, general
   scalar metadata/fallback, alias/interference and G2/G5-G7.
@@ -3592,15 +2619,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5a3d5m volatile and memory-home D-format pairs (2026-12-06 v196a)
 
-- [x] Reproduce volatile mixed-stride and by-value pair failures.
-- [x] Admit DFmode through existing memory-home and volatile root
-  guards, preserving volatile MEM metadata at all static consumers.
-- [x] 572 candidate exact links, 1144 guest runs PASS; six old
-  controls and twelve expected failures.
-- [x] Sixteen volatile physical-word oracle cells and twenty O2
-  final RTL volatility checks.
-- [x] 540 historical assemblies, 72 G3 objects, all 20 archives
-  and 263 members identical; two matching retained audits.
 - [ ] Mixed-stride SCmode and other pair layouts; repeated middle
   word accesses and volatile physical transaction semantics.
 - [ ] Natural nested split-store AC0 and derived-address reachability,
@@ -3618,15 +2636,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5 packed SF and full-width constant conversion (2026-12-06 v197b)
 
-- [x] Repair full-width packed SFmode coordinate lowering and raw-bit
-  assignment/result handling in expr.c.
-- [x] Repair the 32-bit truncation in the SF constant encoding and
-  decoding interfaces (real.c), and raw constant RTL (emit-rtl.c).
-- [x] 48 new configurations, 96 fresh guest passes; six v196a negative
-  control executions. Recompile all 572 historical assemblies exactly;
-  retain 1144 previously verified guest results, not fresh executions.
-- [x] Source-rebuild 20 archives / 263 members; 72 G3 objects and six
-  generated tables identical. Consolidate validation after related fixes.
 - [ ] Remaining packed pair modes, volatile transaction semantics,
   nested AC0 interference, derived reachability, and G2/G5-G7 coverage.
 
@@ -3640,17 +2649,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5 shared-word packed pair accesses (2026-12-06 v198b)
 
-- [x] Repair the shared 72-bit physical access path in expr.c:
-  read middle word once, construct complete middle-word stores,
-  preserve boundaries, access two words when aligned.
-- [x] 16 new and 76 changed historical configurations, plus 32
-  existing SCmode configurations; 248 fresh candidate guest passes.
-  544 historical assemblies unchanged, 1088 retained guest results.
-- [x] Four v197b O2 controls reproduce duplicate middle-word
-  references; 32 old and 32 new fixed assembly/RTL function checks.
-- [x] Rebuild 20 archives / 263 members; 72 G3 objects and six
-  generated tables remain identical. New O2 PDP-6 regression
-  TEXT decreases by 61 words; DATA/BSS unchanged.
 - [ ] Mixed-stride SCmode, other pair layouts, dynamic volatile
   bus-level qualification, AC0/derived reachability and G2/G5-G7.
 
@@ -3664,16 +2662,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5 packed integer pairs (2026-12-06 v199b)
 
-- [x] Repair full-width packed DImode physical lowering, including
-  mixed byte stride, volatile roots, by-value parameters, conversions
-  and local constructors, reusing the v198b raw pair helper.
-- [x] 32 new configurations / 64 fresh guest passes across both
-  integer ABIs, base/PDP-6 and O0/O1/O2/Os. Four old controls,
-  eight expected failures. 32 fixed assembly/RTL function checks.
-- [x] All 668 historical assemblies byte-identical; retain 1336
-  verified guest results through their actual artifact origins.
-- [x] Rebuild 20 archives / 263 members; 72 G3 objects and six
-  generated tables remain identical.
 - [ ] Mixed-stride SCmode and other pair layouts, dynamic volatile
   bus-level qualification, AC0/derived reachability and G2/G5-G7.
 
@@ -3687,18 +2675,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5 early packed word store splitting (2026-12-06 v200b)
 
-- [x] Lower local packed full-word stores into two explicit
-  preserving RTL slices before reload; snapshot the indirect
-  address and avoid AC0 source/pointer collision. Reject malformed
-  residual local late SETs instead of silently corrupting data.
-- [x] 12 injected configurations, 24 variants each, 24 fresh
-  candidate guest passes. Actual v199b final-output injection
-  reproduces failure on both models. Synthetic, not natural.
-- [x] All 700 prior natural assemblies identical; retain 1400
-  verified guest results through their original artifact origins.
-- [x] Rebuild 20 archives / 263 members, 72 G3 objects identical.
-  Three changed MD definitions out of 568; six regenerated tables,
-  three changed and three identical, unchanged generator binaries.
 - [ ] Natural former late split/derived producer reachability,
   symbolic selector normalization control, exact price joining,
   remaining metadata, pair/volatile domains and G2/G5-G7.
@@ -3713,15 +2689,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5 signed symbolic packed word addresses (2026-12-06 v201a)
 
-- [x] Repair signed local RH18 addends in packed word normalization
-  and common word address printing. Old symbol+0777777 relocation
-  rejected; corrected symbol-1 links successfully.
-- [x] 12 injected configurations, 48 variants each, 24 guest passes.
-  One old negative control fails at checked relocation, as expected.
-- [x] All 700 prior natural and 12 prior injected configurations
-  recompile identically; retain 1424 verified guest results.
-- [x] 20 archives / 263 members rebuilt identically; 72 G3 objects
-  and six generated tables identical.
 - [ ] Exact price joining, natural late split/derived reachability,
   remaining pair/volatile domains and G2/G5-G7.
 
@@ -3735,20 +2702,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5 dynamic packed scalar transactions (2026-12-06 v202a)
 
-- [x] Repair redundant read before aligned dynamic full-word
-  volatile stores in expr.c. Preserve crossing and narrow paths.
-- [x] Address-specific modeled AAP request trace: 16 configurations,
-  256 marked intervals, exact scalar/DI dynamic physical requests.
-  Old control reproduces extra aligned read despite correct RAM values.
-- [x] 716 natural configurations: 548 identical, 152 changed,
-  16 new; 336 fresh guest passes, 1096 retained. All 24 earlier
-  split/symbol injection configurations identical, 48 retained passes.
-- [x] All 20 archives / 263 members rebuilt identically; 60 G3
-  objects identical, 12 changed decoded/independently replayed,
-  24 guest passes. Six generated tables unchanged.
-- [x] Focused PDP-6/native71 O2 fixture TEXT 395 -> 398 words,
-  DATA/BSS unchanged; AAP instructions 12764 -> 12760.
-  Accept three extra TEXT words for correct volatile access.
 - [ ] Remaining SCmode/pair and volatile access families, natural
   late split/derived reachability, exact cost joining and G2/G5-G7.
 
@@ -3763,21 +2716,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5 dynamic packed wide bitfields (2026-12-06 v203a)
 
-- [x] Repair partial DImode packed field coordinates and arithmetic
-  payload conversion in expr.c. Preserve adjacent bits; truncate
-  assignment results without volatile reread.
-- [x] Generated independent signed/unsigned 37/45/52/53/70/71-bit
-  grid; 48 new fixture configurations plus 32 existing v60b cells.
-  160 fresh guest passes; four old expected failures.
-- [x] 16 modeled AAP request traces / 256 marked partial-wide
-  intervals, exact physical requests; retain prior 256 intervals.
-- [x] 716 historical assemblies and 24 injected configurations
-  identical; retain 1432 + 48 verified guest results.
-- [x] 20 archives / 263 members rebuilt identically; 72 G3
-  objects identical to v202a; six generated tables unchanged.
-- [x] Independent EDCORE-only Makefile delta reconciled by exact
-  old hash and four actual driver/Makefile archive queries.
-  No complete DAIMOS integration qualification.
 - [ ] Remaining SCmode/pair and volatile access families, scalar
   metadata/frame and derived reachability, exact cost joining,
   G2/G5-G7.
@@ -3793,19 +2731,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5 embedded packed element addresses (2026-12-06 v204c)
 
-- [x] Repair local dynamic ADDR_EXPR stride scaling for embedded
-  packed record arrays; use declared record extent.
-- [x] Admit existing SCmode mixed-stride and memory-home parameter
-  access paths; use physical slices for fixed parameter components.
-- [x] Ordinary 3/7/11-byte address regression plus two mechanically
-  derived existing SCmode fixtures; 48 new configurations, 96 fresh
-  guest passes and eight expected old failures.
-- [x] All 796 historical and 24 injected assemblies identical;
-  retain 1592 + 48 guest results and 512 prior pulse intervals.
-- [x] 20 archives / 263 members rebuilt identically; 72 G3
-  objects and six generated tables unchanged.
-- [x] Independent EDCORE v1-to-v3 include dependency delta checked
-  against prior exact hash and four actual archive selection queries.
 - [ ] Remaining SCmode-specific volatile whole-pair store and
   transaction provenance; scalar metadata/frame and derived
   reachability, exact cost joining, G2/G5-G7.
@@ -3821,18 +2746,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5 packed store cost admission (2026-12-06 v205a)
 
-- [x] Dynamic named SCmode whole-pair transaction grid: 16
-  configurations, 32 fresh guest passes on v204c, 128 SCmode
-  plus 128 scalar intervals, 16 negative traces rejected.
-- [x] Reject unsplit crossing packed word stores in both cost hooks,
-  matching movsi recognition. Synthetic 288 records per compiler:
-  24 corrected admissions, 264 unchanged, recognition unchanged.
-- [x] All 844 historical and 24 injected assemblies identical;
-  retain 1688 + 48 guest results and 512 prior trace intervals.
-  All 16 new SCmode assemblies identical, retain 32 results
-  and 256 intervals on v205a.
-- [x] 20 archives / 263 members rebuilt identically; 72 G3
-  objects and six generated tables unchanged.
 - [ ] Static/parameter SCmode transaction variants, scalar metadata
   and frame fallbacks, derived address provenance, exact cost
   joining and G2/G5-G7.
@@ -3848,16 +2761,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5 SCmode root transactions and scalar provenance (2026-12-06 v206)
 
-- [x] Static named and variable/fixed by-value parameter SCmode
-  whole-pair transactions. 48 configurations, 96 fresh guest passes,
-  384 SCmode and 384 scalar intervals. No compiler change.
-- [x] Recheck 296 current scalar provenance compilations against
-  exact assembly hashes; 1480 accepted calls, 16 sites, all scalar
-  flag, integer VAR/PARM metadata and zero offset.
-- [x] Both actual fallback trace sites confirmed by synthetic controls;
-  no natural fallback observed in the bounded corpus.
-- [x] 5832 VAR/PARM/RESULT metadata classification probes pass.
-  Preserve general frame fallbacks; no natural closure implied.
 - [ ] General fallback producer reachability outside this corpus,
   derived addresses, exact instruction price joining, G2/G5-G7.
 - [ ] Future candidate must rebind the v205/v206 supplementary
@@ -3874,17 +2777,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5 derived address provenance and RH18 boundary (2026-12-06 v207)
 
-- [x] Trace complete main 844-cell regression on v205a with
-  identical assembly. 13232 final field calls, 672 nested,
-  64 reconstructions; no natural derived address or early split.
-  No AC0 store-source collision. Do not infer unreachability.
-- [x] Positive controls replay prior v200b early-split injection
-  and v185a derived emitter: 24 early splits, 42 reconstructions;
-  both assemblies identical to qualified originals.
-- [x] Natural signed RH18 half-range boundary regression:
-  word offsets 131071/131072/131073, byte selectors, pointer
-  initializers and preserving stores. 16 links, 32 guest passes.
-  Negative displacement spelling is correct modulo local RH18.
 - [ ] Join remaining emitted forms and prices; classify explicit
   conservative fallback and unobserved producers. G2/G5-G7.
 - [ ] Future candidate must rebind new offset grid in addition
@@ -3901,17 +2793,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5 emitted instruction price join (2026-12-06 v208)
 
-- [x] Strict DAS provenance reassembly: 667 distinct assembly/object
-  pairs plus startup; exact archive selection, DXR and map replay
-  of all 924 configurations; all 263 runtime members mapped.
-- [x] 2149 normalized encoded forms, 140 distinct numeric opcodes
-  including HALT in linked/runtime union. Every nonterminal
-  opcode has basic timing evidence; no context-other classification.
-- [x] 440 fixed isolated sample classes and 45 direct AC-alias
-  forms; all 16224 isolated alias timing/result probes match
-  existing formula, three negative controls reject.
-- [x] Independent EDCORE line editor/DSH size guard Makefile delta
-  reconciled to exact prior hash; four archive selections pass.
 - [ ] Join 1663 contextual encoded forms to bounded formula/policy
   evidence (886 family, 745 address, 32 unlinked relocation).
   Not a count of missing instructions or necessarily missing hook prices.
@@ -3930,12 +2811,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5 ordinary indexed word price join (2026-12-06 v209)
 
-- [x] Bind all 745 v208 context-address forms to the existing
-  bounded word/EA formula (649 decoded shapes, 44 opcodes, 39
-  index-AC forms). 22790 isolated IT0/result checks pass; all
-  three negative controls reject; two runs byte-identical.
-- [x] Revalidate 62496 retained ordinary word intervals and
-  26853 EA instruction intervals plus 26853 FT0 stages.
 - [ ] Join 886 family-dependent and 32 unlinked relocation forms
   (918 remaining v208 contextual forms). Finalize conservative
   policies for address contexts beyond the bounded fixture.
@@ -3954,11 +2829,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5 control instruction price join (2026-12-06 v210)
 
-- [x] Bind 614 v208 control forms (613 decoded shapes, 56 opcodes)
-  to word/EA and jump formulas. 83618 isolated IT0/result/PC
-  checks exact, including all 96 JFCL flag probes. Revalidate
-  74 historical branch samples; four negative controls reject.
-  Two executions produce identical vectors, samples and report.
 - [ ] Join 138 shift, 70 byte-pointer, 45 multiply/divide, 10 BLT,
   9 stack and 32 unlinked relocation forms (304 remaining).
 - [ ] Reconcile native floating and other unobserved producers,
@@ -3977,14 +2847,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5 shift instruction price join (2026-12-06 v211)
 
-- [x] Bind 138 v208 shift forms to the existing v23/v24 count/EA
-  formula. 73208 isolated IT0/result/flag/PC checks pass, 512
-  signed counts, 16 flag seed classes, 50718 indexed and 6548 pair
-  samples. Revalidate 24576 historical samples; three negative
-  controls reject. Two reproducible executions.
-- [x] Reconcile concurrent native DAS changes for the host-only
-  GCC evidence: baseline hashes verified, preprocessing brace-only
-  delta, stripped host binaries identical. Selected tools unchanged.
 - [ ] Native DAS changes require separate requalification.
 - [ ] Join 70 byte-pointer, 45 multiply/divide, 10 BLT, 9 stack,
   32 unlinked relocation forms (166 remaining).
@@ -4003,13 +2865,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5 byte instruction price join (2026-12-06 v212a)
 
-- [x] Bind 70 v208 byte forms (5 IBP, 34 LDB, 31 DPB) to bounded
-  byte/EA components. Initial v212 timing mismatches (26580)
-  explained by fixed inner-index carry; v212a extends the evidence
-  formula without modifying existing GCC tables. 145758 isolated
-  IT0/result/PC checks pass; 266400 historical samples and 400
-  components revalidated, three negative controls reject, two
-  byte-identical runs.
 - [ ] General byte contexts beyond the fixed inner unit-index/core
   indirect and IBP even-Y fixture need explicit policy.
 - [ ] Join 45 multiply/divide, 10 BLT, 9 stack and 32 unlinked
@@ -4029,12 +2884,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5 multiply/divide price join (2026-12-06 v213)
 
-- [x] Bind 45 emitted mul/div forms to bounded Booth/divider and EA
-  formulas. 28030 isolated IT0/result/PC checks pass; 16344 old
-  mul/div and 5376 additional wide division samples replay exactly.
-  Three negative controls reject; two byte-identical runs.
-- [x] Reconcile native loader-only DAS Makefile addition by exact
-  reconstruction of prior hash. Host tools unchanged.
 - [ ] Exceptional arithmetic, minimum negative input, overflow and
   flags require explicit policy beyond new success fixture.
 - [ ] Join 10 BLT, 9 stack and 32 unlinked relocation forms (51).
@@ -4052,11 +2901,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5 BLT price join (2026-12-06 v214)
 
-- [x] Bind all ten emitted BLT AC/X forms to the existing full-width
-  EA and transfer schedule. 22408 isolated IT0/result/PC probes,
-  649189 word transfers, 6788 overlap and 6674 fast/core crossing
-  cases. 5442 transfer and 16128 callee-save historical rows exact.
-  Three negative controls reject; two byte-identical runs.
 - [ ] BLT interrupt/restart, wrap, code/control-AC overlap and lengths
   outside the selected grid require explicit policy. Final control
   AC remains architecturally unspecified.
@@ -4075,12 +2919,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5 stack price join (2026-12-06 v215)
 
-- [x] Bind all nine emitted stack forms to existing transfer and EA
-  formulas. 21180 isolated IT0/result/PC/flag probes exact, including
-  1765 PDL overflow cases; 5442 historical rows revalidated. Three
-  negative controls reject; two byte-identical final runs.
-- [x] Preserve exact retained DAS source binding via hash-matching
-  old copies; record new native stage-partition hashes separately.
 - [ ] Requalify current DAS source and rebuilt host tool before
   current-source closure; native DAS qualification remains open.
 - [ ] Join 32 unlinked relocation forms. All 886 v208 context-family
@@ -4099,14 +2937,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5 relocation price join (2026-12-06 v216)
 
-- [x] Bind 32 unlinked ordinary forms to conditional direct word
-  prices. All 611 RH18 sites in 93 member instances independently
-  resolve in retained G4 links; 5004 relocated instruction instances
-  exact. 51570 isolated probes pass, three negative timing controls
-  reject, two byte-identical runs.
-- [x] Complete bounded timing classification of the v208 contextual
-  inventory (1663/1663), retaining exact original candidate sources
-  and toolchain identities. No unconditional pre-link price.
 - [ ] Consolidate per-form v208-v216 acceptance evidence and explicit
   out-of-fixture policies; no G5/source closure inferred.
 - [ ] Requalify current DAS sources and rebuilt host tool; native DAS
@@ -4123,11 +2953,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5 consolidated emitted price ledger (2026-12-06 v217)
 
-- [x] Consolidate all 2149 v208 forms with per-form evidence and
-  explicit bounded-domain/outside-domain policy identifiers. Bind
-  464786 isolated rows, eight exact regenerated vector hashes,
-  nine final, 19 detail and 14 historical manifests. Five negative
-  controls reject; two final reports identical.
 - [ ] Requalify current DAS host sources and rebuilt binary; native
   DAS acceptance separate. Retained v205a source/tool identities
   remain unchanged.
@@ -4144,13 +2969,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5 current host DAS requalification (2026-12-06 v218)
 
-- [x] Rebuild retained/current DAS host binaries, reproduce current
-  build, review preprocessed host delta. DAS2 unchanged. Reassemble
-  669 compiler/startup, 263 runtime and 201 G3 relocation objects;
-  all 932 instruction traces exact. Actual v205a driver 72 old/new
-  object pairs and four CPU/ABI selections exact; fast suite 16/16.
-- [x] Correct stale native WORD36 mock section context, preserve
-  all assertions; old and new sources pass the mock.
 - [ ] Native DAS overlay acceptance remains separate.
 - [ ] Bind native floating and other unobserved source producers;
   resolve supported out-of-fixture policy applicability; close G2/G5,
@@ -4166,13 +2984,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5 floating evidence rebind (2026-12-06 v219)
 
-- [x] Rebind F77 156 assembly TUs and 78 retained paired images;
-  historical emulator identities preserved. 48 fresh F115 cells,
-  96 AAP/SIMH successes, 126 exact paired image/map replays and
-  426 root objects. 16 v116 traces/384 synthetic checks match F120.
-- [x] Inventory 678 supplemental shapes: 575 prior matches, 83 new
-  nonfloating, 18 rounded FP candidates, 2 FADRI 0 sequence forms.
-  Union 2252; exact new price join pending, not full source closure.
 - [ ] Investigate RAM regression first: 36 TEXT increases (max 33),
   44 observed stack increases (max 12), 44 modeled tick increases
   (max 7258701). O0 mixed-op frame increment 12->22 already at
@@ -4192,16 +3003,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5 split-pair frame repair (2026-12-06 v220b)
 
-- [x] Isolate v140 split MEM/MEM pair pseudo spills with 46 distinct
-  retained compilers. Independent SI pseudos retain both source reads
-  before destination stores, reduce O0 frame 22->12 words. All 48 F115
-  observed stack occupancies equal F119; 36 TEXT/44 tick improvements
-  vs v205a, no F115 regression vs v205a. Both private builds pass 392
-  focused guests each.
-- [x] Recompile 924 natural cases: 844 identical, 80 changed; all
-  160 changed guest checks and exact object/image/map replays pass.
-  80 supplementary assemblies and 156 F77 assemblies identical;
-  16 hook traces/384 controls match F120.
 - [ ] Rebuild 20 archives and rebind G3, synthetic and transaction
   observer evidence; regenerate current emitted form ledger. Retained
   v218 DAS host tools unchanged, concurrent V4 source changes open.
@@ -4221,15 +3022,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5 current runtime and host DAS rebind (2026-12-06 v221)
 
-- [x] Rebuild 20 archives / 263 members; all exact. 220 libgcc
-  objects and 72 G3 driver objects exact, six tables unchanged.
-- [x] V4 host DAS and DAS2 independently rebuilt; concurrent native
-  descriptor delta has identical host preprocessing and binaries.
-  Fast suite 16/16. Runtime 263 exact traces, 201 G3 fixture objects,
-  669 natural objects, 924 natural and 126 floating image/map replays
-  exact. All 14 eligible hook objects unchanged. No new guest runs.
-- [x] Current normalized inventory 2253 shapes, 2141 retained bounded
-  policy entries, 100 pending v219 and 12 new. Two final reports exact.
 - [ ] Rebind synthetic injections, current producer and transaction
   observers. Join 112 pending shapes (20 FP, 92 integer). Review
   residual size increases and supported source/policy coverage.
@@ -4245,19 +3037,8 @@ source_complete=false, deployment_ready=false.
 
 #### G5 static ownership follow-up (v221a)
 
-- [x] Repair 44 missing manual roots, six delegated/helper owners and
-  12 companion owners. 1003 scripts / 851 special entries / 2706
-  matrix sources; both ownership and inventory audits have zero issues.
-  No new guest evidence. Manifest: PDP6-GCC-TEST-OWNERSHIP-20261206-V221A.json.
-
-
 #### G5 injection and transaction rebind (2026-12-06 v222)
 
-- [x] Re-run 24 synthetic configurations / 864 injection witnesses;
-  all original assembly, objects, links and 48 guest results exact.
-- [x] Rebind 96 transaction configurations / 1536 intervals. Eight
-  changed O0 cells freshly observed, 88 exact retained; all contracts
-  and negative controls pass. Two independent verifications identical.
 - [ ] Rebind natural producer provenance and trace controls; complete
   112 remaining price joins. Current V5 DAS host requalification open;
   retained v221 source and tools used. G2/G5-G7 remain open.
@@ -4270,16 +3051,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5 current producer provenance and V5 host equivalence (v223)
 
-- [x] Rebind 844 main derived traces and 296 scalar subgrid traces
-  to v220b exact assemblies. 13232 final bitfield calls, 64 actual
-  reconstructions, 1480 scalar flag acceptances; no AC0 conflict or
-  early split in this natural domain. 14 changed register assignments
-  already qualified by v220b. Independent reparse exact.
-- [x] Repeat 24 early split, 42 derived and two fallback positive
-  controls; all 5832 declaration probes pass.
-- [x] V5 host preprocessing and all six rebuilt host binaries exact
-  to V4, 16/16 fast suite. Host sources rebound; DSH Makefile freeze
-  remains. Native acceptance separate. No new guest runs.
 - [ ] Join 112 remaining forms (20 FP, 92 integer). Close supported
   producer/policy inventory, including unobserved paths, then G2/G5,
   G6/G7. Residual size regressions remain. No production install.
@@ -4292,10 +3063,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5 current integer form joins (v224)
 
-- [x] All 92 integer forms (90 decoded shapes) have bounded policies;
-  14324 new exact intervals, 266400 historical byte samples rechecked,
-  13 negative controls. Two independent runs identical. Conditional
-  unlinked DPB pointer class only. Current ledger 2233/2253 joined.
 - [ ] Join 20 FP forms; finish supported source producers and policy
   closure. Current V6 host source rebind pending; exact qualified V5
   snapshots retained. DSH Makefile still frozen. Residual size review,
@@ -4309,13 +3076,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5 Type 166 narrow unsigned FP conversion repair (v225)
 
-- [x] Opcode 0145 is FADRL on PDP-6, not FADRI. Old conversion
-  reads AC0 and writes AC+1. Reproduce 5->6 and old compiled
-  negative results on both models. Correct four narrow SF/DF
-  machine patterns (base/PDP6); later profiles unchanged.
-- [x] 19068 full-sequence AAP checks twice exact; six old controls,
-  32 positive guest runs/10112 conversions, eight old negative
-  runs, eight unchanged later-CPU controls; 384 hook checks pass.
 - [ ] Rebuild archives, G3, natural/synthetic/observer/producer
   rebinds; regenerate actual v225 form ledger. Old FADRI immediate
   classification invalid. Join normalized FP and remaining source
@@ -4330,12 +3090,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5 current runtime and form rebind (v226)
 
-- [x] Rebuild 20 archives/263 members, 72 G3 objects, all identical.
-- [x] Recompile 924 natural and 126 floating cells; all assemblies
-  identical, retain 2100 exact guest results. No new guest runs.
-- [x] Reassemble/trace 14 hook objects, confirm all 56 corrected FADR
-  sequence occurrences. Remove two 145 forms, add three conversion-only
-  FADR forms; 2236/2254 bounded policies, 18 ordinary FP joins remain.
 - [ ] Synthetic/transaction/producer rebinds, 18 FP joins, finite
   source/policy closure. Retained V5 host source; newer DAS/DSH
   reconciliation pending. G2/G5-G7, residual size review.
@@ -4348,11 +3102,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5 current normalized floating joins (v227)
 
-- [x] All 18 ordinary rounded FP forms joined to existing models;
-  74494 new exact intervals and 140832 historical intervals, 96
-  components revalidated. Five negative controls, two identical runs.
-- [x] Current 2254/2254 bounded policies; distinguish shared FADR
-  ordinary and narrow-conversion contexts. No exact universal price.
 - [ ] Rebind synthetic controls, observer transactions and producer
   provenance to v225. Finish finite source/policy coverage, residual
   size review, G2/G5-G7 and current host source reconciliation.
@@ -4365,11 +3114,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5 current synthetic and transaction rebind (v228)
 
-- [x] Re-run 24 synthetic injection cells / 864 witnesses on v225;
-  exact objects, links and 48 retained guest results.
-- [x] Reparse 96 observer cells / 1536 intervals against exact
-  v226 image/map identities. All negative controls pass; two
-  verification reports identical. No new guest runs.
 - [ ] Rebind natural derived/scalar producer traces and positive
   metadata controls. Complete finite supported producer and policy
   coverage, residual size review, G2/G5-G7; host source reconciliation.
@@ -4382,15 +3126,6 @@ source_complete=false, deployment_ready=false.
 
 #### G5 current extended producer provenance and V8 host equivalence (v229)
 
-- [x] Rebind 844 main derived and 296 scalar observer cells to v225;
-  per-cell semantic counts exact to v223, assemblies exact to v226.
-- [x] Trace all 80 supplementary SCmode/RH18 cells with both
-  observers. Total 924 derived / 376 scalar cells; 13540 bitfield
-  calls, 64 reconstructions, 1492 scalar flag acceptances. No natural
-  AC0 conflict or early split; exact independent trace reparses.
-- [x] Repeat 24 early split, 42 derived, two fallback and 5832
-  metadata positive controls. V8 host preprocessing and six rebuilt
-  binaries exact to V5, fast suite 16/16; native acceptance separate.
 - [ ] Close finite supported producer/policy inventory including
   unobserved paths, residual size review, G2/G5, G6/G7. DSH Makefile
   freeze remains. No production install.
@@ -4403,12 +3138,6 @@ source_complete=false, deployment_ready=false.
 
 #### G2 current source inventory (v230)
 
-- [x] Regenerate 568 definitions/563 rows and 64 profiles. Seven
-  changed definitions from v196a tied to v200b/v225 repairs.
-- [x] Account for 577 alternatives and 104 lowering roots; 178
-  spellings encode exactly; 62 additional static opcodes in 94
-  alternatives all have historical samples. Four v225 conversions
-  context-qualified; no claim of general operand-form acceptance.
 - [ ] Join actual static operand/result/address classes, 121
   remaining dynamic roots and 104 lowering roots to current
   transitive helper and producer evidence. Reuse earlier reviewed
@@ -4424,11 +3153,6 @@ source_complete=false, deployment_ready=false.
 
 #### G2 static ordinary-word context extension (v231)
 
-- [x] 50 additional ordinary opcodes, 295245 exact isolated
-  intervals, all fast ACs, selected operand/EA/alias contexts;
-  five negative controls and two identical full runs.
-- [x] 72/94 static gap alternatives sampled for all additional
-  opcodes. Preserve 2254 observed-form count separately.
 - [ ] 12 special opcodes in 22 static alternatives; complete
   constraint/sequence joins, 121 dynamic and 104 lowering roots.
 - [ ] G2/G5 closure, residual size review, G6/G7; current host
@@ -4442,10 +3166,6 @@ source_complete=false, deployment_ready=false.
 
 #### G2 static special context extension (v232)
 
-- [x] 12 additional special opcodes, 496691 intervals; ROTC/FSC,
-  rounded FP M/B, successful IMULB/DIVM. Two exact measurement
-  sets, twelve negative controls. All 62 additional static opcode
-  contexts / 94 gap paths sampled (791936 intervals v231+v232).
 - [ ] Full 382 static alternative constraint/sequence joins, 121
   dynamic and 104 lowering roots; no inference of full reachability.
 - [ ] G2/G5 closure, residual size review, G6/G7; current host
@@ -4459,12 +3179,6 @@ source_complete=false, deployment_ready=false.
 
 #### G2 static sequence and length audit (v233)
 
-- [x] Inventory 382 static alternatives and repair seven missing length
-  attributes; 350 observed length errors corrected. All 381 non-split
-  templates now have exact lengths. 94 natural alternatives, 209778
-  complete static sequence matches, three negative controls.
-- [x] Private v233 build; 64 unchanged profiles, 924 ordinary and
-  300 floating translation units (126 configurations) byte-identical.
 - [ ] Rebind v233 archives, hooks, synthetic and transaction/producer
   observers and form ledger. Join 283 unwitnessed static templates,
   121 dynamic and 104 lowering roots; G2/G5, G6/G7 remain open.
@@ -4477,13 +3191,6 @@ source_complete=false, deployment_ready=false.
 
 #### G2/G5 current compiler rebind (v234)
 
-- [x] v233: rebuild 20 archives / 263 members; 72 G3 objects,
-  669 natural roots and 426 FP roots exact. Replayed 924 natural and
-  126 FP images/maps; 2254 observed bounded forms, no pending join.
-- [x] 24 injections / 864 witnesses, 96 transaction observations /
-  1536 marked intervals; 924 producer cells / 376 scalar cells;
-  16 hook traces / 384 hook checks; 5832 declaration probes exact.
-- [x] Rebind current MD inventory and all dynamic/lowering bodies.
 - [ ] Join 283 unwitnessed static templates and full operand/sequence
   contexts, 121 dynamic and 104 lowering roots; G2/G5, G6/G7 open.
   Live DAS/DSH freeze reconciliation; no production installation.
@@ -4496,10 +3203,6 @@ source_complete=false, deployment_ready=false.
 
 #### G2/G5 static count template context extension (v235)
 
-- [x] Actual current compiler printer: 51 count alternatives, 3818
-  cases / four profiles, 12800 added indirect cases; 16618 exact
-  result/flag/PC/timing intervals, repeat machine samples and objects.
-  42 formerly unwitnessed templates now have synthetic output contexts.
 - [ ] 241 static templates still lack natural or synthetic printer
   witnesses. Complete semantic/RTL and operand/sequence reconciliation
   (283 prior review obligations), 121 dynamic and 104 lowering roots.
@@ -4515,12 +3218,6 @@ source_complete=false, deployment_ready=false.
 
 #### G2 AC0 indexed-immediate and sign-store repair (v236)
 
-- [x] Repair five reproduced AC0 index failures (XORI/MOVNI/TLC),
-  plus same tablejump constraint and inconsistent sstorehi predicate.
-  32 positive / 40 old-negative guest runs; 7680 positive checks,
-  four later-CPU compile controls. Eight synthetic recognizer cells,
-  12 HRREM words / 504 intervals exact. 924 prior natural outputs
-  byte-identical; 64 profiles and 563 generated rows unchanged.
 - [ ] Rebind new cc1 v236 runtime, floating hooks, injection,
   transaction, producer, form and source context inventories.
 - [ ] Resume Boolean/halfword context matrix; initial failed broad
@@ -4536,17 +3233,6 @@ source_complete=false, deployment_ready=false.
 
 #### G2/G5 current compiler rebind (v237)
 
-- [x] v236: 20 runtime archives / 263 members and 72 G3 objects
-  exact. Current KCC string recipe exact (not full KCC qualification).
-  924 natural / 126 floating image and form replays, 300 FP TUs,
-  16 hooks / 384 checks, 24 injections / 864 witnesses,
-  96 transaction configurations / 1536 intervals, 924 producer cells
-  and 5832 declaration probes exact.
-- [x] 2254 historical bounded forms plus eight actual linked AC0
-  regression forms / 544 exact intervals, 2262 total. Rebind 51
-  count templates / 3818 printer cases / 16618 exact intervals.
-- [x] Current 382 static IDs and operand definitions rebound;
-  235 still lack an output witness (six v236 witnesses added).
 - [ ] Resume Boolean/halfword context matrix; finish all 283 prior
   semantic/RTL/operand/sequence context review obligations,
   121 dynamic and 104 lowering roots. Reconcile live KCC/DAS/DSH,
@@ -4560,10 +3246,6 @@ source_complete=false, deployment_ready=false.
 
 #### G2/G5 Boolean and halfword template contexts (v238)
 
-- [x] 128 single-word logical/halfword templates, 16272 actual GCC
-  printer words / 216 literal relocations, 130176 exact result/PC/timing
-  intervals, repeat machine samples and DOBJ objects identical.
-  83 additional bounded synthetic output witnesses.
 - [ ] 152 static alternatives still lack an output witness; complete
   all 283 prior semantic/RTL/operand/sequence context reviews, 121
   dynamic and 104 lowering roots. Live tool reconciliation and G6/G7.
@@ -4576,9 +3258,6 @@ source_complete=false, deployment_ready=false.
 
 #### G2/G5 ordinary movement and arithmetic contexts (v239)
 
-- [x] 45 single-word MOVE/ADD/SUB templates; 5208 actual printer
-  words / 72 literal relocations, 41664 exact result/PC/timing intervals;
-  repeat samples and objects identical. 34 additional bounded witnesses.
 - [ ] 118 static alternatives still lack an output witness; special
   movement operands, EXCH, multiply/divide, other opcodes and multiword
   sequences remain. Complete 283 prior semantic/RTL/operand/sequence
@@ -4592,11 +3271,6 @@ source_complete=false, deployment_ready=false.
 
 #### G2 DIV single-word literal repair (v240)
 
-- [x] Repair *DIV/alt2: SI divisor uses %2, not %D2. Direct actual
-  emitter witness, 4 positive / 24 old-negative guest runs,
-  504 positive checks and 252 exact repeated timing intervals.
-  924 prior natural outputs exact; 64 profiles / 563 generated rows
-  unchanged. Only insn-output.c changes.
 - [ ] Rebind current v240 runtime, FP/hooks, synthetic, producer,
   observer, form and static-context evidence. One new synthetic DIV
   witness pending inventory join. Special movement/EXCH and remaining
@@ -4612,14 +3286,6 @@ source_complete=false, deployment_ready=false.
 
 #### G2/G5 differential compiler rebind (v241)
 
-- [x] v240 runtime/FP/images/hooks/injections/transactions exact.
-  397 host objects, only output table object changes; exact loaded
-  ELF delta and four negative controls. 563 actual table rows / 475
-  strings, 924 annotated output pairs / 723913 annotations exact.
-- [x] Fresh 136 main and 80 supplementary producer cells; 708 main
-  traces retained by exact delta. 2157 fresh printer cases; retain
-  188458 prior isolated intervals (not fresh). 2262 observed forms.
-  One new synthetic DIV witness integrated: 260/377, 117 unwitnessed.
 - [ ] Resume special movement, EXCH and multiplication/division;
   all 283 semantic/RTL/operand/sequence reviews, 121 dynamic and
   104 lowering roots; live tools, residual size review, G6/G7.
@@ -4632,10 +3298,6 @@ source_complete=false, deployment_ready=false.
 
 #### G2/G5 special movement and integer arithmetic (v242)
 
-- [x] 15 additional static alternatives: MOVS, EXCH, two-half
-  literals, indexed IMULI, IMULB, MUL/MULI, DIV/DIVI/DIVM.
-  1726 actual printer words / 90 literal relocations, 27112 exact
-  result/PC/timing intervals; full repeated outputs identical.
 - [ ] 102 static alternatives lack an output witness; scalar QI/HI
   metadata, test masks, floating, control/stack, multiword sequences.
   All 283 prior semantic/RTL/operand/sequence reviews, 121 dynamic
@@ -4649,9 +3311,6 @@ source_complete=false, deployment_ready=false.
 
 #### G2/G5 scalar QI and test-mask contexts (v243)
 
-- [x] Eight additional static alternatives; 1676 actual printer
-  words, 756 positive and 1512 negative metadata checks, 26816 exact
-  result/PC/timing intervals. Repeat samples and DOBJ objects exact.
 - [ ] 94 static alternatives lack an output witness; floating,
   control/stack and multiword sequences. All 283 prior semantic/RTL/
   operand/sequence reviews remain. Specifically prove or repair
@@ -4666,10 +3325,6 @@ source_complete=false, deployment_ready=false.
 
 #### G2/G5 rounded floating arithmetic contexts (v244)
 
-- [x] 18 additional SF arithmetic alternatives, 12 opcodes, 2640
-  actual printer cases / 96 literal relocations, 61632 exact
-  result/PC/timing intervals. Two full runs, predictor and repeat
-  samples/objects identical.
 - [ ] 76 static alternatives lack an output witness; control/stack,
   floating comparisons/conversions and multiword sequences. All 283
   semantic/RTL/operand/sequence reviews, 121 dynamic and 104 lowering
@@ -4683,9 +3338,6 @@ source_complete=false, deployment_ready=false.
 
 #### G2/G5 control flow and stack contexts (v245)
 
-- [x] 11 additional control/stack alternatives, 488 actual printer
-  cases / 96 label and 36 literal relocations, 7808 exact result/PC/
-  timing intervals. Two full strengthened runs identical.
 - [ ] 65 static alternatives lack an output witness; multiword
   sequences, including floating comparisons/conversions. All 283
   semantic/RTL/operand/sequence reviews, 121 dynamic and 104 lowering
@@ -4699,9 +3351,6 @@ source_complete=false, deployment_ready=false.
 
 #### G2/G5 comparison and widening sequences (v246)
 
-- [x] 13 additional templates, 1020 actual sequences / 3024 words /
-  60 local branch relocations. 80 positive / 4 negative guest runs,
-  9180 positive sequence checks; 42 image/map and log replays exact.
 - [ ] 52 unwitnessed alternatives; min/max, conditional assignments,
   pair arithmetic, shifts and byte adjustment. 283 semantic reviews,
   121 dynamic and 104 lowering roots; timing joins and G6/G7 open.
@@ -4713,9 +3362,6 @@ Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-COMPARE-SEQUENCE-20261206-V246.MD
 
 #### G2/G5 signed and unsigned min/max sequences (v247)
 
-- [x] 22 additional templates, 1056 actual sequences / 2592 words /
-  216 literal relocations. 124 positive / 4 negative guest runs,
-  14784 positive sequence checks; 64 image/map and log replays exact.
 - [ ] 30 unwitnessed static alternatives; QI extensions, carry,
   pair arithmetic, shifts, masks, byte/stack adjustment. 283 semantic
   reviews, 121 dynamic and 104 lowering roots; timing joins and G6/G7.
@@ -4727,10 +3373,6 @@ Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-MINMAX-SEQUENCE-20261206-V247.MD.
 
 #### G2/G5 carry overlap repair (v248)
 
-- [x] Repair codes 135/136: tied five-word and separate earlyclobber
-  six-word alternatives. 200 strict constraint checks, 24 unsafe
-  rejections, 136 guest runs, 4864 current positive checks; 924
-  natural assemblies identical. All 68 images/maps/logs revalidated.
 - [ ] Rebind v248 archives/G3/hooks/producer/observer/emitted forms
   and retained static witnesses. 27 remaining unwitnessed static
   alternatives after rebind; 283 semantic reviews, 121 dynamic and
@@ -4743,11 +3385,6 @@ Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-CARRY-REPAIR-20261207-V248.MD.
 
 #### G2/G5 partial v248 evidence rebind (v249)
 
-- [x] Rebuild 20 archives / 263 members; 72 G3 objects, 300 FP TUs,
-  924 natural and 126 FP images, 16 hook traces / 384 checks exact.
-  2254 historical forms; 16 AC0 and four HRREM configurations exact.
-- [x] 24 injections / 864 witnesses, 96 transaction bindings / 1536
-  intervals, 80 supplementary producer/scalar traces identical to v241.
 - [ ] Rebind 844 main producer cells and retained static contexts;
   integrate eight additional index forms into current 2262-form ledger.
   352/379 candidate witnesses, exact list of 27 pending alternatives
@@ -4762,15 +3399,6 @@ source_complete=false, deployment_ready=false.
 
 #### G2/G5 producer and partial static rebind (v250)
 
-- [x] All 844 main producer configurations / 296 scalar observations
-  freshly replayed and exact against v237; including v249 supplementary
-  evidence, 924 / 376 current. All 24 split, 42 reconstruction, two
-  fallback and 5832 declaration controls exact.
-- [x] Rebind all 2262 observed forms; 544 exact index-model intervals.
-  563 compiled MD rows / 477 strings, only carry codes 135/136 differ.
-  924 annotated outputs / 723913 annotations exact.
-- [x] Rebind 87 static paths (8606 printer cases) and 36 DIV literal
-  printer cases; 193/352 candidate witnesses current.
 - [ ] Rebind remaining 159 candidate witnesses (count, logic, movement
   matrices); qualify 27 unwitnessed static alternatives. 283 semantic
   reviews, 121 dynamic and 104 lowering roots, timing, live tools and
@@ -4784,12 +3412,6 @@ source_complete=false, deployment_ready=false.
 
 #### G2/G5 complete static v248 rebind (v251), raw-pair XOR repair (v252)
 
-- [x] Rebind remaining 159 old static witnesses: 25298 printer cases,
-  188458 retained machine intervals. All 352/352 current for v248.
-- [x] Correct xordisi3 code 274: earlyclobber, noncommutative tied
-  operand, raw-72 guard. 48 strict probes, 24 guest runs, 924 ordinary
-  assemblies and six targeted configurations identical; only MD and
-  compiled operand entry 274 changed semantically.
 - [ ] Rebind historical evidence to new v252 compiler identity using
   precise generated/compiled delta, re-emission and affected probes;
   do not redo initial discovery for the previous 352.
@@ -4807,17 +3429,6 @@ source_complete=false, deployment_ready=false.
 
 #### G2/G5 complete v252 rebind and pair arithmetic witnesses (v253)
 
-- [x] Rebuild 20 archives / 263 members; 72 G3 objects exact.
-  924 final annotated outputs, 300 FP TUs, 2262 observed forms,
-  544 index-model intervals and 924 producer configurations current.
-- [x] Verify four shifted scalar observer sites from exact recognizer
-  insertion; 128 site-only changes in 32 cells. All 376 scalar
-  observer configurations and 5832 declaration controls current.
-- [x] Rebind all 353 previous static candidates, 33904 historical
-  printer cases, 36 DIV cases and 100 carry checks.
-- [x] New five pair paths 195/0, 195/1, 196/0, 217/0, 240/0:
-  60 strict printer cases, 816 positive guest checks, 14 guest runs.
-  358/379 static candidates current; 21 unwitnessed.
 - [ ] Qualify the 21 remaining paths, 283 semantic/context reviews,
   121 dynamic and 104 lowering roots, timing joins, live tools,
   G6/G7. Retain the v133 ADJSP positive-allocation scope.
@@ -4830,12 +3441,6 @@ source_complete=false, deployment_ready=false.
 
 #### G2/G5 complete static candidate coverage (v254)
 
-- [x] Qualify final 21 static alternatives: 15 integer/shift/mask/
-  positive-stack cases and six QI/ADJBP paths. 852 actual strict
-  printer cases, 31272 positive guest checks, 556 AAP/SIMH runs.
-- [x] Exact source-bound ledger: all 384 static dispositions,
-  379/379 nonempty witnesses current for compiler v252; four zero
-  and one split. Five ledger negative controls. Compiler unchanged.
 - [ ] Resolve 283 semantic/context obligations. Keep static witnesses
   separate from full RTL semantic proof and timing joins.
 - [ ] Qualify 121 dynamic emission and 104 lowering roots, reconcile
@@ -4850,12 +3455,6 @@ source_complete=false, deployment_ready=false.
 
 #### G2/G5 indexed mask semantic ledger (v255)
 
-- [x] Reconstruct 283 original v233 semantic obligation groups:
-  285 current alternatives after carry expansion. Separate 99
-  natural/zero/split dispositions; all static witnesses current.
-- [x] Close 17 indexed register-mask word equivalences (136
-  algebraic bit checks, 940 actual strict printer cases, 65800
-  positive checks / 740 simulator runs, 176 invalid constraints).
 - [ ] 266 historical groups / 268 current paths remain. Next
   review Boolean memory/both-destination alias and volatile
   access semantics. Retain independent timing/lowering obligations.
@@ -4867,114 +3466,1156 @@ Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-INDEXED-MASK-SEMANTICS-20261207-V
 source_complete=false, deployment_ready=false.
 
 
+#### G2/G5 Boolean memory semantic ledger (v256)
+
+- [ ] 238 original groups / 240 current paths remain.
+  Continue Boolean register/immediate and halfword semantics.
+  Natural B-pattern production and independent timing/lowering
+  obligations remain separate.
+- [ ] 121 dynamic / 104 lowering roots, live tools, G6/G7.
+
+Manifest: PDP6-GCC-SEMANTIC-LEDGER-FINAL-20261207-V256.json.
+SHA256: 6715d860cfe25e12d1789e8e0201f4f1eff315fa7bff7f7fb77cadc5d877bbb1.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-BOOLEAN-MEMORY-SEMANTICS-20261207-V256.MD.
+source_complete=false, deployment_ready=false.
+
+
+#### G2/G5 Boolean/halfword semantic ledger (v257)
+
+- [ ] 207 original groups / 209 current paths remain.
+  Continue HI/QI layout/subreg and address UNSPEC contracts.
+  General lowering, timing and volatile producer reviews separate.
+- [ ] 121 dynamic / 104 lowering roots, live tools, G6/G7.
+
+Manifest: PDP6-GCC-SEMANTIC-LEDGER-FINAL-20261207-V257.json.
+SHA256: 7b695f7565d6d486e603319a66c9665fed79d5609190dff9d90d834d91910e41.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-BOOLEAN-HALFWORD-SEMANTICS-20261207-V257.MD.
+source_complete=false, deployment_ready=false.
+
+
+#### G2/G5 Scalar QI precision repair (v258)
+
+- [ ] 76 historical semantic reviews / 369 historical candidate
+  witnesses require v258 rebind; 197 original groups / 199 current
+  paths still unreviewed. Rebind all required producer, runtime,
+  archive, timing and static evidence. Code425/426 recognition
+  and remaining scalar-store/HI/QI layout reviews pending.
+- [ ] 121 dynamic / 104 lowering roots, live tools, G6/G7.
+
+Manifest: PDP6-GCC-SCALAR-PRECISION-REPAIR-FINAL-20261207-V258.json.
+SHA256: 7c698a25790285daf384b758f88da22253c6e0b57712e107af36f45c847bb9f3.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-SCALAR-PRECISION-REPAIR-20261207-V258.MD.
+source_complete=false, deployment_ready=false.
+
+
+#### G2/G5 Precision repair rebind (v259)
+
+- [ ] Continue 197 original semantic groups / 199 current paths:
+  HI/QI store/layout, general MOVHI precedence and narrow contracts.
+- [ ] 121 dynamic / 104 lowering roots, timing joins, live
+  DAS/KCC reconciliation, G6/G7.
+
+Manifest: PDP6-GCC-REBIND-FINAL-20261207-V259.json.
+SHA256: 5bf62ffa4e28faa1a547c7a424350f92b35b972d166c77d684e18da90ea6df7d.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PRECISION-REBIND-20261207-V259.MD.
+source_complete=false, deployment_ready=false.
+
+
+## 2026-12-07: PDP-6 GCC narrow conversion repair v260
+
+Three reproduced compiler defects repaired: HI->QI invalid memory
+extraction, same-mode logical precision widening, indirect HI
+byte-pointer selector loss (two combine transformations). Four old
+ICE controls / four repaired compiles; 120 final guest outcomes PASS
+on AAP/SIMH; 80 intermediate wrong-result outcomes retained.
+924 natural C cells: 912 identical, 12 changed and replayed CLEAN.
+Changed root TEXT: O0 +1, O2 -2, Os +1; DATA/BSS unchanged.
+563 generated codes / 64 profiles unchanged. Two final audits identical.
+Generic compiler changes invalidate current bindings: 379 static and
+86 reviewed semantic groups need rebind; 197 original groups / 199
+paths unreviewed, 121 dynamic and 104 lowering roots remain.
+Conservative subword MEM rule; dynamic loadhi stack/code cost open.
+No new semantic closure, install or commit. Next: v260 full bounded
+rebind, then remaining narrow semantic obligations and MOVHI priority.
+Documentation: pdp10-doc/TOOLCHAIN/GCC-PDP6-NARROW-REPAIR-20261207-V260.MD.
+Manifest: pdp10-testkit/manifests/PDP6-GCC-NARROW-REPAIR-FINAL-20261207-V260.json.
+SHA256: fa48be6caec9792cd0c385b646be8e76c80c53571bae16d51327ade7c6a46055.
+source_complete=false, deployment_ready=false.
+
+## 2026-12-07: PDP-6 GCC narrow repair rebind v261
+
+Private v260 compiler unchanged. Rebuilt 20 archives / 263 members,
+72 G3 objects and 300 FP TUs identical. 924 natural C cells:
+912 unchanged, 12 packed-record deltas independently linked; 723921
+RTL annotations, 924 producer cells / 376 scalar observers, 8 exact
+late alternative count deltas. 5832 declarations, 24 injections /
+864 witnesses and 96 transaction configurations / 1536 intervals.
+39232 strict checks (including rejection controls), 2782 retained
+guest outcomes verified, 32 fresh volatile runs / 224 intervals.
+2254 natural/runtime/hook forms plus 8 independent index forms;
+2 MOVEI forms replace 2 retired forms, 540 exact new timing
+samples, repeat identical and 3 negative controls. 544 retained
+index samples replayed. 379/379 static witnesses and 86/283
+semantic groups current; no additional semantic closure.
+197 original groups / 199 paths, 121 dynamic and 104 lowering
+roots remain. Live DAS/KCC, broader timing and G6/G7 open.
+Two final audits identical. No compiler change, install or commit.
+Next: remaining narrow semantic obligations, MOVHI priority and
+dynamic loadhi stack/code cost.
+Documentation: pdp10-doc/TOOLCHAIN/GCC-PDP6-NARROW-REBIND-20261207-V261.MD.
+Manifest: pdp10-testkit/manifests/PDP6-GCC-REBIND-FINAL-20261207-V261.json.
+SHA256: a128524325bcd4b095853590a9c7b711cf634efb98832c52a3d557de60651986.
+source_complete=false, deployment_ready=false.
+
+### GCC qualification execution policy (2026-12-07)
+
+- Freeze the compiler identity for each started test run. Complete its
+  entire planned matrix despite individual compiler or guest failures;
+  collect each failed cell, diagnostic and artifact. Stop only when
+  prerequisites or infrastructure make independent cells impossible.
+- Investigate and repair the collected compiler defects before starting
+  a new qualification pass. Batch independent repairs where possible.
+- Resume/repeat through the last affected checkpoint, not a full
+  unconditional historical rebind after every individual defect.
+  Keep successful earlier evidence whose dependencies are proven
+  unchanged. Compare emitted words, source/dependency identities and
+  image identities as appropriate; rerun affected cells and negative
+  controls. Unknown or changed dependencies remain explicitly pending.
+- No provisional evidence is represented as deployment qualification.
+  Unchanged historical evidence stays bound to its original compiler
+  until the necessary dependency or artifact identity check succeeds.
+
+## 2026-12-07: GCC incremental qualification policy / v262 partial
+
+User-directed execution policy: complete each started test matrix,
+collect failures, batch repairs, then repeat through the last affected
+checkpoint. Do not restart the entire historical test suite after
+each compiler defect. Reuse earlier evidence after checking the relevant
+dependencies/artifact identities. Unknown dependencies remain pending.
+
+v261 remains the last qualified checkpoint (379 static witnesses and
+86 semantic groups). v262 is an unqualified private experiment.
+Unsigned dynamic HI load dispatch and logical S=1 bit-stream loop
+optimized in pdp10.c. Three candidate iterations each completed all
+48 C configurations (96 model runs each), no failures. Final r3:
+16 baseline signed/unsigned pointer test cells compared against
+retained images; 236..346 fewer initialized words, unchanged BSS and
+whole-program stack high water; AAP model ticks reduced. Native
+register path uses no extra stack words; native pointer-slot path
+uses one, logical path uses two (source-level sequence accounting).
+Strict synthetic MOVHI/MOVQI probe selects general codes 50/41 for
+high SUBREGs and emits MOVE; no natural failing C case yet found.
+Do not declare those semantic obligations closed. Need strict dynamic
+alias/access tests and producer/legality review before acceptance.
+No installation, no commit, no full rebind initiated.
+Partial private evidence: $HOME/tmp/gcc-narrow-v262.PSYAFv9x/partial-v262.json.
+SHA256: 22d42fec36e0d625a3bdf9328f643688c20895ac0843e2e7f522bd5ce7e680bb.
+source_complete=false, deployment_ready=false.
+
+## 2026-12-07: PDP-6 GCC bounded loadhi access review v263
+
+Unchanged private v262 r3 compiler; v261 remains last qualified
+checkpoint. Freeze and finish every planned independent matrix cell.
+176 accepted / 16 rejected strict register/index contexts across
+four profiles, 96 valid SP-slot printer cases. 272 valid guest cells,
+544 AAP/SIMH runs (136 intentional wrong-result controls),
+7144 positive result checks, 3640 marked request intervals; all pass.
+All 200 initial guest cells retained and audited without re-execution.
+Correct trace parser for fixture marker initialization. 24 invalid
+SP+0 synthetic guest cells excluded (PLUS(SP,0) folded to register);
+replace only those with SP-1; SP-3 and nonoverlapping synthetic SP+3
+retained. 32 out-of-domain printer cases excluded. Three offline trace
+negative controls: lost/extra read and malformed marker.
+Native SP-slot path peak one temporary word, logical path peak two;
+exact target/slot read order, stack write counts, full AC and SP
+preservation except defined result, pointer and data/guard preservation
+in the tested domain. No compiler change and no full rebind.
+Constant logical pointer path and high SUBREG producer/legality
+remain open, then dependency-scoped revalidation. No additional
+semantic closure (86/283 historically qualified). 197 original groups,
+121 dynamic roots and 104 lowering roots still open.
+Manifest: pdp10-testkit/manifests/PDP6-GCC-LOADHI-BOUNDED-REVIEW-20261207-V263.json.
+SHA256: 8de5314f9be060ad7d1711dd98cc21ae1b040237b897ad15eb313e13df93759a.
+source_complete=false, deployment_ready=false.
+
+## 2026-12-07: PDP-6 GCC constant loadhi and SUBREG review v264
+
+Frozen v262 r3 candidate unchanged; v261 remains last qualified
+compiler. Constant S=1 logical pointer path: 1728 strict cases in
+four profiles, all 36 start positions, 888 model runs including 24
+negative controls, 5184 positive checks, 2604 request intervals.
+Sentinel arithmetic exhausted for all 65536 sixteen-bit values.
+Scoped historical revalidation: inspect 924 anchored annotations,
+select 88 loadhi-family cells (80 old bitstream footprints), compile
+only those. Eight identical, 80 changed / 160 fresh guest runs pass.
+Each changed root saves 57..472 TEXT words, DATA/BSS unchanged.
+836 excluded cells retain v261 identity; no unconditional full rebind.
+Natural SUBREG field regression 16 cells / 32 model runs pass.
+Corrected producer trace observes 472 simplifications and 188 hard
+register conversions, all lowpart. Synthetic strict 48 cases accept
+all intra-word positions via codes 41/50; simplify_subreg maps them
+to same hard AC, final MOVE loses high offset. 40 guest cells / 80
+model runs confirm 16 wrong-result RTL cells (32 model outcomes).
+No natural failing C case yet established. Keep compiler repair
+priority: lower non-lowpart SUBREG before hard-register conversion;
+investigate producer reachability and destination semantics, not just
+MD reordering. No compiler modification, install or commit this turn.
+Constant logical pointer review complete in tested domain; candidate
+qualification and dependency-scoped rebind remain pending.
+86/283 historically closed semantic groups unchanged. Two audits
+byte-identical. Manifest: pdp10-testkit/manifests/PDP6-GCC-LOADHI-SUBREG-REVIEW-20261207-V264.json.
+SHA256: 51975eadc95774b120f5b8a8870303f2e272390b330223bdfd4d7168944b08d5.
+source_complete=false, deployment_ready=false.
+
+## 2026-12-07: PDP-6 GCC bounded intra-word SUBREG repair v265
+
+Private v265 candidate repairs v264 synthetic SI-to-QI/HI non-lowpart
+field loss. Prevent lossy same-AC simplification and generic operand
+acceptance; explicit early move lowering via full SI extraction/
+insertion; direct late read, zero/sign extension, plain and strict
+field writes. Retain neighbor bits, no extra stack for direct forms.
+Correct old high-part-of-ZERO_EXTRACT patterns to return zero after
+the word read. Scope: SI register fields, QI offsets 0/1/2 and HI
+offset 0; lowpart controls unchanged. 464 strict printer cases,
+64 guest runs incl 4 intentional negatives, 3248 positive checks.
+448 pre-reload injections across 16 cells, 32 guest runs / 6272
+positive checks. All 64 natural regression cells / 128 model runs
+pass, with identical assembly, objects and linked images to v264.
+580 compiled rows, 17 new instructions, 4 changed old instruction
+rows and 2 changed move expanders. Old insn codes 0..433 preserved;
+old codes 434..562 shift by 17, full mapping recorded. All 64
+target profile states identical. Prior 32 synthetic wrong-result
+model outcomes repaired in tested domain. No natural failing C case
+previously demonstrated. Initial injector blocked in GDB Python
+stop callback; abort blocked infrastructure only (zero completed
+cells), run corrected command-list injector, keep prior matrices.
+Two final audits identical. 8 manifests, 4 manual tools registered.
+No full historical rebind, no install or commit. v261 remains last
+integrated qualified compiler; v265 is bounded repair candidate.
+Next: dependency-scoped revalidation, including pressure/spill
+contexts and remaining narrow mode pairs/producer reachability;
+rebind changed code identities and timing, retain unaffected proofs
+only after dependency checks. No global semantic closure claim.
+Manifest: pdp10-testkit/manifests/PDP6-GCC-SUBREG-REPAIR-BOUNDED-20261207-V265.json.
+SHA256: f91379c52d65386c3d48b044afdbc7a92f7118e18af70d6fdb7240983c673c15.
+source_complete=false, deployment_ready=false.
+
+## 2026-12-07: PDP-6 GCC bounded HI/DI fields and spill repair v266
+
+Extend v265 non-lowpart repair to HI->QI offset 0, DI->QI offsets
+0/1/2/4/5/6 and DI->HI offsets 0/4. Old matrix 320 strict cases,
+162 guest cells, 90 wrong-result cells on both models; 70 ordinary
+passing cells and two intentional negatives. Complete each matrix
+before repair. 45 explicit new instructions, old 580 rows mapped
+unchanged (codes 0..450 preserved; 451..579 shift by 45), 625 rows
+and 64 unchanged profile states. Early lowering selects full SI
+word and explicit field position. HI conversion uses value
+extension, not paradoxical storage view. First candidate four O0
+ICEs, second four O0 wrong results from spill byte offset loss.
+Fix actual post-reload SET lowering before cleanup_subreg_operands:
+explicit SI ZERO_EXTRACT/SIGN_EXTRACT read or insert, retaining
+word and bit offset; no new AC allocation or stack slots.
+Final candidate: 1504 strict register cases byte-identical to
+v265/v266-r1, 276 retained model runs; 720 new strict memory
+cases / 76 model runs / 5040 positive checks. Register HI/DI
+matrix 7280 positive checks. 1008 field injections / 14112
+positive checks: 8 fresh model runs, 24 reused from identical
+images. Pressure: 448 injections / 6272 positive checks plus
+20 live-word comparisons per result; all 16 cells byte-identical
+to v265 pressure baseline, 32 model runs retained. Each function
+contains 20 exact load/store pairs and 8..10 SP/FP-relative
+stores. No full historical rebind. 84 fresh and 332 retained
+model outcomes in the final bounded repair slice. Diagnostics
+retained separately. Two final audits identical. 14 manifests,
+8 manual tools registered. No installation or commit.
+v261 remains last integrated qualified compiler; v266 r3 bounded
+candidate. Physical field tests are not a 71-bit arithmetic
+qualification. Further consumer/reload forms, memory SUBREG
+simplification and dependency-scoped historical rebind remain
+open. No global semantic closure claim. Next: review narrow
+MEM simplification/remaining cleanup paths and use dependency
+checks to rebind affected evidence, before new optimization work.
+Manifest: pdp10-testkit/manifests/PDP6-GCC-SUBREG-SPILL-BOUNDED-20261207-V266.json.
+SHA256: ff2b2a39681e1237c492ce3f0fb105ef820895dda6f6feba4d7a5959130fe729.
+source_complete=false, deployment_ready=false.
+
+## 2026-12-07: PDP-6 GCC bounded memory SUBREG repair v267
+
+Repair remaining memory field producers and move consumers.
+Actual simplify_subreg baseline 352 cases / 144 shape deviations:
+wrong highpart wrapper in all 18 narrow SI/DI field positions,
+plus out-of-word positions for the six second-word DI fields.
+Correct word offset and intra-word position independently, use
+canonical lowpart of ZERO_EXTRACT. Actual gen_lowpart baseline
+64/64 wrong wrappers, corrected separately after natural C
+regressions exposed the additional producer. Respect actual
+SUBREG offset in movqi/movhi and restrict pdp10_fixup_subreg to
+lowparts. Eight old wrong highpart guest cells on both models.
+Remove unjustified MOVEM shortcut for explicit low-half HI
+insert: scalar flag is not proof of unused upper bits. All
+16 scalar-write diagnostic cells reproduce neighbor corruption
+on r2; final r3 correct. No new scratch AC or slot for direct
+field operations. All started matrices finished before changes.
+Final 416 shape cases, 320 strict cases / 2240 positive checks,
+8 intentional negative model runs; 2080 pre-reload injections /
+24960 positive checks, 96 natural C cells. First candidate 44
+natural wrong-result cells; all corrected. All 48 prior injection
+cells reused on exact image identity; 76 of 96 final natural
+cells reused, 20 new dual-model runs. Final slice 72 fresh and
+320 retained model outcomes. No global historical replay.
+625 compiled rows and 64 profiles unchanged; two move expander
+definitions changed, no code-number shift. Two final audits
+identical. 39 manifests and 12 manual test tools registered.
+No install or commit. v261 remains last integrated qualified
+compiler, v267-r3 bounded repair candidate. Remaining arbitrary
+nested SUBREG/bitfield consumers, memory transformations,
+request/timing proof and dependency-scoped historical rebind
+are open. Next review those consumer paths (including expmed,
+reload address helpers, final cleanup) and affected producer
+proofs, not an unconditional restart of earlier test suites.
+Manifest: pdp10-testkit/manifests/PDP6-GCC-MEM-SUBREG-BOUNDED-20261207-V267.json.
+SHA256: c0ad23e2b9604ddf174f1f2ab6fe7868fa96cb53478ae81bc2ce40e30fb3535b.
+source_complete=false, deployment_ready=false.
+
+## 2026-12-07: PDP-6 GCC bounded field address repair v268
+
+Fix offset_address in emit-rtl.c: a canonical memory-field
+SUBREG wraps ZERO_EXTRACT, not a memory address. Offset the
+underlying SI address, retain field width and bit position.
+Use physical word mode for field-address validation and
+underlying MEM attribute mode. Update temporary-slot address
+using actual MEM address in offset_address and replace_equiv_address.
+Four late synthetic offset profiles previously ICE in
+change_address_1; 192 other helper shape controls pass.
+Early injected offset_address: 16 complete baseline cells fail
+at first result on both models; generated LDB of field value
+then ADDI/ADD used that value as address. Final correct direct
+or indexed word address, no spurious field read. All 240 shape
+cases and 768 injections / 9216 positive checks pass.
+112 natural C cells pass, including seven fixtures; all 96
+previous v267 C images identical and reused, 16 word-stride
+cells fresh. Final slice 64 fresh and 192 retained model
+outcomes. 625 compiled rows, 64 profiles and generated
+instruction files identical. Two final audits identical;
+21 manifests, 4 manual tools registered. No full historical
+test restart, install or commit. v261 remains last integrated
+qualified compiler; v268 bounded candidate. No natural C
+reachability proof for the failing injected address shape.
+Remaining expmed nested bitfield consumers and reload/final
+cleanup review, temporary-slot/attribute semantics outside
+tested shape domain, and affected producer/cost rebind open.
+Manifest: pdp10-testkit/manifests/PDP6-GCC-FIELD-ADDRESS-BOUNDED-20261207-V268.json.
+SHA256: 9d2c46d87b2a295d52f0fd19b9864322699d00a1e91fe95119b0e58c6b26403a.
+source_complete=false, deployment_ready=false.
+
+## 2026-12-07: PDP-6 GCC bounded expmed register SUBREG repair v269
+
+Fix physical intra-word position loss in store_bit_field and
+extract_bit_field for bounded QI/HI views of SI/DI registers.
+Baseline unsigned extraction, signed extraction and insertion
+matrices each complete all 16 cells before compiler changes;
+all 48 fail on both models. Normalize relative bit number to
+absolute position in the containing integer register before
+generic SUBREG stripping. No new stack slots or MD patterns.
+All 48 repaired main cells and 48 additional distinct-DI-word
+cells pass: 2880 injected cases, 40320 positive result checks.
+Additional DI tests distinguish both physical words and check
+the unaffected word. All 112 natural C cells have exact
+v268 image identity and reuse prior model results.
+Final slice 192 fresh and 224 retained model outcomes.
+625 compiled rows, 64 target profiles and generated instruction
+files unchanged. Two final audits identical; 18 manifests,
+4 manual tools registered. No full historical restart,
+install or commit. v261 remains last integrated qualified
+compiler; v269 bounded candidate. No natural C reachability
+proof for failing injected RTL. Direct SI/DI integer views
+only; HI->QI, nested SUBREG chains, memory-field consumers,
+remaining reload/final cleanup and affected producer/cost
+rebind remain open. No arithmetic DI qualification claim.
+Manifest: pdp10-testkit/manifests/PDP6-GCC-EXPMED-SUBREG-BOUNDED-20261207-V269.json.
+SHA256: f83c2b369814e88a72ca5f40170ae7871436b9557c341a69d86e812e112ae206.
+source_complete=false, deployment_ready=false.
+
+## 2026-12-07: PDP-6 GCC bounded nested expmed SUBREG repair v270
+
+Extend v269 register-field normalization to HI->QI and bounded
+nonparadoxical nested integer SUBREG chains. Replace the two
+special blocks with one shared helper summing actual byte offsets
+and checking each view's bounds/alignment. Preserve narrow-root
+right justification in the existing generic expander. Baseline
+96 complete wrong-result cells on both models before any change.
+All 96 repaired cells and 24 distinct-DI-word O0/O2 controls pass:
+2880 injected cases / 40320 positive checks. Rebind 48 direct
+v269 cells / 1728 injections, all identical images; 112 natural
+C cells also identical. Final slice 240 fresh and 320 retained
+model outcomes. 625 compiled rows unchanged; of 170 compiler
+objects only expmed.o changed. Retain 64 v269 target profile
+states by dependency identity (not freshly executed).
+Two final audits identical; 26 manifests, 5 manual tools.
+No full historical restart, installation or commit.
+v261 remains last integrated qualified compiler; v270 is a
+bounded candidate. Failing inputs synthetic, natural C producer
+reachability not established. Next review memory/extraction
+SUBREG consumers, remaining reload/final cleanup and affected
+producer/cost evidence. No arbitrary paradoxical-chain proof.
+Manifest: pdp10-testkit/manifests/PDP6-GCC-EXPMED-NESTED-BOUNDED-20261207-V270.json.
+SHA256: 174d86f452edf6c13053aa888fff1e8ee942d54be828621d9cc94209a7e79794.
+source_complete=false, deployment_ready=false.
+
+## 2026-12-07: PDP-6 GCC bounded memory extraction SUBREG repair v271
+
+Extend the shared expmed view normalizer to nonparadoxical integer
+SUBREG chains rooted at a constant SI ZERO_EXTRACT of an SI MEM.
+Map only bounded views wholly within the right-justified extract's
+defined value bits to the original word and physical bit position.
+Old direct controls 24/24 pass; nested baseline 20 compiler ICE
+cells plus four wrong-result cells on both models. All six started
+O0/O2 matrices complete before compiler changes. Final 48/48
+cells, 576 injections and 6912 positive checks pass. Both input
+words and source values checked. All 24 direct control images
+identical; their guest executions were repeated in the new
+matrix. All 112 natural C cells exact image identity, prior
+outcomes reused. Final slice 96 fresh and 224 retained model
+outcomes. 625 compiled rows unchanged; only expmed.o changed
+among 170 compiler objects. Retain 64 prior target profile states.
+Two final audits identical after correcting a stale audit build
+path; no simulator replay for audit correction. 20 manifests,
+3 manual tools registered. No full historical restart,
+installation or commit. v261 remains last integrated qualified
+compiler; v271 bounded candidate. No natural C reachability proof
+for the injected defects. Direct nonvolatile symbolic word memory
+with canonical extraction views tested; arbitrary partial/padded
+extractions, paradoxical chains, volatile/indexed access request
+semantics, remaining reload/final consumers and historical
+dependency-scoped rebind remain open.
+Manifest: pdp10-testkit/manifests/PDP6-GCC-EXPMED-MEMORY-BOUNDED-20261207-V271.json.
+SHA256: 8fcb8754b31ac121e4c34de2b7837d8f1ef4d1fe1e22c13166d2567bef99fb4a.
+source_complete=false, deployment_ready=false.
+
+## 2026-12-07: PDP-6 GCC bounded paradoxical SUBREG repair v272
+
+Extend expmed shared field normalizer through widening integer
+SUBREGs only when the entire selected field is in the defined
+low bits. Reject padding-overlapping requests from normalization.
+Old HI->SI/DI->QI injected read/sign/write cells: 24 ICEs, all
+started cells completed as far as compilation allowed. Fix
+simplify_subreg's byte-zero round-trip shortcut: a narrowing
+highpart followed by widening cannot recover the original value.
+Let existing offset arithmetic determine legal composition.
+Old 88 shape cases / 24 wrong folds (six highpart forms x four
+profiles); final all 88 pass. Separate O2 fold execution check
+on frozen old and new builds: four old wrong-result cells on
+both models, four new passing. Only original narrow defined
+bits compared; when simplifier declines, reference executes
+original narrow view, not a substitute compiler implementation.
+All 24 repaired expmed cells and four fold-execution cells pass:
+216 injections, 2592 positive result checks. All 112 natural C
+images identical to v271; reuse exact prior guest outcomes.
+Final slice 56 fresh and 224 retained model outcomes.
+625 compiled rows unchanged; only expmed.o and simplify-rtx.o
+changed among 170 objects. Retain 64 prior target profile states.
+Two final audits identical; 18 manifests, 5 manual tools.
+No full historical restart, installation or commit.
+v261 remains last integrated qualified compiler; v272 bounded
+candidate. Natural reachability of failing injected RTL remains
+unproven. No proof for accesses to unspecified paradoxical
+padding, arbitrary paradoxical memory views, or other targets.
+Next: remaining reload/final cleanup and actual volatile/indexed
+field access preservation, then dependency-scoped historical
+producer/cost rebind. Do not restart completed matrices unless
+their dependencies changed.
+Manifest: pdp10-testkit/manifests/PDP6-GCC-PARADOXICAL-BOUNDED-20261207-V272.json.
+SHA256: ed7cd7493fc85256be84ca4219750da3cc5205b701ff52dd11ff3b5cbc404c3b.
+source_complete=false, deployment_ready=false.
+
+## 2026-12-07: PDP-6 GCC bounded reload field address repair v273
+
+Fix find_reloads_subreg_address in reload.c. Physical addresses
+count words, SUBREG_BYTE counts C bytes. DI->SI byte offset 4
+formerly selected word +4 instead of +1. Narrow QI/HI fields
+of SI/DI memory equivalences formerly became plain narrow MEMs
+with raw byte offsets as addresses. Preserve the field view
+over the original MEM through address reload; the v266
+post-reload field lowering handles eligible plain SETs.
+Baseline 32 whole-word shapes / 16 deviations, 144 narrow
+shapes / 144 deviations from the retained-field representation.
+Final all 176 shapes pass. Strict actual helper-to-printer
+matrix: 160 accepted cases, 1120 positive checks, four negative
+model runs. Separate frozen v272 whole-word execution confirms
+four wrong cells on both models (second-word read/write in
+both ABIs); first-word controls pass. Final 20 fresh model
+outcomes and 96 retained outcomes from 48 selected natural
+C cells, all exact v272 image identity. Only reload.o differs
+among 170 compiler objects. 625 compiled rows unchanged;
+64 earlier target profile states retained. Two audits identical;
+10 manifests, 5 manual tools registered.
+No full historical restart, installation or commit.
+v261 remains last integrated qualified compiler; v273 bounded
+candidate. Synthetic active-reload probes, not a proof of
+natural reachability or all intermediate reload paths. Narrow
+native MEM, indexed address reloads, arbitrary PARALLELs,
+paradoxical memory views and other final consumers remain open.
+Volatile flag preservation and neighbor values checked; no
+ordered memory-request or timing proof in this slice.
+Next: review actual remaining reload/final consumers and
+volatile/indexed requests, then scoped historical rebind.
+Manifest: pdp10-testkit/manifests/PDP6-GCC-RELOAD-ADDRESS-BOUNDED-20261207-V273.json.
+SHA256: c4d0536b94875116691e6c3a9a2ad748b8810213faa02cbf8e8a239b0091fc10.
+source_complete=false, deployment_ready=false.
+
+## 2026-12-07: PDP-6 GCC original G2 loadhi context review v274
+
+Return to the original G2/G5 work queue; stop standalone exhaustive
+SUBREG defect searches. Fix length attributes of *loadhi and
+*zloadhi (codes 76/77). Local unsigned halfword load printer emits
+18 inline instruction words for a register-held pointer, 20 for
+a memory/stack-held pointer, 13 for a constant logical bit pointer,
+and 1 for ordinary native constants. Length excludes literal pool
+words and dynamic loop iterations. Baseline 576 strict length cases,
+336 deviations; repaired 576/576, plus 96 indirect-slot/PRE_INC
+length and printer cases. No printer body changes. All 2032
+historical strict sequences from v263/v264 byte-identical (including
+32 invalid historical zero-displacement stack cases excluded from
+execution evidence). Retain 1432 prior model outcomes, including
+160 intentional negative outcomes, by exact sequence/tool/image/
+request evidence. 48 natural cells exact image identity; retain
+96 model outcomes and 16 previous exact-image cost measurements.
+1528 retained, zero new simulator executions. All 625 compiled
+rows unchanged except anonymous MD source-line names; generated
+attribute code changes only for 76/77. Prior 64 target profile
+states retained. Final audit passed; 8 manifests, 5 tools.
+No full historical restart, installation or commit.
+Original v230 dynamic context queue: two bounded reviews recorded,
+119 not yet reviewed (from 121). This is not a full closure count:
+native I=1/fast-memory alias, ordered PRE_INC/indirect-slot access
+requests, per-context timing and full producer rebind remain
+explicitly open. Original semantic groups 197 unreviewed and
+104 lowering roots pending. The 2 bounded reviews do not close
+all their residual obligations. v261 remains last integrated
+qualified compiler; v274 is a bounded candidate. Next continue
+the signed HI load and store dynamic family, then remaining
+original groups. No standalone SUBREG search; fix concrete
+failures discovered in the original plan.
+Manifest: pdp10-testkit/manifests/PDP6-GCC-LOADHI-LENGTH-BOUNDED-20261207-V274.json.
+SHA256: 74538496f940aced7267cbc3343bcebe8d5f6f093fe651d6fb0599054bd6631b.
+source_complete=false, deployment_ready=false.
+
+## 2026-12-07: PDP-6 GCC original G2 signed/store HI review v275
+
+Continue original G2 queue: *sloadhi_1, *sloadhi_2, storehi
+(original and current codes 78,79,80). Correct length attributes
+without altering printer bodies. Local signed aligned dynamic
+register/slot path 80 words, constant logical path 71 words;
+low-alignment signed register path 19 words, slot path 21,
+constant logical path 14. Dynamic store 75 words, constant
+logical store 67. Native constant cases retain exact short
+lengths. Length counts inline instructions including alternatives,
+not literal pool words or execution time. All 720 strict length
+cases pass; 456 original deviations. All emitted sequences
+byte-identical. Baseline harness initially used a nonexistent
+GDB alignment symbol and then expected the wrong root for
+24 stack cells; corrected harness on frozen v274 before any
+compiler change. No compiler error inferred from those runs.
+28 new guest cells on both models: 608 positive checks,
+12 intentional negative model runs, 56 total model outcomes.
+Native signed 18-bit reads and native/logical stores, register
+alias/disjoint and selected core pointer slots; compare all
+ACs, SP and surrounding words. No ordered memory request
+proof or per-path timing claim. All 48 natural C cells exact
+v274 image identity, 96 retained model outcomes. 625 compiled
+rows unchanged except anonymous MD source line names; previous
+64 target profile states retained. Final audit passed;
+7 manifests, 4 tools registered.
+Original dynamic context queue: five bounded reviews total,
+116 not yet reviewed (from 119 at v274). Other original queues:
+197 semantic groups unreviewed, 104 lowering roots pending.
+Residual signed logical/exact-width cases beyond natural
+fixtures, additional address classes, request/timing evidence
+and full producer rebind remain open. No full qualification
+or deployment claim. No installation or commit.
+v261 remains last integrated qualified compiler; v275 bounded
+candidate. Continue original context queue, grouping related
+roots; no standalone SUBREG search or formal verification.
+Manifest: pdp10-testkit/manifests/PDP6-GCC-SIGNED-STOREHI-BOUNDED-20261207-V275.json.
+SHA256: 53253527789d5a324fb751fcfc6a9c26db0b04afd804591f437507246bae1c8d.
+source_complete=false, deployment_ready=false.
+
+## 2026-12-07: PDP-6 GCC original G2 native register masks v276
+
+Review four original dynamic roots 72--75 (*native_qi_reg_load,
+*native_qi_reg_store, *native_hi_reg_load, *native_hi_reg_store).
+Correct their length attributes to one inline word for identical
+hard registers and two otherwise. No emitted sequence change.
+Frozen baseline 168 strict cases, 72 excessive lengths; repaired
+168/168, all byte-identical printer sequences. 14 grouped guest
+cells on both PDP-6 models, 1176 positive checks, four intentional
+negative model outcomes, 28 total fresh outcomes. Native QI9
+and HI16/18 masks, tied/disjoint AC0/1/14, seven input patterns.
+All ACs, SP and neighboring memory checked. Audit reconstructs
+images and verifies model logs. Exact attribute table delta,
+625 compiled rows unchanged modulo MD line names; previous
+64 target profile states retained. Scanned 924 hash-verified
+historical annotated outputs: none selects these four roots.
+This is not a natural producer or full allocation proof.
+Existing conservative RTL timing cost counts a possible copy;
+per-context timing and full producer rebind remain open.
+Final audit passed; 4 manifests, 3 tools.
+Nine original dynamic roots reviewed in bounded domains;
+112 not yet reviewed (from 116); 197 original semantic groups
+and 104 lowering roots still unreviewed. Continue original G2
+queue with byte-memory or related movement roots. No full
+historical restart, installation or commit; no new standalone
+SUBREG or formal verification project. v261 remains last
+integrated qualified compiler; v276 bounded candidate.
+Manifest: pdp10-testkit/manifests/PDP6-GCC-NATIVE-REG-BOUNDED-20261207-V276.json.
+SHA256: 3e398592e725dbcbfed3174465d277fc1b57545cbb1158afc98de7728fa0340f.
+source_complete=false, deployment_ready=false.
+
+## 2026-12-07: PDP-6 GCC original G2 byte memory review v277
+
+Review original dynamic roots 42,45,46,48 (*LDBzqi,
+*LDBEqi_sequence, *LDBqi, *DPBqi). For signed QI word-aligned
+loads share the existing MOVE/ASH selection predicate between
+printer and length; report 2 instead of 3 words on that path.
+No emitted instruction changes. Frozen v276 baseline 696
+accepted strict cases, 24 excessive lengths, 64 rejected
+address shapes. Final all accepted lengths exact; all printer
+sequences and rejections identical. Ten grouped guest cells,
+1792 positive checks, four intentional negative model outcomes,
+20 fresh model outcomes. Native QI9 register/core pointer,
+PRE_INC and four constant byte positions; preserve unrelated
+ACs, SP and neighboring memory. Six natural C fixtures, two
+ABIs, O0/O2: 24 annotated outputs identical to v276. Actual
+baseline final printer boundaries measured by GDB file offsets:
+272 root invocations, all exact lengths. A textual annotation
+heuristic falsely attributed a separate unannotated LDB to
+the preceding DPB in two cells; actual boundaries disprove
+those apparent deviations. Four baseline fixture cells lacked
+include options; reused successful cells and recovered the
+historical command before the compiler change. No new natural
+guest replay or global rebind claimed. Compiled 625 rows
+unchanged modulo anonymous MD line names, previous 64 target
+profile states retained. Final audit passed; 7
+manifests, 5 tools registered.
+Thirteen original dynamic roots reviewed in bounded domains;
+108 not yet reviewed (from 112). 197 original semantic groups
+and 104 lowering roots unreviewed. Residual metadata/history-
+dependent reconstruction, ordered access requests, timing and
+full producer rebind remain open. No full historical restart,
+installation or commit. v261 remains last integrated qualified
+compiler; v277 bounded candidate.
+Manifest: pdp10-testkit/manifests/PDP6-GCC-BYTE-MEMORY-BOUNDED-20261207-V277.json.
+SHA256: 58bbaf9d6f84129c8e7b9ce0414471fcd946331973f5c2528f6e043d9513cb28.
+source_complete=false, deployment_ready=false.
+
+
+## 2026-12-07: Task G2/G5 v280-v282 coverage findings
+
+The v279 small anomalies are reconciled on frozen v277: stale generated
+peephole IDs corrected (488 exact current control cases), four count
+objects identical, known v265 high-part-zero correction retained in all
+four logic profiles, three anonymous successors mapped. New v280 audit
+and fresh bounded SUBREG replay pass. No additional semantic closure.
+
+The v281 trace compares default and finalized lengths on all 12576
+original natural printer calls. 707 of 1078 default differences are
+correct branch shortening, leaving 371 final observations. v282 fixes
+pdp10_blt_setup length 1 -> 2, all four alternatives; 108 strict cases
+per compiler, 97 natural calls corrected, 24 exact DOBJ comparisons,
+384 BLT selection checks and eight exact controls. Remaining original
+observations (not a fresh global v282 measurement):
+
+- [ ] sign_extendsi: 73 two-word underestimates, 20 elisions. Review
+  earlier-history stability; do not make an unsafe exact-length claim.
+- [ ] *cbranchltu: 88 excessive lengths; review all helper alternatives.
+- [ ] Extension elisions: zero_extendqisi2 (18), zero_extendsi (18),
+  *extendqisi2 (19), extendhisi2 (9). Retain safe upper bounds where
+  earlier phases cannot know a final elision.
+- [ ] Code 30 (14), *extv_reg (4), *extv_memsi (5), *movdi (6).
+- [ ] Reconcile affected v282 producer/context/cost evidence and
+  continue original G2/G5 finite coverage; G6/G7 remain open.
+
+See pdp10-doc/TOOLCHAIN/GCC-PDP6-COVERAGE-SMALL-20261207-V280.MD and
+GCC-PDP6-FINAL-LENGTH-20261207-V281-V282.MD. v282 is private bounded
+candidate; no production installation or commit; v261 last integrated.
+
+
+
+## 2026-12-07: Task G2/G5 v283 finalized length rebind
+
+The v281 parser omitted operandless TRNA; 88 *cbranchltu discrepancies
+are false positives. Corrected v277 baseline: 283 final discrepancies,
+170 underestimates. v282 fixed 97 BLT calls; v283 corrects sign_extendsi
+maximum length 1 -> 2 (73 calls). All 24 original trace cells repeated,
+12576 calls, identical per-call instructions and alternatives, 24 exact
+DOBJ outputs. No underestimates in this measured domain. Remaining:
+
+- [ ] 84 late elisions: codes 205 (18), 207 (18), 209 (19), 211 (9),
+  212 (20). Review interaction with skip-target length and final
+  peephole transformations; do not assume conservative counts are safe
+  for a single-word skip. Prove stability before exact early elision.
+- [ ] Code 30 (14), metadata-dependent memory extraction.
+- [ ] *movdi (6), partial-pair moves.
+- [ ] *extv_reg (4), *extv_memsi (5), shared length selection.
+- [ ] Complete dependency-scoped producer/cost rebind and original
+  finite G2/G5 coverage; G6/G7 remain open.
+
+See pdp10-doc/TOOLCHAIN/GCC-PDP6-SIGN-EXTENSION-LENGTH-20261207-V283.MD.
+v283 private bounded candidate; no fresh guest runs, install or commit.
+v261 last integrated. Supersedes the v282 length-count totals above.
+
+
+
+## 2026-12-07: Task G2/G5 v284 early extension elision
+
+Move seven history-dependent extension/mask elisions before branch
+shortening using MACHINE_DEPENDENT_PRE_SHORTEN_BRANCHES. The pass runs
+once after final no-flow splitting and removes only proved same-AC
+physical no-ops. No more zero-word printer outputs in those seven paths.
+All 68 original natural configurations and 136 fresh AAP/SIMH runs pass;
+68 exact object files, aggregate text 53505 words unchanged. 24 trace
+cells: 12492 calls, 84 late elisions removed, 29 length differences,
+zero underestimates in the measured domain. 672 detached RTL checks
+pass (seven patterns, twelve contexts, eight profiles).
+
+Remaining length observations:
+
+- [ ] Code 30 (14), metadata-dependent memory extraction.
+- [ ] *movdi (6), partial-pair moves.
+- [ ] *extv_memsi (5), *extv_reg (4), shared length selection.
+- [ ] Remaining original finite G2/G5 context and lowering coverage;
+  dependency-scoped producer/cost rebind; G6/G7.
+
+See pdp10-doc/TOOLCHAIN/GCC-PDP6-EARLY-EXTENSION-20261207-V284.MD.
+v284 private bounded candidate; no install or commit. v261 last
+integrated. The v284 measured counts supersede v283 above. Full skip
+producer qualification and other CPU profiles remain outside this
+bounded result.
+
+
+
+## 2026-12-07: Task G2/G5 v285 signed extraction length
+
+Shared extv selection and length descriptor, preserving memory scalar
+precision and exact output. 600 strict cases per compiler and 136
+fresh guest outcomes in 68 natural cells pass. All objects exact.
+24 trace cells: 12492 calls, 20 remaining overestimates, no underestimates,
+no late extension elisions. Supersedes the v284 counts.
+
+- [ ] *movdi (6): exact length of partial-pair and other alternatives.
+- [ ] Code 30 (14): share memory extraction selection with its length;
+  distinguish packed fragments crossing a word boundary.
+- [ ] Complete dependency-scoped producer/cost rebind and original
+  finite G2/G5 coverage; G6/G7 remain open.
+
+See pdp10-doc/TOOLCHAIN/GCC-PDP6-EXTV-LENGTH-20261207-V285.MD.
+v285 private bounded candidate; v261 last integrated; no install or commit.
+
+
+
+## 2026-12-07: Task G2/G5 v286 doubleword move length
+
+Shared movdi template selection for printer and pre-KI length;
+816 strict cases per compiler, all seven alternatives; 68 natural
+cells, 136 fresh guest outcomes, all objects exact. 12492 trace calls,
+14 residual overestimates, no underestimates or late extension
+elisions in the observed domain. Supersedes v285 counts.
+
+- [ ] Code 30 (14): share memory extraction selection with its length;
+  handle static packed fragments crossing a word boundary (four words).
+  Decouple the fallback printer selection from the length attribute.
+- [ ] Complete dependency-scoped producer/cost rebind and original
+  finite G2/G5 coverage; G6/G7 remain open.
+
+See pdp10-doc/TOOLCHAIN/GCC-PDP6-MOVDI-LENGTH-20261207-V286.MD.
+v286 private bounded candidate; v261 last integrated; no install or commit.
+
+
+
+## 2026-12-07: Task G2/G5 v287 memory extraction length
+
+Shared memory extraction selection, exact length for one to four words.
+568 recognized strict cases per compiler, 16 unchanged rejections,
+all 68 natural cells and 136 fresh guest outcomes pass; objects exact.
+24 trace cells: 12492 calls, zero final length discrepancies, zero
+late extension elisions. All 1078 original v279 length observations
+resolved in this measured domain. Supersedes v286 counts.
+
+- [ ] Dependency-scoped producer/cost/semantic rebind from v261 to v287.
+- [ ] Continue original finite G2/G5 coverage, then G6/G7.
+
+See pdp10-doc/TOOLCHAIN/GCC-PDP6-MEMORY-EXTRACT-LENGTH-20261207-V287.MD.
+v287 private bounded candidate; v261 last integrated; no install or commit.
+
+
+
+## 2026-12-07: Task G2/G5 v288 natural execution rebind
+
+Unchanged v287 candidate: 924 natural C cells, 844 exact assemblies
+with retained object/image/map/log identity, 80 changed objects
+independently linked and 160 fresh guest outcomes pass. 1688 retained
+outcomes verified. Text aggregate -12640 words, data/BSS unchanged;
+AAP stop-step aggregate -425636. No changed cell larger or more steps.
+All 20 archive hashes and used tool hashes exact; KCC not requalified.
+Current 723985 length annotations, 98 exact, 826 changed.
+
+- [ ] Reconcile 826 changed annotations, producer/observer provenance,
+  source definition identities and dependent static/dynamic witnesses.
+- [ ] Rebind normalized emitted forms, ordered access and cost/timing
+  evidence for affected cases; remaining runtime/FP dependencies.
+- [ ] Continue original finite G2/G5 coverage, then G6/G7.
+
+See pdp10-doc/TOOLCHAIN/GCC-PDP6-NATURAL-GUEST-REBIND-20261207-V288.MD.
+No source change, production install or commit. v261 last integrated.
+
+
+
+## 2026-12-07: Task G2/G5 v289 annotation and producer delta
+
+All 924 annotated pairs classified; 844 identical payload cells,
+zero unresolved changed-record MD names; 80 changed-object cells
+retain form/alternative/length populations. 80 fresh producer traces,
+56 scalar observers; nine exact call-site mappings. 88 additional
+halfword inserts correlate with 88 retired gen_movhi predicate calls
+per cell. Early split counts exact. No semantic-group closure.
+
+- [ ] Reconcile 36 late-alternative delta cells (80 removed, 56 added).
+- [ ] Rebind remaining 844 producer cells / 320 scalar observers.
+- [ ] Reconcile affected witnesses, normalized forms, ordered access,
+  and cost/timing/runtime/FP dependencies.
+- [ ] Continue original finite G2/G5 coverage, then G6/G7.
+
+See pdp10-doc/TOOLCHAIN/GCC-PDP6-ANNOTATION-PRODUCER-20261207-V289.MD.
+No compiler source change, installation or commit; v287 private
+candidate, v261 last integrated.
+
+
+
+## 2026-12-07: Task G2/G5 v290 historical producer rebind
+
+924/924 producer translations and 376/376 scalar observers pass.
+The remaining 844 unchanged objects reconcile every per-cell
+counter after eight source-bound derived site mappings; scalar,
+split and late counters exact. All 36 changed late-alternative
+cells reconcile against the annotated 80 same-address HRRM
+replacements and 56 MOVEI zero instructions. v288 execution
+evidence retained. Historical observer rebind complete.
+
+- [ ] Reconcile affected static/dynamic witnesses and normalized forms.
+- [ ] Rebind ordered memory requests, price/timing and runtime/FP dependencies.
+- [ ] Continue original finite G2/G5 coverage, then G6/G7.
+
+See pdp10-doc/TOOLCHAIN/GCC-PDP6-PRODUCER-REBIND-20261207-V290.MD.
+No compiler source change, install or commit. v287 private
+candidate; v261 last integrated.
+
+
+
+## 2026-12-07: Task G2/G5 v291-v292 natural form and price rebind
+
+924 natural linked-image form identities reconciled (844 retained,
+80 reconstructed old/new), 263 archive members bound. Six new
+forms among 62 population changes, 284 actual occurrences, seven
+exact words. Projected aggregate 2254 -> 2260; current FP/hook
+population rebind still pending. Five new forms pass 658 exact
+AAP/model intervals, repeated samples and six negative controls.
+
+- [ ] New ILDB AC0,index17 (octal): 216 occurrences; increment,
+  rollover, ordered pointer/data requests and alias timing proof.
+- [ ] Reconcile affected static/dynamic witnesses and remaining
+  ordered access, price/timing, current runtime/FP/hook dependencies.
+- [ ] Continue original finite G2/G5 coverage, then G6/G7.
+
+See pdp10-doc/TOOLCHAIN/GCC-PDP6-NATURAL-FORM-REBIND-20261207-V291-V292.MD.
+Compiler unchanged v287, no install or commit, v261 last integrated.
+
+
+
+## 2026-12-07: Task G2/G5 v293-v294 ILDB price and requests
+
+Exact ILDB AC0,Y0,index17: 216 linked occurrences. v293 3441
+result/pointer/PC and AAP timing samples, 17205 ordered requests,
+all widths/P, selected aliases and no-carry rollover. v294 3976
+additional rollover samples, 19880 requests; nonwrapping carry
+lengths 0..13, independent increment delay, identical repeats.
+Combined 7417 intervals, 37085 requests, ten negative controls.
+All six new normalized forms have bounded price joins. Direct
+inner local pointer only; no arbitrary inner indexing, indirection,
+wrap or complete bitstream-sequence timing qualification.
+
+- [ ] Reconcile historical static/dynamic witnesses and remaining
+  ordered access and cost contexts, current runtime/FP/hook evidence.
+- [ ] Continue original finite G2/G5 coverage, then G6/G7.
+
+See pdp10-doc/TOOLCHAIN/GCC-PDP6-ILDB-DIRECT-20261207-V293-V294.MD.
+Compiler unchanged v287, no install or commit, v261 last integrated.
+
+
+
+## 2026-12-07: Task G2/G5 v295 static/source rebind
+
+64 historical strict profiles exact (37952 cases, 58 objects),
+1504 fresh SUBREG cases, 276 AAP/SIMH runs, 10528 positive checks.
+All 508 original source obligations mapped; no semantic closure.
+450 static paths: 433 observed, 5 zero-output/split-only,
+12 nonempty paths need targeted historical witness rebind.
+
+- [ ] ADJBP four paths (362/0,362/1,364/0,364/1).
+- [ ] DIV literal (184/2).
+- [ ] Carry five paths (134/0,135/0,135/1,136/0,136/1).
+- [ ] Scalar width guards (7/0,9/0).
+- [ ] Continue dynamic/lowering/semantic contexts, ordered requests,
+  runtime/FP/hook and timing dependencies; then G6/G7.
+
+See pdp10-doc/TOOLCHAIN/GCC-PDP6-STATIC-SOURCE-REBIND-20261207-V295.MD.
+Compiler unchanged v287; v261 last integrated. No install or commit.
+
+
+
+## 2026-12-07: Task G2/G5 v296 static tail observation rebind
+
+Twelve remaining nonempty paths observed, 14 identical objects,
+976 accepted and 104 rejected controls. Static observation ledger
+445/445 nonempty paths plus five source dispositions. Verify
+448 historical guest groups, 896 retained model outcomes.
+No fresh guest runs or compiler source change.
+
+- [ ] Reconcile dynamic/lowering/semantic context obligations.
+- [ ] Rebind remaining ordered requests, price/timing and current
+  runtime/FP/hook dependencies.
+- [ ] Continue original finite G2/G5 coverage, then G6/G7.
+
+See pdp10-doc/TOOLCHAIN/GCC-PDP6-STATIC-TAIL-REBIND-20261207-V296.MD.
+No install or commit; v287 private candidate, v261 last integrated.
+
+
+
+## 2026-12-07: Task G2/G5 v297 dynamic narrow-memory rebind
+
+13 original dynamic roots rebound in bounded printer contexts,
+2256 exact sequences, zero length discrepancies, 64 rejects.
+52 fresh guest groups, 104 model outcomes, 3576 positive checks,
+20 intentional negatives. 108 original roots remain unreviewed.
+All residual request, timing and producer-context obligations open.
+
+- [ ] Join v282-v287 length-repair evidence to the original dynamic
+  ledger, then continue genuinely unreviewed roots.
+- [ ] Reconcile lowering/semantic groups and remaining ordered
+  requests, price/timing and runtime/FP/hook dependencies.
+- [ ] Finish G2/G5, then G6/G7.
+
+See pdp10-doc/TOOLCHAIN/GCC-PDP6-DYNAMIC-REBIND-20261207-V297.MD.
+No compiler change, install or commit; v287 private, v261 integrated.
+
+
+
+## 2026-12-07: Task G2/G5 v298 dynamic length and stack-address
+
+24 repair profiles replayed: 2764 exact observations, 16 rejects,
+13 additional dynamic roots joined. MOVEI_sp and move_from_sp:
+84 printer cases, 32 fresh model outcomes, 588 positive vector
+checks, eight intentional negatives. 28/121 bounded evidence
+joins, 93 without a current review join. No global root closure.
+
+- [ ] Continue original dynamic review, including ordered requests,
+  producer reachability, allocation and timing contexts.
+- [ ] Reconcile lowering/semantic groups and remaining dependencies.
+- [ ] Complete G2/G5, then G6/G7.
+
+See pdp10-doc/TOOLCHAIN/GCC-PDP6-DYNAMIC-LENGTH-STACK-20261207-V298.MD.
+No compiler source change, install or commit; v287 private, v261 integrated.
+
+
+
+## 2026-12-07: Task G2/G5 v301-v303 repair of v300 failures
+
+Three repaired causes: unsigned circular range (ten forms);
+four invalid modular IMUL folds disabled in favor of exact MUL;
+native71 unsigned division/remainder public canonical sign copy.
+406 guest groups, 812 model outcomes pass. All 132 FAIL records
+classified; 94 BLOCKED attempts and original incomplete coverage
+remain. Native archives each one changed member, +4 words; raw72
+unchanged. v301 private candidate, v261 last integrated.
+
+- [x] Migrate active legacy v59m direct divider oracle to canonical
+  public return contract (v304: 1200 calls, four model runs PASS).
+- [ ] Rebind affected v287 source, producer, runtime, static/dynamic,
+  normalized form, ordered access and timing evidence.
+- [ ] Resume original finite G2/G5 test-only coverage, then G6/G7.
+
+See pdp10-doc/TOOLCHAIN/GCC-PDP6-V300-FAILURE-REPAIR-20261207-V301-V303.MD.
+No install, commit or KA10 integration.
+
+
+
+## 2026-12-07: Task G2/G5 v305 natural/annotation rebind
+
+All 924 historical C roots, selected archive bodies and linked
+images/maps remain exact on v301. Retain 1848 model outcomes;
+no fresh guest runs. 676 name-only annotation changes in 202
+cells, two unchanged MD definitions; remaining 722 cells exact.
+
+- [x] Natural object/execution and annotation rebind.
+- [ ] Current producer/source, strict, runtime/FP and form/cost
+  evidence reconciliation; continue incomplete v300 queue.
+- [ ] Finish G2/G5, then G6/G7.
+
+See pdp10-doc/TOOLCHAIN/GCC-PDP6-NATURAL-ANNOTATION-REBIND-20261207-V305.MD.
+No compiler source change, installation or commit.
+
+
+
+## 2026-12-07: Task G2/G5 v306-v307 producer/FP/runtime word rebind
+
+All 924 producer/376 scalar observer cells re-observed, exact
+counters after 23 source-site mappings. 300 identical FP TUs,
+426 root objects, 126 exact FP images/maps/forms; retain 252
+model outcomes. 263 runtime member word/trace bindings, 261
+exact bodies, two newly traced divider bodies, 108 moved offsets.
+Eight added runtime instruction instances in existing normalized
+forms; exact contextual/sequence price rebind remains open.
+
+- [x] Historical natural producer and scalar observer rebind.
+- [x] Historical FP translation, image and runtime word rebind.
+- [ ] FP hook, runtime execution, strict source contexts and
+  affected normalized-form/cost/ordered request reconciliation.
+- [ ] Resume incomplete v300 queue, finish G2/G5, then G6/G7.
+
+See pdp10-doc/TOOLCHAIN/GCC-PDP6-PRODUCER-FLOATING-RUNTIME-REBIND-20261207-V306-V307.MD.
+No compiler source change, installation or commit.
+
+
+
+## 2026-12-07: Task G2/G5 v308 FP hooks and divider word prices
+
+14 hook profiles, 624 natural observations, 336 synthetic checks
+PASS. Two historical O0 hook object deltas confirmed exact v287.
+154 exact divider instruction intervals, three negative controls
+PASS. Isolated TLNE 4630 and TLO 5150 model ticks; whole sequence
+and ordered requests not yet qualified.
+
+- [x] FP hook rebind and isolated new divider word prices.
+- [ ] Strict source/context, runtime execution and affected form/
+  ordered request and cost joins.
+- [ ] Resume incomplete v300 queue; finish G2/G5, then G6/G7.
+
+See pdp10-doc/TOOLCHAIN/GCC-PDP6-HOOK-DIVIDER-PRICE-20261207-V308.MD.
+No compiler change, installation or commit.
+
+
+
+## 2026-12-08: Task G2/G5 v309 static/dynamic observation rebind
+
+134 replay profiles, 45536 records including 556 forced retired
+IMUL templates; 654 historical guest images and 1308 retained
+model outcomes. All 508 original obligations mapped. 441/441
+reachable nonempty static paths have bounded current evidence;
+four retired, five zero-output/split. 38/121 dynamic roots with
+bounded evidence, 83 without. Context/cost qualification open.
+
+- [x] Static/dynamic bounded observation and source rebind.
+- [ ] Runtime execution and ordered request/form/timing joins.
+- [ ] Continue incomplete v300 original coverage; G2/G5 then G6/G7.
+
+See pdp10-doc/TOOLCHAIN/GCC-PDP6-CONTEXT-REBIND-20261208-V309.MD.
+No compiler source change, installation or commit.
+
+
+
+## 2026-12-08: Task G2/G5 v310 direct runtime/return sequence rebind
+
+302 historical direct integer/FP groups: 284 exact images,
+18 fresh images, 36 fresh model runs and 3616 calls PASS.
+750 exact divider return sequence cases, 2613 ordered requests,
+1121 intervals, four negative controls PASS. 70 model ticks
+core occupancy carry-over: 4630 skip or 9850 executed pair.
+Whole-helper and global runtime context closure open.
+
+- [x] Historical direct integer/FP runtime rebind.
+- [x] Exact divider return sequence and ordered requests.
+- [ ] Remaining affected G3/optional runtime and range cost/request
+  joins, then resume incomplete original v300 coverage queue.
+- [ ] Finish G2/G5, then G6/G7.
+
+See pdp10-doc/TOOLCHAIN/GCC-PDP6-RUNTIME-EXECUTION-RETURN-20261208-V310.MD.
+No compiler source change, installation or commit.
+
+
+
+## 2026-12-08: Task G2/G5 v311 remaining runtime/G3 contexts
+
+346 historical runtime/console contexts, 334 identical guest
+images, ten changed terminal images, two exact link-only cases.
+72 G3 objects recompiled, 48 exact v261, 24 exact v287 pointer
+deltas independently linked and executed. 68 new model runs PASS.
+
+- [x] Historical remaining runtime image and G3 context rebind.
+- [ ] Full G4 caller rebuild with historical header dependencies
+  (not implied by retained image identity).
+- [ ] Unsigned range ordered request/sequence cost joins.
+- [ ] Continue incomplete v300 coverage, then G2/G5 and G6/G7.
+
+See pdp10-doc/TOOLCHAIN/GCC-PDP6-RUNTIME-CONTEXT-20261208-V311.MD.
+No compiler source change, installation or commit.
+
+
+
+## 2026-12-08: Task G2/G5 v312 range sequence prices
+
+196 direct sequence groups, 2180 vectors, 15454 ordered requests,
+6160 IT0 intervals PASS; five negative controls reject.
+- [x] Bounded direct range sequence/request/price join.
+- [ ] Continue original incomplete v300 coverage on v301.
+- [ ] Full G4 caller rebuild, remaining contexts, G2/G5-G7.
+
+See pdp10-doc/TOOLCHAIN/GCC-PDP6-RANGE-SEQUENCE-20261208-V312.MD.
+No compiler change, installation or commit.
+
+
+
+## Current PDP-6 integration state: v325 qualification, v322 compiler
+
+The bounded dynamic test-first milestone is complete: every one of the
+121 original roots has been examined. The combined v322 repair corrects
+codes 56/57, 100, 101, 147 and 390 and the 302 measured conservative
+length discrepancies. All six affected matrices (2914 printer rows,
+2788 model runs), 24 TLZN layouts (48 model runs), 406 earlier repair
+groups and six natural eight-bit field copies pass. Script ownership is
+complete (zero issues). The current installed-versus-staged comparison
+has 924/924 passing candidate cells versus 308/924 on the old compiler
+(612 wrong results, four ICEs). No previously passing cell is lost.
+For the 308 common passing cells, linked guest words increase by 5913
+(0.24 percent), while modeled steps decrease by 50138 (1.47 percent).
+Correctness takes priority over the measured code growth.
+
+Qualification evidence:
+pdp10-testkit/manifests/PDP6-GCC-COMBINED-REPAIR-20261208-V322.json
+and PDP6-GCC-INSTALL-CANDIDATE-20261208-V325.json.
+Detailed completed reports remain in pdp10-doc/TOOLCHAIN.
+
+Remaining Phase G work (do not confuse bounded root coverage with
+global source or context closure):
+
+- [ ] Rebind complete source/operand/context, producer and form ledgers
+  to the repaired compiler, including the 387 original semantic and
+  lowering obligations and unresolved ordered access/timing contexts.
+- [ ] Resolve natural producer reachability and precise metadata domains
+  where direct RTL tests alone supplied the repair evidence.
+- [ ] Complete G4 caller rebuild with historical header dependencies;
+  retain independently verified archive/image evidence.
+- [ ] Finish G2/G5 cost joins, G6 acceptance ledger and G7 release
+  reconciliation. No KA10 work before Phase G closure.
+- [ ] Optimize the remaining correct code-size/speed regressions without
+  sacrificing correctness. RAM consumption remains the first size goal.
+- [ ] Defer the full cross-CPU GCC/KCC regression until CPU integration
+  is complete; physical hardware calibration remains out of scope.
+
 ## Optimizer and code-size work
-
-- [x] Correct optimized KS10 signed 9-bit and 18-bit byte pointer
-  loads (`0245` at O1; `0344` at O2/Os). Distinguish actual scalar
-  slots from pointers *to* bytes, and decode POINT 18 half selector
-  before choosing HL/HR. Full 36-profile pointer test and dedicated
-  v27 regression both pass 36/36 in independent strict checkpoints;
-  ten adjacent regression sources pass 392/392 (464/464 total).
-  See `docs/P10-KS10-SIGNED-BYTEPTR-LOAD-20261124-v27.md`.
-
-- [x] Fix the nonterminating packed BLKmode byte-copy loop by binding
-  count decrement and backward branch into one RTL/SOJN operation.
-  At v23, the 27 old GCC packed-byvalue timeouts became 44
-  independent packed-argument runtime failures. Those subsequent
-  field extraction failures were fixed in v26. Dedicated v23
-  termination regression: 36/36 GCC PASS.
-  See `docs/P10-PACKED-BYTE-COPY-COUNTED-LOOP-20261124-v23.md`.
-
-- [x] Repair packed 9-bit field extraction from by-value aggregate
-  parameters before CSE. The original `gnu-packed-byvalue.c` now
-  passes 44/44 GCC target profiles, with 36/36 PASS in the new v26
-  signed/unsigned field regression. Direct formal-parameter MEMs
-  are expanded to distinct ZERO_EXTRACT/SIGN_EXTRACT operations;
-  late combined ADD/MOVE sources retain exact width and sign.
-  See `docs/P10-PACKED-BYVALUE-FIELD-EXTRACTION-20261124-v26.md`.
-
-- [x] Remove the invalid out-of-line AOJA literal branch from doubleword
-  negation patterns. Use direct SKIPN/ADDI correction of the high word,
-  including 71-bit sign-copy semantics; no extra runtime helper or
-  scratch register. The formerly timed-out wide-int `950612-1.c`
-  source passes staged O2 PDP-6/KA10/KI10/KS10 checks and all 36
-  registered GCC profiles. Final cross-regression: 284/284 GCC/KCC
-  PASS. See
-  `docs/P10-DIMODE-NEGATION-CONTROLFLOW-20261124-v22.md`.
 
 - [ ] Audit other literal-pool control-flow constructs in PDP-10
   arithmetic patterns, particularly `JCRY0 [AOJA ...]`, with focused
   zero/carry branch oracles before modifying them.
 
-- [x] Correct the executable nested-function trampoline stack address.
-  Avoid rounding PDP-10 word addresses as four nine-bit storage
-  units, while preserving a compact word-aligned BLT template copy.
-  The original 33 timeout cells now pass in the full 44-cell GCC
-  trampoline test. See
-  `docs/P10-TRAMPOLINE-STACK-ALIGNMENT-20261124-v21.md`.
-
-- [x] Resolve the previously separate GCC wide-integer
-  (`950612-1.c`) and packed aggregate by-value
-  (`gnu-packed-byvalue.c`) timeout clusters. Wide-integer v22
-  removed 36 timeouts, v23 repaired 27 packed byte-copy timeouts,
-  and v26 repaired the remaining 44 packed parameter runtime
-  failures without weakening the original tests. Independent full
-  compiler-matrix acceptance remains separate.
-
-- [x] Fix speculation of an opaque, untyped reverse-IBP search into
-  the native short16 pointer branch. Lower S=1 pointer adjustments
-  through typed visible RTL, preserving pointer selector bits and
-  normalizing multiples of 36 bits without loops. All 16 prior
-  `runtime-byte-pointer-diff.c` simulator timeouts are gone; the source
-  then had 33/36 GCC PASS; the three remaining KS10 optimized load
-  bugs were subsequently repaired in v27.
-  Dedicated v20 regression: 36/36 PASS. Earlier regressions: 216/216
-  PASS. See `docs/P10-LOGICAL-BITPOINTER-SPECULATION-20261124-v20.md`.
-
-- [x] Correct indexed local byte-pointer construction in GCC's
-  `*addsi3` emitter. A register-indexed full POINT constant must
-  retain P/S: generate MOVEI of the word address followed by HRLI
-  of its selector, accurately reporting the two-word sequence.
-  New 36-profile v19 C89 test passes. The old broad O1 test now
-  reaches later bugs (8 timeouts and 1 KS10 run failure), not a full
-  pass. See `docs/P10-INDEXED-CONSTANT-BYTEPOINTER-20261124-v19.md`.
-
-- [x] Correct GCC short16 dynamic pointer scaling, constant POINT 16
-  address construction, optimized 16-bit signed loads and KS10 native
-  ADJBP result-register aliasing. The permanent PDP-10 testkit v18
-  regression passes 36/36 GCC cells, with the larger byte-pointer test
-  now passing all 9 O0 cells. Preserve the 11 optimized assertion
-  failures and 16 timeout cells as separate open work. See
-  `docs/P10-SHORT16-BYTEPTR-SCALING-20261124-v18.md`.
-
-- [x] Repair unsigned 36-bit `SImode` division/remainder on all PDP-10
-  CPU profiles. Split numerator bit 35 into the high DIV accumulator
-  before the 70-bit divide; correct general-case branch displacements.
-  The 108 existing failing GCC reducer profiles now PASS, and a new
-  36-profile constant-divisor regression also PASSes. No new runtime
-  register or library helper is required. See
-  `docs/P10-UNSIGNED-SI-DIVMOD-20261124-v17.md`.
-
-- [x] Resolve the original 679-outcome correctness cohort in gccerrors.md:
-  eight remaining B11 stdio cases, 627 shared strict C99 matrix cases
-  and 44 separate-TU failures. All original outcomes recovered by
-  successive focused installed replays, including the independent DAS
-  repair. No full testkit sweep or simultaneous final 679-cell replay.
-  Keep immutable upstream observations separate from native-width
-  adaptations. See the 2026-12-01 v10 ledger entry and pdp10-doc.
-
-- [x] Reconcile the dated 2026-12-01 C99 and GCC failure manifests:
-  1317 distinct matrix keys, 1273 prior installed acceptances matched
-  by current source hash, 44 remaining array-address failures repaired
-  and verified. See gccerrors.md v11 and the reconciliation manifest.
-- [x] Verify mixed GCC/KCC C99 UCN, long ASCII and external inline
-  linkage: 352 mixed profiles and 176 exact negative link controls.
-  All 86 shared C99 v9 sources have historical GCC pass evidence.
-- [x] Restore host-only DOBJ2/P10X1 linking in the integrated DAIMOS
-  host tools; retain local DXR and existing DOBJ1/DOBJ3/XIP behavior.
-- [x] Complete existing extended-suite acceptance, repair caller-save
-  word offsets, clean-build and install GCC; freeze compiler, tools,
-  libraries and matrix inputs. All 27 suites pass staged and installed.
 - [ ] Run a fresh full GCC matrix sweep after all processor integration
   stages are complete; select and freeze the then-current matrix. The
   historical 92,611-cell, 44-profile selection is not a new stage gate.
@@ -4982,43 +4623,10 @@ source_complete=false, deployment_ready=false.
   General raw Unicode input, huge model, broader extended runtime,
   hosted-library expansion and optimization remain deferred.
 
-- [x] Repair and verify native PDP-6 GCC 36-bit signed/unsigned
-  SF and D-format conversions. Canonical normalized 27-bit SF,
-  nearest/ties-even and full-range signed minimum are correct;
-  `__fixunssfsi` and full 36-bit `__floatunsidf` are real separate
-  target libgcc1 members. The PDP-6 unsigned SI-to-DF backend
-  no longer loses precision through SF. Twenty native GCC O0/O1/
-  O2/Os guests PASS five source-pinned conversion oracles. The
-  installed libgcc and cc1 checksums and raw before/after evidence
-  are in `docs/P10-FP36-NATIVE-CONVERSION-20261120-v1.md`.
-
-- [x] Implement real GNU 71-bit SF/DF conversion runtime helpers for
-  the PDP-6 compiler ABI: `__fixunssfdi`, `__fixsfdi`, `__fixunsdfdi`,
-  `__fixdfdi`, `__floatdidf` and direct, nearest/even `__floatdisf`.
-  All six PDP-6 KCC/GCC native profiles now PASS the **unchanged**
-  `conversion.c` historical source, including its GNU 71-bit cases.
-  A C89 raw 36+35-bit libgcc ABI test also PASSes all four GCC
-  optimization profiles, including a 2^69 halfway/sticky rounding
-  discriminator. The old library is retained and the rebuilt
-  library contains only six changed/additional conversion members.
-  See `docs/P10-71BIT-CONVERSION-20261121-v1.md`.
-
 - [ ] Extend the verified 71-bit conversion ABI to later PDP-10 CPU
   profiles only after their actual floating-point representations
   and instruction behavior have been independently validated. Native
   PDP-6 success must not be treated as a full CPU-matrix PASS.
-
-- [x] Correct GCC 3.2 builtin folding of PDP-10 packed 9-bit
-  `STRING_CST` constants. `c_strlen` now interprets paired host
-  bytes as logical target characters; generic `c_getstr` declines
-  invalid host-string folds, and literal `memcpy` retains the
-  target-aware store callback. Rebuilt installed `cc1`, with
-  the original binary preserved. The old compiler had four
-  independent PDP-6 string9 guest failures at ID 1, plus the
-  three `strcpy` and three token-scanner optimization failures;
-  all twelve corresponding fixed GCC PDP-6 cells now PASS.
-  See `docs/P10-STRING9-BUILTIN-20261120-v1.md` and the
-  source-pinned `pdp10-testkit` test archive.
 
 - [ ] Benchmark the shared PDP-6 `libp10c-v2.a` assembly routines against
   byte-by-byte implementations across CPU and optimization profiles.
@@ -5070,30 +4678,9 @@ source_complete=false, deployment_ready=false.
   domain and EOF; they are not a substitute for the deferred UTF-9
   classification and remaining `<ctype.h>` functions. See
   `docs/P10-C-LOCALE-CTYPE-20261120-v1.md`.
-- [x] Install a GCC-native PDP-10 freestanding stdio header and real
-  independently linkable memory formatter (libp10stdio-v1.a);
-  provide sprintf, vsprintf, snprintf and vsnprintf using GCC's
-  own va_list ABI. Build at PDP-6-safe -Os, install only
-  supported function declarations, and preserve separate library
-  linkage. The hosted KCC sprintf ABI is not reused.
-  See docs/P10-STDIO-FREESTANDING-20261120-v1.md.
 - [ ] Extend GCC stdio to real FILE streams, fprintf, fopen,
   input scanning and remaining hosted interfaces only with an
   actual OS/device backend, never declarations or dummy stubs.
-- [x] Provide separately linkable finite D-format floor and pow
-  with errno in libp10math-v1.a. All eight original GCC math cells
-  and 44 finite-math regression cells pass. This does not claim a
-  full hosted libm or correctly rounded pow. See pdp10-doc/TOOLCHAIN/
-  GCC-FINITE-MATH-20261130-V1.MD.
-- [x] Add a separately linkable DAIMOS console adapter for GCC
-  printf, vprintf, putchar and puts backed by dsys_writechar;
-  keep the v2 shared buffer formatter freestanding. Generic
-  buffer-formatting regression passes 16 native guest cells in
-  pdp10-testkit; the DAIMOS console adapter passes 8 bare-machine
-  ABI/fail-stop checks owned by daimos-testkit. The actual DAIMOS
-  booted guest acceptance is still unverified (critical root-I/O
-  halt before the test application). See
-  docs/P10-STDIO-DAIMOS-20261120-v2.md.
 - [ ] Accept the real DAIMOS monitor WRITECHAR console test after a
   successful OS boot and guest transcript; ABI recording alone is
   insufficient. FILE streams, fprintf and fopen remain pending.
@@ -5101,22 +4688,6 @@ source_complete=false, deployment_ready=false.
   GCC freestanding formatter when required target arithmetic and
   test oracles become available.
 
-- [x] Fix non-extended PDP-10 packed BLKmode inline byte-copy from
-  ordinary word addresses: form valid 9-bit byte pointers without
-  changing incoming P,S-encoded pointers. Constant symbols and direct
-  frame-relative word addresses avoid runtime checks to save code.
-  The staged PDP-6 GCC O0 testkit regression fails with the previous
-  installed backend and passes with the patched backend. See testkit
-  test-gcc-packed-block-bytepointer-v1.sh; operational compiler
-  installation and broader profiles remain pending.
-- [x] Fix packed 18-bit static/dynamic halfword readback at PDP-6
-  O0/O1/O2/Os in staged GCC. Normalizing a packed COMPONENT_REF to its
-  containing 36-bit word preserves its selector; explicitly restoring
-  physical word alignment prevents GCC's optimized byte-fragment
-  decomposition from using incorrect C-unit displacements. The exact
-  original upstream execute/20010518-2.c and independent halfword
-  regression now pass all four native PDP-6 profiles. The earlier O2/Os
-  failures disappeared without changing any original assertion.
 - [ ] Install the verified staged GCC backend and check additional CPUs
   and wider regressions before closing the overall packed-field work.
   KCC's separate packed-aggregate failure is not resolved by this fix.
@@ -5150,13 +4721,3 @@ source_complete=false, deployment_ready=false.
   `raw72_t`/`uraw72_t` where the representation matters.
 
 ## Target variants
-
-- [x] Add orthogonal ITS target selection for KA10, KL10, and KS10.
-- [x] Define `__PDP10_ITS__` and `TARGET_ITS` for ITS-targeted source.
-- [x] Provide direct raw-pair `CIRC` access through `<pdp10-its.h>` without
-  introducing a GCC builtin.
-- [x] Add focused GCC target regression coverage for ITS `CIRC`.
-
-- [x] Validate PDP-6 BLT speed and crossover thresholds with AAP modeled
-  intervals and independent semantic controls (Task E v59). Extend the raw-byte regressions to later
-  processors and additional pointer alignments and overlap conditions.

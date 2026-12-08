@@ -2753,6 +2753,12 @@ alter_subreg (xp)
   rtx x = *xp;
   rtx y = SUBREG_REG (x);
 
+#ifdef PDP10_HIGH_REG_SUBREG_P
+  /* An unlowered field is not representable by a bare narrow AC. */
+  if (PDP10_HIGH_REG_SUBREG_P (x))
+    abort ();
+#endif
+
   /* simplify_subreg does not remove subreg from volatile references.
      We are required to.  */
   if (GET_CODE (y) == MEM)

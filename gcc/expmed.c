@@ -278,6 +278,90 @@ mode_for_extraction (pattern, opno)
   return data->operand[opno].mode;
 }
 
+
+#if REAL_BITS_PER_UNIT == 36
+/* Flatten a bounded integer field before the generic expanders strip
+   SUBREGs.  Each nonparadoxical view contributes its actual byte
+   offset.  A canonical memory field is a right-justified ZERO_EXTRACT
+   of a physical word.  Map a view entirely within its value bits back
+   to that word.  Widening views are supported only within defined
+   original low bits.  Leave other roots and undefined fields unchanged. */
+static rtx
+pdp10_bitfield_view (op, bitnum, bitsize)
+     rtx op;
+     unsigned HOST_WIDE_INT *bitnum;
+     unsigned HOST_WIDE_INT bitsize;
+{
+  unsigned HOST_WIDE_INT pos = *bitnum;
+  rtx root = op;
+
+  if (GET_CODE (op) != SUBREG
+      || (GET_MODE (op) != QImode && GET_MODE (op) != HImode)
+      || pos > GET_MODE_BITSIZE (GET_MODE (op))
+      || bitsize > GET_MODE_BITSIZE (GET_MODE (op)) - pos)
+    return op;
+
+  while (GET_CODE (root) == SUBREG)
+    {
+      rtx inner = SUBREG_REG (root);
+      enum machine_mode mode = GET_MODE (inner);
+      unsigned int byte = SUBREG_BYTE (root);
+      unsigned int size = GET_MODE_SIZE (GET_MODE (root));
+
+      if (mode != QImode && mode != HImode
+          && mode != SImode && mode != DImode)
+        return op;
+
+      if (size > GET_MODE_SIZE (mode))
+        {
+          /* Paradoxical views define only their original low bits.
+             Reject any request overlapping the unspecified padding.
+             The byte offset of a widening SUBREG must be zero. */
+          unsigned int padding = (size - GET_MODE_SIZE (mode))
+                                 * BITS_PER_UNIT;
+          if (byte != 0 || pos < padding)
+            return op;
+          pos -= padding;
+        }
+      else
+        {
+          if (byte > GET_MODE_SIZE (mode) - size || byte % size != 0)
+            return op;
+          pos += byte * BITS_PER_UNIT;
+        }
+      if (pos > GET_MODE_BITSIZE (mode)
+          || bitsize > GET_MODE_BITSIZE (mode) - pos)
+        return op;
+      root = inner;
+    }
+
+  if (GET_CODE (root) == ZERO_EXTRACT
+      && GET_MODE (root) == SImode
+      && GET_CODE (XEXP (root, 0)) == MEM
+      && GET_MODE (XEXP (root, 0)) == SImode
+      && GET_CODE (XEXP (root, 1)) == CONST_INT
+      && GET_CODE (XEXP (root, 2)) == CONST_INT)
+    {
+      HOST_WIDE_INT len = INTVAL (XEXP (root, 1));
+      HOST_WIDE_INT start = INTVAL (XEXP (root, 2));
+
+      if (len <= 0 || len > BITS_PER_WORD
+          || start < 0 || start > BITS_PER_WORD - len
+          || pos < BITS_PER_WORD - len
+          || pos > BITS_PER_WORD || bitsize > BITS_PER_WORD - pos)
+        return op;
+
+      pos = start + pos - (BITS_PER_WORD - len);
+      root = XEXP (root, 0);
+    }
+  else if (!REG_P (root))
+    return op;
+
+  *bitnum = pos;
+  return root;
+}
+#endif
+
 
 /* Generate code to store value from rtx VALUE
    into a bit-field within structure STR_RTX
@@ -311,6 +395,18 @@ store_bit_field (str_rtx, bitsize, bitnum, fieldmode, value, total_size)
   int byte_offset;
 
   enum machine_mode op_mode = mode_for_extraction (EP_insv, 3);
+
+#if REAL_BITS_PER_UNIT == 36
+  op0 = pdp10_bitfield_view (op0, &bitnum, bitsize);
+  if (op0 != str_rtx)
+    {
+      str_rtx = op0;
+      offset = bitnum / unit;
+      bitpos = bitnum % unit;
+      if (total_size >= 0)
+        total_size = GET_MODE_SIZE (GET_MODE (op0));
+    }
+#endif
 
   /* Discount the part of the structure before the desired byte.
      We need to know how many bytes are safe to reference after it.  */
@@ -1197,6 +1293,18 @@ extract_bit_field (str_rtx, bitsize, bitnum, unsignedp,
   enum machine_mode extzv_mode = mode_for_extraction (EP_extzv, 0);
   enum machine_mode mode1;
   int byte_offset;
+
+#if REAL_BITS_PER_UNIT == 36
+  op0 = pdp10_bitfield_view (op0, &bitnum, bitsize);
+  if (op0 != str_rtx)
+    {
+      str_rtx = op0;
+      offset = bitnum / unit;
+      bitpos = bitnum % unit;
+      if (total_size >= 0)
+        total_size = GET_MODE_SIZE (GET_MODE (op0));
+    }
+#endif
 
   /* Discount the part of the structure before the desired byte.
      We need to know how many bytes are safe to reference after it.  */

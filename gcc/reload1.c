@@ -662,6 +662,7 @@ pdp10_fixup_subreg (rtx first)
 
       if (GET_CODE (dest) == SUBREG
 	  && GET_CODE (SUBREG_REG (dest)) == ZERO_EXTRACT
+          && subreg_lowpart_p (dest)
 	  && (x = simplify_subreg (SImode, src, GET_MODE (src), 0)))
 	{
 	  SET_DEST (set) = SUBREG_REG (dest);
@@ -670,12 +671,107 @@ pdp10_fixup_subreg (rtx first)
 	}
       else if (GET_CODE (src) == SUBREG
 	       && GET_CODE (SUBREG_REG (src)) == ZERO_EXTRACT
+               && subreg_lowpart_p (src)
 	       && (x = simplify_subreg (SImode, dest, GET_MODE (dest), 0)))
 	{
 	  SET_DEST (set) = x;
 	  SET_SRC (set) = SUBREG_REG (src);
 	  INSN_CODE (insn) = -1;
 	}
+    }
+}
+
+
+/* A spilled SI/DI register retains physical word layout.  Selecting a
+   QI or HI field of its word storage is not the same operation as
+   dereferencing a C byte or halfword pointer.  Preserve both parts of
+   SUBREG_BYTE before cleanup_subreg_operands would discard the
+   intra-word offset.  No new pseudos, temporaries, or slots are needed. */
+static rtx
+pdp10_spilled_word_field (x, sign)
+     rtx x;
+     int sign;
+{
+  rtx mem;
+  enum machine_mode mode;
+  int byte, pos, len;
+
+  if (GET_CODE (x) != SUBREG)
+    return NULL_RTX;
+  mem = SUBREG_REG (x);
+  mode = GET_MODE (x);
+  if (GET_CODE (mem) != MEM
+      || (GET_MODE (mem) != SImode && GET_MODE (mem) != DImode)
+      || (mode != QImode && mode != HImode))
+    return NULL_RTX;
+
+  byte = SUBREG_BYTE (x);
+  pos = (byte % UNITS_PER_WORD) * BITS_PER_UNIT;
+  len = GET_MODE_BITSIZE (mode);
+  if (byte + GET_MODE_SIZE (mode) > GET_MODE_SIZE (GET_MODE (mem))
+      || pos + len > BITS_PER_WORD)
+    abort ();
+
+  /* adjust_address takes physical word offsets on this target. */
+  mem = adjust_address_nv (mem, SImode, byte / UNITS_PER_WORD);
+  return gen_rtx_fmt_eee (sign ? SIGN_EXTRACT : ZERO_EXTRACT, SImode,
+                          mem, GEN_INT (len), GEN_INT (pos));
+}
+
+/* Lower the actual post-allocation moves, after spilled pseudos have
+   become MEMs.  Use full ACs for the read/insert, with the original
+   field width and bit offset explicit in RTL.  A narrow read defines
+   only its low bits; a zero-extended read is a valid implementation.
+   An insert preserves all other bits, including the other DI word. */
+static void
+pdp10_fixup_spilled_word_fields (first)
+     rtx first;
+{
+  rtx insn;
+
+  for (insn = first; insn; insn = NEXT_INSN (insn))
+    {
+      rtx set = single_set (insn);
+      rtx src, dest, field, value;
+
+      if (!set || GET_CODE (PATTERN (insn)) != SET)
+        continue;
+      src = SET_SRC (set);
+      dest = SET_DEST (set);
+
+      if (REG_P (dest) && REGNO (dest) < FIRST_PSEUDO_REGISTER)
+        {
+          if (GET_MODE (dest) == QImode || GET_MODE (dest) == HImode)
+            field = pdp10_spilled_word_field (src, 0);
+          else if (GET_MODE (dest) == SImode
+                   && (GET_CODE (src) == ZERO_EXTEND
+                       || GET_CODE (src) == SIGN_EXTEND))
+            field = pdp10_spilled_word_field (XEXP (src, 0),
+                                             GET_CODE (src) == SIGN_EXTEND);
+          else
+            field = NULL_RTX;
+
+          if (field)
+            {
+              SET_DEST (set) = gen_rtx_REG (SImode, REGNO (dest));
+              SET_SRC (set) = field;
+              INSN_CODE (insn) = -1;
+              continue;
+            }
+        }
+
+      /* Reload outputs are normally plain SETs.  Strict inserts need
+         the same preservation of the untouched word bits. */
+      if (GET_CODE (dest) == STRICT_LOW_PART)
+        dest = XEXP (dest, 0);
+      field = pdp10_spilled_word_field (dest, 0);
+      if (field && REG_P (src) && REGNO (src) < FIRST_PSEUDO_REGISTER)
+        {
+          value = gen_rtx_REG (SImode, REGNO (src));
+          SET_DEST (set) = field;
+          SET_SRC (set) = value;
+          INSN_CODE (insn) = -1;
+        }
     }
 }
 
@@ -1303,6 +1399,7 @@ reload (first, global)
   /* PDP-10: change (set (subreg (zero_extract ...)) ...) to
      (set (zero_extract ...) ...).  */
   pdp10_fixup_subreg (first);
+  pdp10_fixup_spilled_word_fields (first);
   pdp10_fixup_stack_addresses (first);
 
   /* We must set reload_completed now since the cleanup_subreg_operands call

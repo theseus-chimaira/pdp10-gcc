@@ -3368,6 +3368,9 @@ rest_of_compilation (decl)
 
   /* Shorten branches.  */
   timevar_push (TV_SHORTEN_BRANCH);
+#ifdef MACHINE_DEPENDENT_PRE_SHORTEN_BRANCHES
+  MACHINE_DEPENDENT_PRE_SHORTEN_BRANCHES (get_insns ());
+#endif
   shorten_branches (get_insns ());
   timevar_pop (TV_SHORTEN_BRANCH);
 

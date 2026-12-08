@@ -3191,7 +3191,8 @@ pdp10_pdp6_fsc_ticks_v26 (rtx x)
 }
 
 /* The scalar QI memory UNSPECs in pdp10.md emit MOVE %W followed
-   by fixed shifts or ANDI. Do not treat arbitrary packed byte pointers,
+   by shifts or ANDI for the requested precision (at most nine bits).
+   Do not treat arbitrary packed byte pointers,
    volatile accesses or indirect/indexed selector constants as words.
    The direct symbolic and ordinary register-indexed cases have the
    same core request schedule as a word load. */
@@ -3202,7 +3203,7 @@ pdp10_pdp6_scalar_extend_ticks_v57 (rtx x, int op)
   HOST_WIDE_INT n = INTVAL (XVECEXP (x, 0, 1));
   int extra = 0;
   if ((op != UNSPEC_SIGN_EXTEND && op != UNSPEC_ZERO_EXTEND)
-      || n <= 0 || n >= BITS_PER_WORD
+      || n < BITS_PER_WORD - BITS_PER_UNIT || n >= BITS_PER_WORD
       || GET_CODE (sub) != SUBREG || GET_MODE (sub) != SImode
       || SUBREG_BYTE (sub) != 0)
     return -1;
@@ -3226,11 +3227,7 @@ pdp10_pdp6_scalar_extend_ticks_v57 (rtx x, int op)
                                  PDP6_READ_WORD_V7);
     }
   if (op == UNSPEC_SIGN_EXTEND)
-    {
-      if (n < 18)
-        return -1;
-      return PDP6_LOAD_CORE + extra + 2 * (4650 + 75 * 27);
-    }
+    return PDP6_LOAD_CORE + extra + 2 * (4650 + 75 * n);
   return PDP6_LOAD_CORE + extra + PDP6_LOGIC_IMM_SAMPLE_MAX;
 }
 
@@ -5149,6 +5146,18 @@ pdp10_print_operand (stream, x, code)
 	}
       else
 	  print_symbolic_ref (stream, x);
+      return;
+
+      /* Print the low-bit mask for a scalar QI extension count.
+         The paradoxical SUBREG supplies at most BITS_PER_UNIT bits.
+         The MD guard excludes zero-width and wider-than-QI values.  */
+    case 'M':
+      if (GET_CODE (x) != CONST_INT
+          || INTVAL (x) < BITS_PER_WORD - BITS_PER_UNIT
+          || INTVAL (x) >= BITS_PER_WORD)
+        abort ();
+      pdp10_print_integer (stream,
+        (((HOST_WIDE_INT) 1) << (BITS_PER_WORD - INTVAL (x))) - 1);
       return;
 
       /* Print negated integer constant.  */
@@ -9595,59 +9604,128 @@ pdp10_output_cbranch (insn, ops, alternative, float_p)
   return pdp10_output_jrst (operands[0]);
 }
 
-const char *
-pdp10_output_range_compare (insn, ops, trna)
-     rtx insn;
-     rtx *ops;
-     int trna;
+/* The unsigned comparison (X + OFFSET) < BOUND is membership
+   in the circular interval [-OFFSET, BOUND - OFFSET).  Signed
+   comparisons can test a linear interval only.  Sort its signed
+   endpoints and invert membership if it crosses the signed boundary.
+   The RTL bound has already been biased by XOR with SIGN_BIT.
+   Keep the selector free of RTL allocations and output: the length
+   attributes use exactly the same selection as the printer.  */
+static int
+pdp10_unsigned_range_bounds (offset, bound, low, high)
+     rtx offset, bound;
+     HOST_WIDE_INT *low, *high;
 {
-  rtx jump_target, label;
-  HOST_WIDE_INT op2;
+  HOST_WIDE_INT delta = offset ? INTVAL (offset) : 0;
+  HOST_WIDE_INT a = trunc_int_for_mode (-delta, SImode);
+  HOST_WIDE_INT b = trunc_int_for_mode ((INTVAL (bound) ^ SIGN_BIT)
+                                      - delta, SImode);
+  int wrap = a > b;
+
+  *low = wrap ? b : a;
+  *high = wrap ? a : b;
+  return wrap;
+}
+
+/* Return the length of the Boolean or branch range sequence.  A
+   distinct early-clobber Boolean destination can be initialized before
+   the comparisons, avoiding TRNA for the complement case.  */
+int
+pdp10_unsigned_range_length (offset, bound, lt, early, branch)
+     rtx offset, bound;
+     int lt, early, branch;
+{
+  HOST_WIDE_INT low, high;
+  int inside = lt ^ pdp10_unsigned_range_bounds (offset, bound, &low, &high);
+
+  if (branch)
+    return 3 + inside;
+  return 4 + (!inside && !early);
+}
+
+/* Emit the two skips.  They skip the next instruction exactly for
+   membership in [LOW,HIGH).  A copy/load into the result or scratch
+   AC is required for the unadjusted Boolean and memory branch forms.
+   In those cases one endpoint is zero, so SKIPL or SKIPGE folds the
+   load and the zero comparison into one word.  */
+static void
+pdp10_output_unsigned_range_skips (operands, low, high, copy)
+     rtx *operands;
+     HOST_WIDE_INT low, high;
+     int copy;
+{
+  operands[2] = gen_int_mode (low, SImode);
+  operands[3] = gen_int_mode (high, SImode);
+  if (copy)
+    {
+      if (low == 0)
+        {
+          output_asm_insn ("skipl %0,%1", operands);
+          output_asm_insn (high & ~HWINT (0777777)
+                           ? "%_caml %0,[%3]" : "%_cail %0,%3", operands);
+        }
+      else
+        {
+          if (high != 0)
+            abort ();
+          output_asm_insn ("skipge %0,%1", operands);
+          output_asm_insn ("%_camge %0,[%2]", operands);
+        }
+    }
+  else
+    {
+      output_asm_insn (low & ~HWINT (0777777)
+                       ? "caml %1,[%2]" : "cail %1,%2", operands);
+      output_asm_insn (high & ~HWINT (0777777)
+                       ? "%_caml %1,[%3]" : "%_cail %1,%3", operands);
+    }
+}
+
+const char *
+pdp10_output_unsigned_range_bool (ops, plus, lt)
+     rtx *ops;
+     int plus, lt;
+{
+  rtx operands[4];
+  HOST_WIDE_INT low, high;
+  int inside = lt ^ pdp10_unsigned_range_bounds (plus ? ops[2] : NULL_RTX,
+                                                 ops[plus ? 3 : 2],
+                                                 &low, &high);
+  int early = plus && !lt;
+
+  operands[0] = ops[0];
+  operands[1] = ops[1];
+  /* Only the GE-plus pattern promises an early-clobber destination.  */
+  if (!inside && early)
+    output_asm_insn ("movei %0,0", operands);
+  pdp10_output_unsigned_range_skips (operands, low, high, !plus);
+  if (!inside && early)
+    return "%_%_movei %0,1";
+  if (!inside)
+    output_asm_insn ("%_%_trna", operands);
+  output_asm_insn (inside ? "%_%_tdza %0,%0" : "%_%_%_tdza %0,%0", operands);
+  return inside ? "%_%_%_movei %0,1" : "%_%_%_%_movei %0,1";
+}
+
+const char *
+pdp10_output_range_compare (insn, ops, lt)
+     rtx insn ATTRIBUTE_UNUSED;
+     rtx *ops;
+     int lt;
+{
   rtx operands[5];
+  HOST_WIDE_INT low, high;
+  int inside = lt ^ pdp10_unsigned_range_bounds (ops[2], ops[3], &low, &high);
 
   memcpy (operands, ops, sizeof operands);
+  pdp10_output_unsigned_range_skips (operands, low, high,
+                                     GET_CODE (operands[1]) == MEM);
+  if (inside)
+    output_asm_insn ("%_%_trna", operands);
 
-  /* Compare against the low end of the range.  */
-  op2 = INTVAL (operands[2]);
-  if (GET_CODE (operands[1]) == MEM)
-    {
-      if (op2 != 0)
-	abort ();
-      output_asm_insn ("skipl %0,%1", operands);
-    }
-  else
-    {
-      operands[2] = gen_int_mode (-op2, SImode);
-      if (INTVAL (operands[2]) & ~HWINT (0777777))
-	output_asm_insn ("caml %0,[%2]", operands);
-      else
-	output_asm_insn ("cail %0,%2", operands);
-    }
-
-  /* Compare against the high end of the range.  */
-  operands[3] = gen_int_mode ((INTVAL (operands[3]) ^ SIGN_BIT) - op2, SImode);
-  if (INTVAL (operands[3]) & ~HWINT (0777777))
-    output_asm_insn ("%_caml %0,[%3]", operands);
-  else
-    output_asm_insn ("%_cail %0,%3", operands);
-
-  if (trna)
-    {
-      /* Always output TRNA.  Omitting it when the next instruction is
-	 single-instruction-sized is unsafe for loop exits: fall-through can
-	 execute a return or the next function instead of branching.  */
-      output_asm_insn ("%_%_trna", operands);
-    }
-
-  label = next_nonnote_insn (insn);
-  jump_target = next_nonnote_insn (operands[4]);
-
-  /* Always emit the JRST.  Copying a single target instruction here is
-     unsafe for backward loop branches: the target instruction has already
-     executed, so copying it turns iteration into fall-through.  */
-  pdp10_opcode_indentation = 2 + trna;
+  /* Never omit the branch: the target can be a backward loop edge.  */
+  pdp10_opcode_indentation = 2 + inside;
   pdp10_output_jrst (operands[4]);
-
   return "";
 }
 
@@ -9756,19 +9834,18 @@ pdp10_pair_load_low_first_v14 (rtx dest, rtx src)
     && reg_overlap_mentioned_p (high, XEXP (src, 0));
 }
 
-/* Output a DImode move.  HAVE_DMOVE is nonzero for KI10-and-later targets
-   where the live full-width move can use DMOVE/DMOVEM.  If reload/flow has
-   proved one destination word dead with REG_UNUSED, avoid copying that word
-   when doing so does not suppress a volatile memory access.  */
-const char *
-pdp10_output_movdi (insn, operands, which_alternative, have_dmove)
-     rtx insn;
-     rtx *operands;
-     int which_alternative;
-     int have_dmove;
+/* Select a DImode move template.  The selection uses the same
+   REG_UNUSED and volatile-source rules for layout and final output.
+   FORMAT is set only for the two native-71 negative-immediate forms,
+   whose octal constant is substituted by the printer.  All templates
+   contain exactly one inline machine word per nonempty line. */
+static const char *
+pdp10_movdi_template (rtx insn, rtx *operands, int which_alternative,
+                      int have_dmove, int *format)
 {
   int unused;
 
+  *format = 0;
   unused = pdp10_movdi_unused_parts (insn, operands[0], operands[1]);
 
   if (unused == 3)
@@ -9836,21 +9913,12 @@ pdp10_output_movdi (insn, operands, which_alternative, have_dmove)
 	}
       else if (TARGET_71BIT && !TARGET_KI10up)
 	{
-	  static char buf[128];
-	  unsigned long v;
-
-	  v = (unsigned long) -INTVAL (operands[1]);
-	  if (unused & 1)
-	    sprintf (buf,
-		     "setz %%Z0,\n\tsubi %%Z0,%lo\n\ttlz %%Z0,400000\n\ttlo %%Z0,400000",
-		     v);
-	  else if (unused & 2)
-	    sprintf (buf, "seto %%0,");
-	  else
-	    sprintf (buf,
-		     "seto %%0,\n\tsetz %%Z0,\n\tsubi %%Z0,%lo\n\ttlz %%Z0,400000\n\ttlo %%Z0,400000",
-		     v);
-	  return buf;
+          if (unused & 2)
+            return "seto %0,";
+          *format = 1;
+          if (unused & 1)
+            return "setz %%Z0,\n\tsubi %%Z0,%lo\n\ttlz %%Z0,400000\n\ttlo %%Z0,400000";
+          return "seto %%0,\n\tsetz %%Z0,\n\tsubi %%Z0,%lo\n\ttlz %%Z0,400000\n\ttlo %%Z0,400000";
 	}
       else
 	{
@@ -9892,6 +9960,100 @@ pdp10_output_movdi (insn, operands, which_alternative, have_dmove)
     default:
       abort ();
     }
+}
+
+/* These templates contain exactly one inline word per nonempty line. */
+static int
+pdp10_inline_template_words (const char *text)
+{
+  int words;
+  if (!*text)
+    return 0;
+  words = 1;
+  for (; *text; ++text)
+    if (*text == '\n')
+      ++words;
+  return words;
+}
+
+/* Normalize both constants before adding in the host's wider type.
+   The target sum wraps at 36 bits. Length and output must agree. */
+static const char *
+pdp10_nested_add_template (rtx *operands, int alternative,
+                           HOST_WIDE_INT *value)
+{
+  HOST_WIDE_INT n = trunc_int_for_mode
+    (trunc_int_for_mode (INTVAL (operands[2]), SImode)
+     + trunc_int_for_mode (INTVAL (operands[3]), SImode), SImode);
+  *value = n;
+  if (alternative == 0)
+    {
+      if (pdp10_const_ok_for_letter_p (n, 'I'))
+        return "addi %0,%2";
+      if (pdp10_const_ok_for_letter_p (n, 'J'))
+        {
+          *value = -n;
+          return "subi %0,%2";
+        }
+      return "add %0,[%2]";
+    }
+
+  if (pdp10_const_ok_for_letter_p (n, 'S'))
+    return TARGET_EXTENDED ? "xmovei %0,%2(%1)" : "movei %0,%2(%1)";
+  if (pdp10_const_ok_for_letter_p (n, 'I'))
+    return "move %0,%1\n\taddi %0,%2";
+  if (pdp10_const_ok_for_letter_p (n, 'J'))
+    {
+      *value = -n;
+      return "move %0,%1\n\tsubi %0,%2";
+    }
+  return "move %0,%1\n\tadd %0,[%2]";
+}
+
+int
+pdp10_nested_add_length (rtx *operands, int alternative)
+{
+  HOST_WIDE_INT value;
+  return pdp10_inline_template_words
+    (pdp10_nested_add_template (operands, alternative, &value));
+}
+
+const char *
+pdp10_output_nested_add (rtx *operands, int alternative)
+{
+  HOST_WIDE_INT value;
+  const char *text = pdp10_nested_add_template (operands, alternative,
+                                               &value);
+  operands[2] = gen_int_mode (value, SImode);
+  return text;
+}
+
+int
+pdp10_movdi_length (rtx insn, rtx *operands, int alternative,
+                    int have_dmove)
+{
+  int format;
+  return pdp10_inline_template_words
+    (pdp10_movdi_template (insn, operands, alternative, have_dmove, &format));
+}
+
+/* Output the template selected above, substituting the native-71
+   negative immediate only when required. */
+const char *
+pdp10_output_movdi (rtx insn, rtx *operands, int which_alternative,
+                    int have_dmove)
+{
+  int format;
+  const char *text = pdp10_movdi_template (insn, operands,
+                                          which_alternative, have_dmove,
+                                          &format);
+  if (format)
+    {
+      static char buf[128];
+      sprintf (buf, text, (unsigned long) -INTVAL (operands[1]));
+      return buf;
+    }
+  return text;
 }
 
 /* Return the offset from the base pointer.  */
@@ -10069,6 +10231,18 @@ pdp10_output_load_unsigned_byte (insn, operands)
 
   return output_bitfield_move (asm_out_file, insn, 0, 0, operands[0],
 			       operands[1], 9, pos);
+}
+
+/* A signed QI load may use MOVE/ASH only if the accessed byte,
+   rather than the slot containing a byte pointer, is word aligned.
+   Share the decision between the output template and its length. */
+int
+pdp10_signed_qi_word_load_p (mem)
+     rtx mem;
+{
+  rtx addr = XEXP (mem, 0);
+  return (pdp10_scalar_mem_p (mem) || CONSTANT_ADDRESS_P (addr))
+    && pdp10_pointer_alignment (addr) >= UNITS_PER_WORD;
 }
 
 /* Return or output a single instruction to load a signed byte into a
@@ -10627,6 +10801,96 @@ pdp10_output_maybe_bitptr_hi (operands, sign_extend)
   ASM_GENERATE_INTERNAL_LABEL (l_native, "BPN", n);
   ASM_GENERATE_INTERNAL_LABEL (l_done, "BPD", n);
 
+  /* A register-held pointer can be tested without clobbering any
+     register.  In particular, do not move it to the destination:
+     its own index field or final fast-memory address may alias
+     the old destination.  For a memory-held pointer save only
+     the scratch word on the native path, and restore it before
+     the original LDB.  Retain the original native pointer fetch.
+
+     On the logical S=1 path, save the pointer before replacing
+     the destination with a sentinel and the accumulated bits.
+     The sentinel starts at bit 20 (LSB numbered 0).  Load the first
+     bit without advancing the pointer, then perform exactly fifteen
+     shifts and ILDB operations.  The sentinel reaches bit 35, while
+     the assembled value remains in the low sixteen bits.  This bounds
+     the loop without another register or stack word.  ILDB combines
+     the original IBP and subsequent LDB; no extra target byte is read. */
+  if (!store && !sign_extend)
+    {
+      char l_loop[64];
+
+      ASM_GENERATE_INTERNAL_LABEL (l_loop, "BPL", n);
+      if (ptrsrc_word || known_logical_bitptr)
+        {
+          if (ptrsrc_word
+              && reg_mentioned_p (stack_pointer_rtx, XEXP (ptrsrc, 0)))
+            ptrsrc = gen_rtx_MEM (SImode,
+                                plus_constant (XEXP (ptrsrc, 0), -1));
+          ops[0] = scratch;
+          ops[1] = ptrsrc;
+          output_asm_insn ("push 017,%0", ops);
+          output_asm_insn (known_logical_bitptr
+                           ? "move %0,[%1]" : "move %0,%W1", ops);
+          ops[0] = scratch;
+        }
+      else
+        ops[0] = ptrsrc;
+
+      if (!known_logical_bitptr)
+        {
+          /* The S field occupies bits 6..11 of the left half.
+             S=1 iff bit 6 is set and bits 7..11 are clear. */
+          output_asm_insn ("tlne %0,07600", ops);
+          fprintf (asm_out_file, "\tJRST\t%s\n", l_native + 1);
+          output_asm_insn ("tlnn %0,0100", ops);
+          fprintf (asm_out_file, "\tJRST\t%s\n", l_native + 1);
+        }
+
+      if (!ptrsrc_word && !known_logical_bitptr)
+        {
+          ops[0] = scratch;
+          output_asm_insn ("push 017,%0", ops);
+          ops[0] = ptrsrc;
+        }
+      else
+        ops[0] = scratch;
+      output_asm_insn ("push 017,%0", ops);
+      ops[0] = reg;
+      output_asm_insn ("movsi %0,4", ops);
+      ops[0] = scratch;
+      output_asm_insn ("ldb %0,0(017)", ops);
+      ops[0] = reg;
+      ops[1] = scratch;
+      output_asm_insn ("ior %0,%1", ops);
+
+      ASM_OUTPUT_INTERNAL_LABEL (asm_out_file, "BPL", n);
+      output_asm_insn ("lsh %0,1", ops);
+      ops[0] = scratch;
+      output_asm_insn ("ildb %0,0(017)", ops);
+      ops[0] = reg;
+      output_asm_insn ("ior %0,%1", ops);
+      fprintf (asm_out_file, "\tJUMPGE %o,%s\n", REGNO (reg), l_loop + 1);
+      output_asm_insn ("tlz %0,0400000", ops);
+      ops[0] = scratch;
+      output_asm_insn ("sub 017,[1,,1]", ops);
+      output_asm_insn ("pop 017,%0", ops);
+
+      if (!known_logical_bitptr)
+        {
+          fprintf (asm_out_file, "\tJRST\t%s\n", l_done + 1);
+          ASM_OUTPUT_INTERNAL_LABEL (asm_out_file, "BPN", n);
+          if (ptrsrc_word)
+            {
+              ops[0] = scratch;
+              output_asm_insn ("pop 017,%0", ops);
+            }
+          output_asm_insn ("ldb %0,%1", operands);
+          ASM_OUTPUT_INTERNAL_LABEL (asm_out_file, "BPD", n);
+        }
+      return "";
+    }
+
   ops[0] = scratch;
   /* A saved scratch word changes SP-relative parameter addresses.
      Read the pointer exactly once, using its adjusted stack slot.
@@ -10734,6 +10998,91 @@ pdp10_output_maybe_bitptr_hi (operands, sign_extend)
   ASM_OUTPUT_INTERNAL_LABEL (asm_out_file, "BPD", n);
   return "";
 }
+
+/* Count inline instruction words for an unsigned halfword load.
+   The logical-bit-pointer loop occupies four words irrespective of
+   its iteration count.  Literal pool words are accounted separately.
+   Keep the address classes synchronized with the unsigned branch of
+   pdp10_output_maybe_bitptr_hi.  */
+int
+pdp10_loadhi_length (mem)
+     rtx mem;
+{
+  rtx addr;
+
+  if (GET_CODE (mem) != MEM)
+    return 1;
+  addr = XEXP (mem, 0);
+  if (!TARGET_EXTENDED)
+    {
+      if (REG_P (addr))
+        return 18;
+      if (GET_CODE (addr) == PLUS || GET_CODE (addr) == MEM)
+        return 20;
+      if (CONSTANT_P (addr) && pdp10_const_logical_bit_pointer_p (addr))
+        return 13;
+    }
+
+  return 1;
+}
+
+
+/* Count the local signed-load and store paths.  The unrolled bit-stream
+   sequences have fixed inline lengths; their native branch is included
+   even when it is not taken at run time.  The low-alignment signed
+   load uses the unsigned printer followed by HRRE.  */
+int
+pdp10_signed_storehi_length (mem, store, low_alignment)
+     rtx mem;
+     int store;
+     int low_alignment;
+{
+  rtx addr = XEXP (mem, 0);
+
+  if (TARGET_EXTENDED)
+    return low_alignment ? 2 : 1;
+
+  if (low_alignment)
+    return pdp10_loadhi_length (mem) + 1;
+
+  if (REG_P (addr) || GET_CODE (addr) == PLUS
+      || GET_CODE (addr) == MEM)
+    return store ? 75 : 80;
+
+  if (CONSTANT_P (addr) && pdp10_const_logical_bit_pointer_p (addr))
+    return store ? 67 : 71;
+
+  if (CONSTANT_P (addr) && pdp10_const_word36_byte_pointer_p (addr))
+    {
+      rtx base;
+      pdp10_word36 encoded;
+      int pos, size;
+
+      if (pdp10_decompose_symbolic_word36 (addr, &base, &encoded)
+          && decode_ps ((int) ((encoded >> 24) & 07777), &pos, &size) == 0
+          && (size == 16 || (size == 18 && (pos == 0 || pos == 18))))
+        return 1;
+    }
+
+  if (GET_CODE (addr) == PRE_INC)
+    return store ? 1 : 2;
+
+  if (MEM_ALIGN (mem) >= BITS_PER_WORD || GET_CODE (addr) == CONST)
+    {
+      if (!store)
+        {
+          int precision = pdp10_mem_integer_precision (mem);
+          if (precision <= 0 || precision >= 18)
+            precision = pdp10_mem_scalar_precision_hint (mem);
+          if (precision > 0 && precision < 18)
+            return 3;
+        }
+      return 1;
+    }
+
+  return store ? 1 : 2;
+}
+
 
 const char *
 pdp10_output_movhi (operands, sign_extend)
@@ -10971,9 +11320,105 @@ pdp10_output_movhi (operands, sign_extend)
     }
 }
 
+/* Return the physical word containing an upper integer SUBREG field.
+   HI values live in the low half of one accumulator.  DI values use
+   two consecutive accumulators, regardless of the integer ABI.  A
+   physical DI field is not an arithmetic 71-bit shift or conversion. */
+static rtx
+pdp10_narrow_field_word (field, pos)
+     rtx field;
+     int *pos;
+{
+  rtx inner = SUBREG_REG (field);
+  int offset = SUBREG_BYTE (field);
+
+  *pos = (offset % UNITS_PER_WORD) * BITS_PER_UNIT;
+  if (GET_MODE (inner) == HImode)
+    {
+      *pos += BITS_PER_WORD - GET_MODE_BITSIZE (HImode);
+      /* Convert the value, not its storage.  A spilled HI pseudo
+         is not a full-word memory operand. */
+      return convert_to_mode (SImode, inner, 1);
+    }
+  if (GET_MODE (inner) == DImode)
+    return simplify_gen_subreg (SImode, inner, DImode,
+                                (offset / UNITS_PER_WORD) * UNITS_PER_WORD);
+  return inner;
+}
+
+/* Lower moves involving a non-lowpart integer register field while pseudos
+   are available.  Use the full word as the RTL operand so reload never
+   has to interpret an upper field as a narrow physical register.
+   The insert preserves adjacent bits even for an ordinary SUBREG
+   (where those bits are allowed to be undefined).  Read the source
+   before modifying the destination, including two fields of one AC. */
+int
+pdp10_expand_narrow_subreg_move (dest, src)
+     rtx dest, src;
+{
+  enum machine_mode mode = GET_MODE (dest);
+  rtx word, field, base;
+  int pos;
+
+  if (!PDP10_HIGH_REG_SUBREG_P (dest) && !PDP10_HIGH_REG_SUBREG_P (src))
+    return 0;
+
+  /* Late moves with a single field use explicit MD patterns whose
+     operands name the full register.  No new pseudo is permitted. */
+  if (no_new_pseudos)
+    return 0;
+
+  if (PDP10_HIGH_REG_SUBREG_P (src))
+    {
+      word = gen_reg_rtx (SImode);
+      base = pdp10_narrow_field_word (src, &pos);
+      field = gen_rtx_ZERO_EXTRACT
+        (SImode, base, GEN_INT (GET_MODE_BITSIZE (mode)), GEN_INT (pos));
+      emit_insn (gen_rtx_SET (VOIDmode, word, field));
+      src = gen_lowpart (mode, word);
+    }
+
+  if (PDP10_HIGH_REG_SUBREG_P (dest))
+    {
+      /* Only the low field-width bits of the source are consumed.
+         A low QI view of a HI pseudo must also survive spilling. */
+      if (mode == QImode && GET_CODE (src) == SUBREG
+          && GET_MODE (SUBREG_REG (src)) == HImode
+          && subreg_lowpart_p (src))
+        {
+          rtx value = convert_to_mode (SImode, SUBREG_REG (src), 1);
+          src = gen_lowpart (QImode, value);
+        }
+      word = force_reg (SImode, convert_to_mode (SImode, src, 1));
+      base = pdp10_narrow_field_word (dest, &pos);
+      if (GET_MODE (SUBREG_REG (dest)) == HImode)
+        {
+          /* A pseudo HI is a separate narrow value.  Insert into a full
+             temporary and copy the defined low half back into it. */
+          rtx tmp = gen_reg_rtx (SImode);
+          emit_move_insn (tmp, base);
+          field = gen_rtx_ZERO_EXTRACT
+            (SImode, tmp, GEN_INT (GET_MODE_BITSIZE (mode)), GEN_INT (pos));
+          emit_insn (gen_rtx_SET (VOIDmode, field, word));
+          emit_move_insn (SUBREG_REG (dest), gen_lowpart (HImode, tmp));
+        }
+      else
+        {
+          field = gen_rtx_ZERO_EXTRACT
+            (SImode, base, GEN_INT (GET_MODE_BITSIZE (mode)), GEN_INT (pos));
+          emit_insn (gen_rtx_SET (VOIDmode, field, word));
+        }
+    }
+  else
+    emit_move_insn (dest, src);
+
+  return 1;
+}
+
 /* Expand an unsigned bit-field load.  Called to expand the "extzv"
    pattern in some special cases.  Return zero if nothing special has
    to be done, nonzero otherwise.  */
+
 int
 pdp10_expand_extzv (operands)
      rtx *operands;
@@ -11468,7 +11913,7 @@ pdp10_extension_bits_v28 (rtx x, int sign, rtx insn, int depth)
           if (GET_CODE (p) == CODE_LABEL || GET_CODE (p) == BARRIER
               || GET_CODE (p) == JUMP_INSN || GET_CODE (p) == CALL_INSN)
             break;
-          if (!INSN_P (p))
+          if (!INSN_P (p) || INSN_DELETED_P (p))
             continue;
           if (GET_CODE (PATTERN (p)) == ASM_INPUT
               || asm_noperands (PATTERN (p)) >= 0)
@@ -11638,6 +12083,104 @@ sign_extended_p (rtx x, int bits, rtx insn)
     && pdp10_extension_bits_v28 (x, 1, insn, 16) >= bits;
 }
 
+/* Remove only physical same-accumulator extensions proved redundant.
+   Run after the final splits, before branch shortening, so an empty
+   template cannot masquerade as a one-word skip target.  Recompute the
+   proof using surviving definitions after each deletion. */
+void
+pdp10_elide_extensions (rtx first)
+{
+  rtx insn, next;
+
+  for (insn = first; insn; insn = next)
+    {
+      rtx set, dst, src, reg;
+      int bits, sign;
+
+      next = NEXT_INSN (insn);
+      if (GET_CODE (insn) != INSN || INSN_DELETED_P (insn)
+          || RTX_FRAME_RELATED_P (insn))
+        continue;
+      set = PATTERN (insn);
+      if (GET_CODE (set) != SET)
+        continue;
+      dst = SET_DEST (set);
+      src = SET_SRC (set);
+      if (!REG_P (dst) || GET_MODE (dst) != SImode
+          || REGNO (dst) == 0 || REGNO (dst) >= FIRST_PSEUDO_REGISTER)
+        continue;
+      sign = 0;
+      switch (GET_CODE (src))
+        {
+        case ZERO_EXTEND:
+        case SIGN_EXTEND:
+          reg = XEXP (src, 0);
+          if (!REG_P (reg))
+            continue;
+          bits = BITS_PER_WORD - GET_MODE_BITSIZE (GET_MODE (reg));
+          sign = GET_CODE (src) == SIGN_EXTEND;
+          if (bits != 18 && bits != 27)
+            continue;
+          if (sign && bits == 27 && TARGET_XKL2)
+            continue;
+          break;
+        case UNSPEC:
+          if (XVECLEN (src, 0) != 2
+              || GET_CODE (XVECEXP (src, 0, 1)) != CONST_INT
+              || (XINT (src, 1) != UNSPEC_SIGN_EXTEND
+                  && XINT (src, 1) != UNSPEC_ZERO_EXTEND))
+            continue;
+          reg = XVECEXP (src, 0, 0);
+          bits = INTVAL (XVECEXP (src, 0, 1));
+          sign = XINT (src, 1) == UNSPEC_SIGN_EXTEND;
+          break;
+        case AND:
+          if (GET_CODE (XEXP (src, 1)) != CONST_INT
+              || INTVAL (XEXP (src, 1)) != RIGHT_HALF)
+            continue;
+          reg = XEXP (src, 0);
+          bits = 18;
+          break;
+        default:
+          continue;
+        }
+      if (!REG_P (reg) || REGNO (reg) != REGNO (dst)
+          || bits <= 0 || bits >= BITS_PER_WORD)
+        continue;
+      if (sign ? sign_extended_p (dst, bits, insn)
+               : zero_extended_p (dst, bits, insn))
+        delete_insn (insn);
+    }
+}
+
+/* Indirect packed accesses reconstruct a local byte pointer in AC0. */
+static int
+pdp10_indirect_bitfield_p (rtx x, int len, int pos)
+{
+  return GET_CODE (x) == MEM
+      && (GET_CODE (XEXP (x, 0)) == MEM
+          || (GET_CODE (XEXP (x, 0)) == PLUS
+              && GET_CODE (XEXP (XEXP (x, 0), 0)) == MEM
+              && GET_CODE (XEXP (XEXP (x, 0), 1)) == CONST_INT))
+      && pos >= 0
+      && VALID_OWGBP_BYTE_SIZE_P (len)
+      && pos + len <= BITS_PER_WORD;
+}
+
+/* Inline words for an unsigned memory extraction using output_bitfield_move.
+   A bracket literal occupies the literal pool, not the instruction stream. */
+static int
+pdp10_memory_bitfield_words (rtx mem, int len, int pos)
+{
+  if (pdp10_indirect_bitfield_p (mem, len, pos))
+    {
+      rtx addr = XEXP (mem, 0);
+      return 3 + (GET_CODE (addr) == PLUS
+                  && INTVAL (XEXP (addr, 1)) != 0);
+    }
+  return 1;
+}
+
 /* Return or output to STREAM a single instruction, INSN, to move a
    bit-field.  If STORE is nonzero, store REG in X, otherwise load X
    into REG.  If SIGN is nonzero, loads should sign-extend, otherwise
@@ -11658,14 +12201,7 @@ output_bitfield_move (stream, insn, store, sign, reg, x, len, pos)
   int extend = sign || (GET_CODE (x) == MEM
 			&& GET_CODE (XEXP (x, 0)) == POST_INC);
 
-  if (GET_CODE (x) == MEM
-      && (GET_CODE (XEXP (x, 0)) == MEM
-          || (GET_CODE (XEXP (x, 0)) == PLUS
-              && GET_CODE (XEXP (XEXP (x, 0), 0)) == MEM
-              && GET_CODE (XEXP (XEXP (x, 0), 1)) == CONST_INT))
-      && pos >= 0
-      && VALID_OWGBP_BYTE_SIZE_P (len)
-      && pos + len <= BITS_PER_WORD)
+  if (pdp10_indirect_bitfield_p (x, len, pos))
     {
       rtx ops[4];
       rtx scratch = gen_rtx_REG (SImode, 0);
@@ -11737,35 +12273,28 @@ output_bitfield_move (stream, insn, store, sign, reg, x, len, pos)
 	    {
 	      rtx tmp = reg; reg = x; x = tmp;
 	      reg_right = mem_right;
-#ifdef YESTERDAY
-	      mem_right = 0;
-	      if (GET_CODE (x) == MEM)
-		{
-		  rtx y = XEXP (x, 0);
-		  if (GET_CODE (y) == CONST)
-		    y = XEXP (y, 0);
-		  if (GET_CODE (y) == PLUS
-		      && GET_CODE (XEXP (y, 0)) == SYMBOL_REF
-		      && GET_CODE (XEXP (y, 1)) == CONST_INT)
-		    {
-		      int ps = (INTVAL (XEXP (y, 1)) >> 24) & 07777;
-		      mem_right = (ps == 07600 || ps == 00022);
-		    }
-		}
-	      else if (GET_CODE (x) == SUBREG || GET_CODE (x) == ZERO_EXTEND)
-		abort ();
-#else
-	      if (GET_CODE (x) == MEM)
-		{
-		  if (MEM_OFFSET (x) != 0)
-		    mem_right = INTVAL (MEM_OFFSET (x));
-		  else
-		    mem_right =
-		      pdp10_pointer_offset (XEXP (x, 0)) % UNITS_PER_WORD != 0;
-		}
-	      else
-		mem_right = 1;
-#endif
+      if (GET_CODE (x) == MEM)
+        {
+          rtx base;
+          HOST_WIDE_INT offset;
+          int ps, bitpos, size;
+
+          /* A constant halfword pointer carries its selection in P/S,
+             even when reload has lost MEM_OFFSET. */
+          if (pdp10_decompose_symbolic_constant (XEXP (x, 0), &base,
+                                                &offset)
+              && (ps = (offset >> 24) & 07777) != 0
+              && decode_ps (ps, &bitpos, &size) == 0
+              && size == 18 && (bitpos == 0 || bitpos == 18))
+            mem_right = bitpos == 18;
+          else if (MEM_OFFSET (x) != 0)
+            mem_right = INTVAL (MEM_OFFSET (x)) % UNITS_PER_WORD != 0;
+          else
+            mem_right =
+              pdp10_pointer_offset (XEXP (x, 0)) % UNITS_PER_WORD != 0;
+        }
+      else
+        mem_right = 1;
 	      store = !store && GET_CODE (x) != REG;
 	    }
 	  break;
@@ -11781,7 +12310,8 @@ output_bitfield_move (stream, insn, store, sign, reg, x, len, pos)
   fputc ('\t', stream);
 
   /* Second, can this be output as a shift instruction?  */
-  if (REG_P (x)
+  /* A shift cannot preserve the bits outside an insertion field. */
+  if (!store && REG_P (x)
       && REGNO (x) == REGNO (reg)
       && len + pos <= BITS_PER_WORD
       && ((sign && sign_extended_p (reg, pos, insn))
@@ -11852,17 +12382,105 @@ pdp10_output_extv (insn, operands)
 			       INTVAL (operands[3]));
 }
 
-/* Return or output a sequence of at most three instructions to load a
-   register from a signed bit-field.  Called to output an extv
-   pattern.  */
-const char *
-pdp10_output_extv_sequence (operands)
-     rtx *operands;
+/* Select the signed extraction sequence without modifying recog operands.
+   The length query and final printer must use the same normalized field,
+   including the scalar precision carried by memory attributes. */
+enum pdp10_extv_form
+{
+  EXTV_EMPTY, EXTV_MOVE, EXTV_HLRE, EXTV_HRRE,
+  EXTV_ASH, EXTV_MOVE_ASH, EXTV_LSH_ASH, EXTV_MOVE_LSH_ASH
+};
+
+static enum pdp10_extv_form
+pdp10_select_extv (rtx dst, rtx src, int *length, int *position)
+{
+  int len = *length;
+  int pos = *position;
+  int same_reg = REG_P (dst) && SAME_REG (dst, src);
+
+  if (len == BITS_PER_WORD && pos == 0)
+    return same_reg ? EXTV_EMPTY : EXTV_MOVE;
+  if (len == 18 && pos == 0)
+    return EXTV_HLRE;
+
+  /* Small target-specific signed scalar integer objects, for example
+     char9 and short16, can arrive here as a generic 18-bit right-half
+     extraction from memory.  HRRE would sign-extend bit 17, but the C
+     scalar's sign bit is smaller, e.g. bit 8 for char9.  If MEM_EXPR
+     still records the true integer precision, reissue the extraction with
+     that precision so the normal shift sequence sign-extends the right
+     bit.  */
+  if (len == 18 && pos == 18
+      && GET_CODE (src) == MEM)
+    {
+      int precision = pdp10_mem_integer_precision (src);
+
+      if (precision <= 0 || precision >= 18)
+        precision = pdp10_mem_scalar_precision_hint (src);
+
+      /* v30: Some signed 9-bit scalar reloads reach this hook as
+	 sign_extract(..., 18, 18) from a QImode MEM with no useful
+	 MEM_EXPR precision left.  The old HRRE fast path sign-extended
+	 bit 17, leaving a raw char9 value such as 0401 positive.  QImode
+	 MEMs are PDP-10 9-bit scalar quantities here, so force the generic
+	 shift/ash sequence to sign-extend bit 8.  */
+      if ((precision <= 0 || precision >= 18)
+	  && GET_MODE (src) == QImode)
+	precision = 9;
+
+      if (precision > 0 && precision < 18)
+	{
+	  len = precision;
+	  pos = BITS_PER_WORD - precision;
+	}
+    }
+
+
+  *length = len;
+  *position = pos;
+  if (len == 18 && pos == 18)
+    return EXTV_HRRE;
+  if (pos == 0)
+    return same_reg ? EXTV_ASH : EXTV_MOVE_ASH;
+  return same_reg ? EXTV_LSH_ASH : EXTV_MOVE_LSH_ASH;
+}
+
+/* The descriptor is shared by the length query and the printer. */
+static const struct
+{
+  const char *text;
+  unsigned char words;
+} pdp10_extv_forms[] =
+{
+  { "", 0 },
+  { "move %0,%W1", 1 },
+  { "hlre %0,%W1", 1 },
+  { "hrre %0,%W1", 1 },
+  { "ash %0,%3", 1 },
+  { "move %0,%W1\n\tash %0,%3", 2 },
+  { "lsh %0,%2\n\tash %0,%3", 2 },
+  { "move %0,%W1\n\tlsh %0,%2\n\tash %0,%3", 3 }
+};
+
+int
+pdp10_extv_length (rtx *operands)
 {
   int len = INTVAL (operands[2]);
   int pos = INTVAL (operands[3]);
-  int rshift;
-  int same_reg;
+
+  if (len <= 0 || pos < 0 || len + pos > BITS_PER_WORD)
+    return 3;
+  return pdp10_extv_forms[pdp10_select_extv (operands[0], operands[1],
+                                           &len, &pos)].words;
+}
+
+/* Output a signed bit-field extraction of at most three words. */
+const char *
+pdp10_output_extv_sequence (rtx *operands)
+{
+  int len = INTVAL (operands[2]);
+  int pos = INTVAL (operands[3]);
+  enum pdp10_extv_form form;
 
   if (len <= 0 || pos < 0 || len + pos > BITS_PER_WORD)
     abort ();
@@ -11876,67 +12494,14 @@ pdp10_output_extv_sequence (operands)
   else if (len == 32)
     output_extv_32++;
 
-  if (len == BITS_PER_WORD && pos == 0)
-    return (GET_CODE (operands[0]) == REG
-	    && SAME_REG (operands[0], operands[1])) ? "" : "move %0,%W1";
-
-  if (len == 18 && pos == 0)
-    return "hlre %0,%W1";
-
-  /* Small target-specific signed scalar integer objects, for example
-     char9 and short16, can arrive here as a generic 18-bit right-half
-     extraction from memory.  HRRE would sign-extend bit 17, but the C
-     scalar's sign bit is smaller, e.g. bit 8 for char9.  If MEM_EXPR
-     still records the true integer precision, reissue the extraction with
-     that precision so the normal shift sequence sign-extends the right
-     bit.  */
-  if (len == 18 && pos == 18
-      && GET_CODE (operands[1]) == MEM)
+  form = pdp10_select_extv (operands[0], operands[1], &len, &pos);
+  if (form >= EXTV_ASH)
     {
-      int precision = pdp10_mem_integer_precision (operands[1]);
-
-      if (precision <= 0 || precision >= 18)
-        precision = pdp10_mem_scalar_precision_hint (operands[1]);
-
-      /* v30: Some signed 9-bit scalar reloads reach this hook as
-	 sign_extract(..., 18, 18) from a QImode MEM with no useful
-	 MEM_EXPR precision left.  The old HRRE fast path sign-extended
-	 bit 17, leaving a raw char9 value such as 0401 positive.  QImode
-	 MEMs are PDP-10 9-bit scalar quantities here, so force the generic
-	 shift/ash sequence to sign-extend bit 8.  */
-      if ((precision <= 0 || precision >= 18)
-	  && GET_MODE (operands[1]) == QImode)
-	precision = 9;
-
-      if (precision > 0 && precision < 18)
-	{
-	  operands[2] = GEN_INT (precision);
-	  operands[3] = GEN_INT (BITS_PER_WORD - precision);
-	  len = precision;
-	  pos = BITS_PER_WORD - precision;
-	}
+      operands[3] = GEN_INT (len - BITS_PER_WORD);
+      if (form == EXTV_LSH_ASH || form == EXTV_MOVE_LSH_ASH)
+        operands[2] = GEN_INT (pos);
     }
-
-  if (len == 18 && pos == 18)
-    return "hrre %0,%W1";
-
-  same_reg = GET_CODE (operands[0]) == REG && SAME_REG (operands[0], operands[1]);
-  rshift = BITS_PER_WORD - len;
-  operands[3] = GEN_INT (-rshift);
-
-  if (pos == 0)
-    {
-      if (same_reg)
-	return "ash %0,%3";
-      else
-	return "move %0,%W1\n\tash %0,%3";
-    }
-
-  operands[2] = GEN_INT (pos);
-  if (same_reg)
-    return "lsh %0,%2\n\tash %0,%3";
-  else
-    return "move %0,%W1\n\tlsh %0,%2\n\tash %0,%3";
+  return pdp10_extv_forms[form].text;
 }
 
 
@@ -11963,30 +12528,36 @@ pdp10_output_extv_sequence (operands)
    represented as ASHIFTRT by 27.  If ADDR is already a PDP-10 byte pointer
    register, MOVE mem; ASH -33 reads the containing word and extracts the
    wrong byte.  Load through LDB and sign-extend the 9-bit result instead. */
+static int
+pdp10_ashiftrt_memory_byte_p (rtx mem)
+{
+  return GET_CODE (mem) == MEM
+    && MEM_ALIGN (mem) <= BITS_PER_UNIT
+    && REG_P (XEXP (mem, 0));
+}
+
+int
+pdp10_ashiftrt_memory_length (rtx mem)
+{
+  return pdp10_ashiftrt_memory_byte_p (mem) ? 3 : 2;
+}
+
 const char *
 pdp10_output_ashiftrt_memory (insn, operands)
      rtx insn ATTRIBUTE_UNUSED;
      rtx *operands;
 {
-  rtx mem = operands[1];
-  rtx addr;
   rtx ops[2];
 
-  if (GET_CODE (mem) == MEM
-      && MEM_ALIGN (mem) <= BITS_PER_UNIT)
+  if (pdp10_ashiftrt_memory_byte_p (operands[1]))
     {
-      addr = XEXP (mem, 0);
-      if (REG_P (addr))
-        {
-          ops[0] = operands[0];
-          ops[1] = addr;
-          output_asm_insn ("ldb %0,%1", ops);
-          output_asm_insn ("trne %0,0400", ops);
-          output_asm_insn ("orcmi %0,0777", ops);
-          return "";
-        }
+      ops[0] = operands[0];
+      ops[1] = XEXP (operands[1], 0);
+      output_asm_insn ("ldb %0,%1", ops);
+      output_asm_insn ("trne %0,0400", ops);
+      output_asm_insn ("orcmi %0,0777", ops);
+      return "";
     }
-
   return "move %0,%1\n\tash %0,-033";
 }
 
@@ -12056,6 +12627,15 @@ pdp10_static_packed_si_fragment (mem, bitposp, fragp, basep)
   return 0;
 }
 
+/* Normalize a packed fragment's bit position within its physical word. */
+static int
+pdp10_packed_fragment_position (HOST_WIDE_INT bitpos, int frag)
+{
+  int pos = (int) ((bitpos + (HOST_WIDE_INT) frag * BITS_PER_UNIT)
+                   % BITS_PER_WORD);
+  return pos < 0 ? pos + BITS_PER_WORD : pos;
+}
+
 /* Load one logical 9-bit fragment from a packed 36-bit field beginning at
    BITPOS in the static object BASE.  The result is right-justified in DEST.
    A fragment can straddle a PDP-10 word boundary.  */
@@ -12074,13 +12654,8 @@ pdp10_output_static_packed_si_fragment (insn, dest, base, bitpos, frag)
   rtx mem;
 
   start = bitpos + (HOST_WIDE_INT) frag * BITS_PER_UNIT;
-  wordoff = start / BITS_PER_WORD;
-  pos = (int) (start % BITS_PER_WORD);
-  if (pos < 0)
-    {
-      pos += BITS_PER_WORD;
-      wordoff -= 1;
-    }
+  pos = pdp10_packed_fragment_position (bitpos, frag);
+  wordoff = (start - pos) / BITS_PER_WORD;
   mem = gen_rtx_MEM (SImode, pdp10_output_add_address_offset (base, wordoff));
   first = BITS_PER_WORD - pos;
   if (first >= BITS_PER_UNIT)
@@ -12106,10 +12681,78 @@ pdp10_output_static_packed_si_fragment (insn, dest, base, bitpos, frag)
     }
 }
 
-const char *
-pdp10_output_lshiftrt_memory (insn, operands)
-     rtx insn;
-     rtx *operands;
+/* Pure unsigned extraction template choice, shared with the memory
+   shift length query.  No operand rewriting or counters here. */
+static const char *
+pdp10_extzv_template (rtx dst, rtx src, int len, int pos)
+{
+  int same_reg;
+  int rshift;
+
+  if (len <= 0 || pos < 0 || len + pos > BITS_PER_WORD)
+    abort ();
+
+  if (len == BITS_PER_WORD && pos == 0)
+    return (GET_CODE (dst) == REG
+	    && SAME_REG (dst, src)) ? "" : "move %0,%W1";
+
+  if (len == 18 && pos == 0)
+    return "hlrz %0,%W1";
+
+  if (len == 18 && pos == 18)
+    return "hrrz %0,%W1";
+
+  same_reg = GET_CODE (dst) == REG && SAME_REG (dst, src);
+  rshift = BITS_PER_WORD - len - pos;
+
+  if (pos == 0)
+    {
+      if (same_reg)
+	return "lsh %0,%2";
+      else
+	return "move %0,%W1\n\tlsh %0,%2";
+    }
+
+  /* When extzv feeds a QI/HI/SImode SUBREG destination, GCC can
+     follow this instruction with a normal zero_extend into SImode.
+     For right-aligned fields, that following zero_extend emits the
+     visible mask.  Do not print the same ANDI here as well, or code
+     like
+
+         MOVE r,mem
+         ANDI r,mask
+         ANDI r,mask
+
+     is produced for right-aligned unsigned fields.  Direct SImode
+     extzv still reaches the normal path below and keeps its mask.  */
+  if (GET_CODE (dst) == SUBREG
+      && len <= 18
+      && len + pos == BITS_PER_WORD)
+    return "move %0,%W1";
+
+  if (rshift == 0)
+    {
+      if (same_reg)
+	return len <= 18 ? "andi %0,%3" : "tlz %0,%3";
+      else
+	return len <= 18
+	  ? "move %0,%W1\n\tandi %0,%3"
+	  : "move %0,%W1\n\ttlz %0,%3";
+    }
+
+  if (same_reg)
+    return len <= 18
+      ? "lsh %0,%2\n\tandi %0,%3"
+      : "lsh %0,%2\n\ttlz %0,%3";
+  else
+    return len <= 18
+      ? "move %0,%W1\n\tlsh %0,%2\n\tandi %0,%3"
+      : "move %0,%W1\n\tlsh %0,%2\n\ttlz %0,%3";
+}
+
+
+static const char *
+pdp10_lshiftrt_memory (rtx insn, rtx *operands, int emit, int *words)
 {
   rtx ops[4];
   rtx mem = operands[1];
@@ -12119,11 +12762,16 @@ pdp10_output_lshiftrt_memory (insn, operands)
   HOST_WIDE_INT byteoff;
   int len;
   int bitpos;
+  int field_len = BITS_PER_WORD - INTVAL (operands[2]);
+  int field_pos = 0;
 
   ops[0] = operands[0];
   ops[1] = operands[1];
-  ops[2] = GEN_INT (BITS_PER_WORD - INTVAL (operands[2]));
-  ops[3] = GEN_INT (0);
+  if (emit)
+    {
+      ops[2] = GEN_INT (field_len);
+      ops[3] = GEN_INT (field_pos);
+    }
 
   if (GET_CODE (mem) == MEM && INTVAL (operands[2]) == 27)
     {
@@ -12134,9 +12782,12 @@ pdp10_output_lshiftrt_memory (insn, operands)
       if (pdp10_static_packed_si_fragment (mem, &packed_bitpos,
                                            &packed_frag, &packed_base))
         {
-          pdp10_output_static_packed_si_fragment (insn, operands[0],
-                                                  packed_base, packed_bitpos,
-                                                  packed_frag);
+          *words = (pdp10_packed_fragment_position (packed_bitpos, packed_frag)
+                    + BITS_PER_UNIT <= BITS_PER_WORD) ? 1 : 4;
+          if (emit)
+            pdp10_output_static_packed_si_fragment (insn, operands[0],
+                                                    packed_base, packed_bitpos,
+                                                    packed_frag);
           return "";
         }
     }
@@ -12162,8 +12813,10 @@ pdp10_output_lshiftrt_memory (insn, operands)
 
           if (pos < 0)
             pos += BITS_PER_WORD;
-          return output_bitfield_move (asm_out_file, insn, 0, 0,
-                                       operands[0], mem, BITS_PER_UNIT, pos);
+          *words = pdp10_memory_bitfield_words (mem, BITS_PER_UNIT, pos);
+          return emit ? output_bitfield_move (asm_out_file, insn, 0, 0,
+                                               operands[0], mem,
+                                               BITS_PER_UNIT, pos) : "";
         }
     }
 
@@ -12174,7 +12827,9 @@ pdp10_output_lshiftrt_memory (insn, operands)
           || pdp10_reg_likely_byte_pointer_p (XEXP (mem, 0), insn)))
     {
       ops[1] = XEXP (mem, 0);
-      output_asm_insn ("ldb %0,%1", ops);
+      *words = 1;
+      if (emit)
+        output_asm_insn ("ldb %0,%1", ops);
       return "";
     }
 
@@ -12183,7 +12838,9 @@ pdp10_output_lshiftrt_memory (insn, operands)
       && pdp10_const_byte_pointer_p (XEXP (mem, 0)))
     {
       ops[1] = XEXP (mem, 0);
-      output_asm_insn ("ldb %0,[%1]", ops);
+      *words = 1;
+      if (emit)
+        output_asm_insn ("ldb %0,[%1]", ops);
       return "";
     }
 
@@ -12198,8 +12855,10 @@ pdp10_output_lshiftrt_memory (insn, operands)
          already-adjusted word address; MEM_OFFSET still names the original
          C storage-unit displacement and must not be applied a second time.
          The RTL operation itself unambiguously selects bits 0..8.  */
-      return output_bitfield_move (asm_out_file, insn, 0, 0, operands[0],
-                                   mem, BITS_PER_UNIT, 0);
+      *words = pdp10_memory_bitfield_words (mem, BITS_PER_UNIT, 0);
+      return emit ? output_bitfield_move (asm_out_file, insn, 0, 0,
+                                           operands[0], mem,
+                                           BITS_PER_UNIT, 0) : "";
     }
 
   /* A stack-local char array can be lowered to an SImode MEM containing
@@ -12223,8 +12882,12 @@ pdp10_output_lshiftrt_memory (insn, operands)
               && TREE_CODE (MEM_EXPR (mem)) == VAR_DECL
               && TREE_CODE (TREE_TYPE (MEM_EXPR (mem))) == ARRAY_TYPE
               && pdp10_bytesize (TREE_TYPE (MEM_EXPR (mem))) == BITS_PER_UNIT)))
-    return output_bitfield_move (asm_out_file, insn, 0, 0, operands[0],
-                                 mem, BITS_PER_UNIT, 0);
+    {
+      *words = pdp10_memory_bitfield_words (mem, BITS_PER_UNIT, 0);
+      return emit ? output_bitfield_move (asm_out_file, insn, 0, 0,
+                                           operands[0], mem,
+                                           BITS_PER_UNIT, 0) : "";
+    }
 
   if (GET_CODE (mem) == MEM
       && INTVAL (operands[2]) == 27)
@@ -12239,6 +12902,9 @@ pdp10_output_lshiftrt_memory (insn, operands)
           rtx outaddr = XEXP (mem, 0);
           char buf[64];
 
+          *words = 1;
+          if (!emit)
+            return "";
           if (inword < 0)
             {
               inword += UNITS_PER_WORD;
@@ -12304,41 +12970,72 @@ pdp10_output_lshiftrt_memory (insn, operands)
           wordoff -= 1;
         }
 
-      len = INTVAL (ops[2]);
+      len = field_len;
       bitpos = (int) byteoff * BITS_PER_UNIT;
       if (len > 0 && bitpos + len <= BITS_PER_WORD)
         {
-          rtx adjmem;
-
-          adjmem = copy_rtx (mem);
-          XEXP (adjmem, 0) = pdp10_output_add_address_offset (addr, wordoff);
-          ops[1] = adjmem;
-          ops[3] = GEN_INT (bitpos);
+          field_pos = bitpos;
+          if (emit)
+            {
+              rtx adjmem = copy_rtx (mem);
+              XEXP (adjmem, 0) = pdp10_output_add_address_offset (addr, wordoff);
+              ops[1] = adjmem;
+              ops[3] = GEN_INT (bitpos);
+            }
         }
     }
 
-  if (get_attr_length (insn) == 1)
-    output_asm_insn (pdp10_output_extzv (insn, ops), ops);
+  /* Preserve the original large-model direct extraction policy.  The
+     policy must not depend on the result of the length calculation. */
+  if (TARGET_LARGE && pdp10_constaddr_memory_operand (mem, SImode))
+    {
+      *words = 1;
+      if (emit)
+        output_asm_insn (pdp10_output_extzv (insn, ops), ops);
+    }
   else
-    output_asm_insn (pdp10_output_extzv_sequence (ops), ops);
+    {
+      const char *text = pdp10_extzv_template (operands[0], mem,
+                                              field_len, field_pos);
+      *words = pdp10_inline_template_words (text);
+      if (emit)
+        output_asm_insn (pdp10_output_extzv_sequence (ops), ops);
+    }
   return "";
 }
 
-/* Return or output a sequence of at most three instructions to load a
-   register from an unsigned bit-field.  Called to output an extzv
-   pattern.  */
+int
+pdp10_lshiftrt_memory_length (rtx insn, rtx *operands)
+{
+  int words;
+  pdp10_lshiftrt_memory (insn, operands, 0, &words);
+  return words;
+}
+
 const char *
-pdp10_output_extzv_sequence (operands)
-     rtx *operands;
+pdp10_output_lshiftrt_memory (rtx insn, rtx *operands)
+{
+  int words;
+  return pdp10_lshiftrt_memory (insn, operands, 1, &words);
+}
+
+int
+pdp10_extzv_sequence_length (rtx *operands)
+{
+  return pdp10_inline_template_words
+    (pdp10_extzv_template (operands[0], operands[1],
+                           INTVAL (operands[2]), INTVAL (operands[3])));
+}
+
+/* Return the selected unsigned extraction template and prepare its operands. */
+const char *
+pdp10_output_extzv_sequence (rtx *operands)
 {
   int len = INTVAL (operands[2]);
   int pos = INTVAL (operands[3]);
   int rshift;
-  int same_reg;
   unsigned HOST_WIDE_INT mask;
-
-  if (len <= 0 || pos < 0 || len + pos > BITS_PER_WORD)
-    abort ();
+  const char *text = pdp10_extzv_template (operands[0], operands[1], len, pos);
 
   if (len == 16 && pos == 0)
     output_extzv_16_0++;
@@ -12347,26 +13044,15 @@ pdp10_output_extzv_sequence (operands)
   else if (len == 32)
     output_extzv_32++;
 
-  if (len == BITS_PER_WORD && pos == 0)
-    return (GET_CODE (operands[0]) == REG
-	    && SAME_REG (operands[0], operands[1])) ? "" : "move %0,%W1";
+  if ((len == BITS_PER_WORD && pos == 0)
+      || (len == 18 && (pos == 0 || pos == 18)))
+    return text;
 
-  if (len == 18 && pos == 0)
-    return "hlrz %0,%W1";
-
-  if (len == 18 && pos == 18)
-    return "hrrz %0,%W1";
-
-  same_reg = GET_CODE (operands[0]) == REG && SAME_REG (operands[0], operands[1]);
   rshift = BITS_PER_WORD - len - pos;
-
   if (pos == 0)
     {
       operands[2] = GEN_INT (-rshift);
-      if (same_reg)
-	return "lsh %0,%2";
-      else
-	return "move %0,%W1\n\tlsh %0,%2";
+      return text;
     }
 
   mask = len == BITS_PER_WORD ? WORD_MASK : ((HOST_WIDE_INT) 1 << len) - 1;
@@ -12375,42 +13061,11 @@ pdp10_output_extzv_sequence (operands)
   else
     operands[3] = gen_int_mode ((~mask & WORD_MASK) >> 18, SImode);
 
-  /* When extzv feeds a QI/HI/SImode SUBREG destination, GCC can
-     follow this instruction with a normal zero_extend into SImode.
-     For right-aligned fields, that following zero_extend emits the
-     visible mask.  Do not print the same ANDI here as well, or code
-     like
-
-         MOVE r,mem
-         ANDI r,mask
-         ANDI r,mask
-
-     is produced for right-aligned unsigned fields.  Direct SImode
-     extzv still reaches the normal path below and keeps its mask.  */
-  if (GET_CODE (operands[0]) == SUBREG
-      && len <= 18
-      && len + pos == BITS_PER_WORD)
-    return "move %0,%W1";
-
-  if (rshift == 0)
-    {
-      if (same_reg)
-	return len <= 18 ? "andi %0,%3" : "tlz %0,%3";
-      else
-	return len <= 18
-	  ? "move %0,%W1\n\tandi %0,%3"
-	  : "move %0,%W1\n\ttlz %0,%3";
-    }
-
-  operands[2] = GEN_INT (-rshift);
-  if (same_reg)
-    return len <= 18
-      ? "lsh %0,%2\n\tandi %0,%3"
-      : "lsh %0,%2\n\ttlz %0,%3";
-  else
-    return len <= 18
-      ? "move %0,%W1\n\tlsh %0,%2\n\tandi %0,%3"
-      : "move %0,%W1\n\tlsh %0,%2\n\ttlz %0,%3";
+  if (!(GET_CODE (operands[0]) == SUBREG
+        && len <= 18 && len + pos == BITS_PER_WORD)
+      && rshift != 0)
+    operands[2] = GEN_INT (-rshift);
+  return text;
 }
 
 
