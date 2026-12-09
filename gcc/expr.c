@@ -5528,7 +5528,17 @@ pdp10_native_subword_mem (exp)
       ++depth;
       volatilep |= TREE_THIS_VOLATILE (root);
     }
-  if ((width != 16 && depth < 2)
+  /* A named native halfword array has an architectural 18-bit pointer
+     even with only one dimension.  Use the typed native access path
+     instead of rechecking for a logical S=1 pointer at every access.
+     Leave constant indices, unknown pointers and exact-width packed
+     representations on their existing paths. */
+  if ((width != 16 && depth < 2
+       && !(optimize && TARGET_166 && width == 18 && depth == 1
+            && TREE_CODE (root) == VAR_DECL
+            && TREE_CODE (TREE_TYPE (root)) == ARRAY_TYPE
+            && pdp10_bytesize (TREE_TYPE (root)) == 18
+            && !host_integerp (TREE_OPERAND (exp, 1), 0)))
       || (TREE_CODE (root) != VAR_DECL
           && !(width != 16 && TREE_CODE (root) == INDIRECT_REF)))
     return NULL_RTX;
