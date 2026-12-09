@@ -16197,10 +16197,11 @@ pdp10_end_typed_ibp_v142 (rtx pointer, rtx carrier)
    hard registers and unknown definitions.  Bound the scan independently
    of function size; this is a proof, not a speculative optimization.  */
 static int
-pdp10_local_pointer_lh_v613 (rtx value, unsigned int *lh)
+pdp10_local_pointer_proof_v844 (rtx value, unsigned int *lh, rtx *symbol, pdp10_word36 *encoded)
 {
   rtx insn = get_last_insn ();
   unsigned int mask = 0;
+  int low_or = 0;
   int budget = 128;
 
   while (budget-- > 0)
@@ -16212,17 +16213,34 @@ pdp10_local_pointer_lh_v613 (rtx value, unsigned int *lh)
           && (!base || pdp10_const_word36_byte_pointer_p (value)))
         {
           *lh = mask | (unsigned int) (word >> 18);
+          if (symbol && encoded && !low_or && base)
+            {
+              *symbol = base;
+              *encoded = word | ((pdp10_word36) mask << 18);
+            }
           return 1;
         }
       if (GET_CODE (value) == UNSPEC && XINT (value, 1) == UNSPEC_ADDRESS)
         {
           *lh = mask;
+          /* MOVEI of a relocatable word origin, followed only by
+             selector ORs, also has an exact symbolic representation. */
+          if (symbol && encoded && !low_or
+              && pdp10_decompose_symbolic_word36
+                 (XVECEXP (value, 0, 0), &base, &word)
+              && base && !(word >> 18))
+            {
+              *symbol = base;
+              *encoded = word | ((pdp10_word36) mask << 18);
+            }
           return 1;
         }
       if (GET_CODE (value) == IOR
           && pdp10_extract_word36_constant (XEXP (value, 1), &word))
         {
           mask |= (unsigned int) (word >> 18);
+          if (word & ADDRESS_MASK)
+            low_or = 1;
           value = XEXP (value, 0);
           continue;
         }
@@ -16262,6 +16280,12 @@ pdp10_local_pointer_lh_v613 (rtx value, unsigned int *lh)
         return 0;
     }
   return 0;
+}
+
+static int
+pdp10_local_pointer_lh_v613 (rtx value, unsigned int *lh)
+{
+  return pdp10_local_pointer_proof_v844 (value, lh, NULL, NULL);
 }
 
 /* Recover a fixed physical origin from a proven local native byte
@@ -16425,6 +16449,32 @@ maybe_expand_ibp (int byte_size, rtx op0, rtx op1, long long increment)
     }
   if (!register_operand (op0, Pmode))
     op0 = gen_reg_rtx (Pmode);
+  /* A relocatable native byte pointer with known P/S and displacement
+     can be reconstructed as a literal, without an additional live
+     address register.  Keep the existing typed advance for computed
+     bases; materializing those bases can increase register pressure. */
+  if (byte_size == BITS_PER_UNIT && REG_P (op1))
+    {
+      rtx symbol = NULL_RTX;
+      pdp10_word36 encoded, selector;
+      unsigned int lh;
+      int origin = pdp10_known_byte_origin_v833 (op1);
+      if (origin >= 0
+          && pdp10_local_pointer_proof_v844 (op1, &lh, &symbol, &encoded)
+          && symbol)
+        {
+          rest = pdp10_adjbp_slots_v141 (&words, UNITS_PER_WORD,
+                                         origin / BITS_PER_UNIT);
+          selector = ((pdp10_word36) (BITS_PER_WORD - (rest + 1) * BITS_PER_UNIT) << 30)
+                     | ((pdp10_word36) BITS_PER_UNIT << 24);
+          emit_move_insn (op0, pdp10_plus_constant_word36
+              (symbol, selector | ((encoded + (pdp10_word36) words)
+                                   & ADDRESS_MASK)));
+          if (out != op0)
+            emit_move_insn (out, op0);
+          return 1;
+        }
+    }
   rest = pdp10_adjbp_slots_v141 (&words, BITS_PER_WORD / byte_size, 0);
   no_carry = rest && pdp10_typed_ibp_no_carry_v613 (op1, byte_size, rest);
   if (words && pdp10_decompose_symbolic_word36 (op1, &base, &offset)
