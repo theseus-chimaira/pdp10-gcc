@@ -16041,6 +16041,12 @@ pdp10_add_local_pointer_words_v142 (rtx target, rtx source, rtx words)
       && ((encoded >> 24) & 077) + (encoded >> 30) <= 36
       && !pdp10_adjbp_count_v141 (words, &displacement))
     {
+      /* Build the word-coordinate sum, not a byte-pointer ADD whose
+         output template would already install the same selector.  The
+         explicit HRLI below then restores P/S exactly once. */
+      if (optimize_size && TARGET_166)
+        source = plus_constant (base,
+            (HOST_WIDE_INT) (encoded & ADDRESS_MASK));
       emit_insn (gen_addsi3 (result, words, source));
       emit_insn (gen_HRLI (result,
           GEN_INT ((HOST_WIDE_INT) ((encoded >> 18) & ADDRESS_MASK))));
@@ -16110,6 +16116,86 @@ pdp10_end_typed_ibp_v142 (rtx pointer, rtx carrier)
       gen_rtx_LSHIFTRT (SImode, carrier, GEN_INT (18))));
 }
 
+/* Recover the known left half of a local pointer from its straight-line
+   construction.  MOVEI supplies only Y; copies and constant ORs preserve
+   the known selector.  Stop at control-flow boundaries, partial writes,
+   hard registers and unknown definitions.  Bound the scan independently
+   of function size; this is a proof, not a speculative optimization.  */
+static int
+pdp10_local_pointer_lh_v613 (rtx value, unsigned int *lh)
+{
+  rtx insn = get_last_insn ();
+  unsigned int mask = 0;
+  int budget = 128;
+
+  while (budget-- > 0)
+    {
+      rtx base;
+      int found = 0;
+      pdp10_word36 word;
+      if (pdp10_decompose_symbolic_word36 (value, &base, &word)
+          && (!base || pdp10_const_word36_byte_pointer_p (value)))
+        {
+          *lh = mask | (unsigned int) (word >> 18);
+          return 1;
+        }
+      if (GET_CODE (value) == UNSPEC && XINT (value, 1) == UNSPEC_ADDRESS)
+        {
+          *lh = mask;
+          return 1;
+        }
+      if (GET_CODE (value) == IOR
+          && pdp10_extract_word36_constant (XEXP (value, 1), &word))
+        {
+          mask |= (unsigned int) (word >> 18);
+          value = XEXP (value, 0);
+          continue;
+        }
+      if (!REG_P (value) || GET_MODE (value) != Pmode
+          || REGNO (value) < FIRST_PSEUDO_REGISTER)
+        return 0;
+      while (insn && budget-- > 0)
+        {
+          rtx def = insn;
+          insn = PREV_INSN (insn);
+          if (GET_CODE (def) == CODE_LABEL || GET_CODE (def) == JUMP_INSN
+              || GET_CODE (def) == CALL_INSN || GET_CODE (def) == BARRIER)
+            return 0;
+          if (INSN_P (def) && reg_set_p (value, def))
+            {
+              rtx set = PATTERN (def);
+              if (GET_CODE (set) != SET
+                  || !rtx_equal_p (SET_DEST (set), value)
+                  || FIND_REG_INC_NOTE (def, value))
+                return 0;
+              value = SET_SRC (set);
+              found = 1;
+              break;
+            }
+        }
+      if (!found)
+        return 0;
+    }
+  return 0;
+}
+
+/* A residual advance cannot carry out of Y if its entire bounded run
+   fits in the original word.  This holds even at Y=0777777.  Never drop
+   the carrier merely because a pointer's source-language type is known. */
+static int
+pdp10_typed_ibp_no_carry_v613 (rtx pointer, int size, int max_steps)
+{
+  unsigned int lh, pos;
+  if (!optimize_size || !TARGET_166 || TARGET_EXTENDED
+      || size <= 0 || max_steps < 0
+      || !pdp10_local_pointer_lh_v613 (pointer, &lh))
+    return 0;
+  pos = lh >> 12;
+  return (lh & 077) == 0 && ((lh >> 6) & 077) == (unsigned int) size
+    && pos <= (unsigned int) (36 - size)
+    && pos >= (unsigned int) (max_steps * size);
+}
+
 /* Adjust a local typed byte pointer without ADJBP.  Compute floor
    division and a bounded nonnegative remainder for all supported sizes.
    Power-of-two slot counts use shift/mask; other sizes share the already
@@ -16122,6 +16208,7 @@ expand_adjust_byte_pointer_size (int byte_size, rtx target, rtx op0, rtx op1)
   int shift = slots == 2 ? 1 : slots == 4 ? 2 : 0;
   rtx words = gen_reg_rtx (Pmode), rem = gen_reg_rtx (Pmode);
   rtx loop = gen_label_rtx (), done = gen_label_rtx (), saved;
+  int no_carry = pdp10_typed_ibp_no_carry_v613 (op0, byte_size, slots - 1);
 
   if (!target || !register_operand (target, Pmode)
       || reg_overlap_mentioned_p (target, op1))
@@ -16152,11 +16239,19 @@ expand_adjust_byte_pointer_size (int byte_size, rtx target, rtx op0, rtx op1)
     }
   pdp10_add_local_pointer_words_v142 (target, op0, words);
   emit_cmp_and_jump_insn_1 (rem, const0_rtx, Pmode, EQ, 0, done);
-  saved = pdp10_begin_typed_ibp_v142 (target);
-  emit_label (loop);
-  pdp10_emit_ibp1 (saved, saved);
-  emit_insn (gen_addsi3 (rem, rem, constm1_rtx));
-  emit_cmp_and_jump_insn_1 (rem, const0_rtx, Pmode, NE, 0, loop);
+  saved = no_carry ? target : pdp10_begin_typed_ibp_v142 (target);
+  /* Two slots imply a remainder of zero or one.  The preceding zero
+     test already establishes that exactly one increment is needed.
+     Do not allocate a countdown or execute a redundant loop branch. */
+  if (optimize_size && TARGET_166 && slots == 2)
+    pdp10_emit_ibp1 (saved, saved);
+  else
+    {
+      emit_label (loop);
+      pdp10_emit_ibp1 (saved, saved);
+      emit_insn (gen_addsi3 (rem, rem, constm1_rtx));
+      emit_cmp_and_jump_insn_1 (rem, const0_rtx, Pmode, NE, 0, loop);
+    }
   pdp10_end_typed_ibp_v142 (target, saved);
   emit_label (done);
   return target;
@@ -16211,7 +16306,7 @@ static int
 maybe_expand_ibp (int byte_size, rtx op0, rtx op1, long long increment)
 {
   long long words = increment;
-  int rest, i;
+  int rest, i, no_carry;
   rtx base, saved, out = op0;
   pdp10_word36 offset;
 
@@ -16229,6 +16324,7 @@ maybe_expand_ibp (int byte_size, rtx op0, rtx op1, long long increment)
   if (!register_operand (op0, Pmode))
     op0 = gen_reg_rtx (Pmode);
   rest = pdp10_adjbp_slots_v141 (&words, BITS_PER_WORD / byte_size, 0);
+  no_carry = rest && pdp10_typed_ibp_no_carry_v613 (op1, byte_size, rest);
   if (words && pdp10_decompose_symbolic_word36 (op1, &base, &offset)
       && (!base || pdp10_const_word36_byte_pointer_p (op1)))
     {
@@ -16244,7 +16340,7 @@ maybe_expand_ibp (int byte_size, rtx op0, rtx op1, long long increment)
     emit_move_insn (op0, op1);
   if (rest)
     {
-      saved = pdp10_begin_typed_ibp_v142 (op0);
+      saved = no_carry ? op0 : pdp10_begin_typed_ibp_v142 (op0);
       /* A short unrolled sequence is cheapest.  Longer residuals use
          one counter and one loop, particularly packed S=1 offsets. */
       if (rest <= 3)
