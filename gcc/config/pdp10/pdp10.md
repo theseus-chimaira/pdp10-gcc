@@ -1374,6 +1374,17 @@
       return "hllm %1,%W0";
   })
 
+;; Replace the left half, retaining the low half.  A complete SET lets
+;; CSE track the result, unlike an update of ZERO_EXTRACT of a pseudo.
+(define_insn "pdp10_merge_lh_v754"
+  [(set (match_operand:SI 0 "register_operand" "=r")
+        (ior:SI (and:SI (match_operand:SI 1 "register_operand" "0")
+                        (const_int RIGHT_HALF))
+                (and:SI (match_operand:SI 2 "register_operand" "r")
+                        (const_int LEFT_HALF))))]
+  "TARGET_166 && optimize"
+  "hll %0,%2")
+
 (define_insn "HRR"
   [(set (zero_extract:SI (match_operand:SI 0 "nonimmediate_operand" "+r,m")
 			 (const_int 18)

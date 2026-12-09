@@ -16183,9 +16183,12 @@ pdp10_end_typed_ibp_v142 (rtx pointer, rtx carrier)
      pointer is dead here, so an intermediate sum pseudo and a final
      copy only obstruct destructive ADD allocation. */
   emit_insn (gen_addsi3 (pointer, pointer, carrier));
-  emit_insn (gen_rtx_SET (VOIDmode,
-      gen_rtx_ZERO_EXTRACT (SImode, pointer, GEN_INT (18), const0_rtx),
-      gen_rtx_LSHIFTRT (SImode, carrier, GEN_INT (18))));
+  if (TARGET_166 && optimize)
+    emit_insn (gen_pdp10_merge_lh_v754 (pointer, pointer, carrier));
+  else
+    emit_insn (gen_rtx_SET (VOIDmode,
+        gen_rtx_ZERO_EXTRACT (SImode, pointer, GEN_INT (18), const0_rtx),
+        gen_rtx_LSHIFTRT (SImode, carrier, GEN_INT (18))));
 }
 
 /* Recover the known left half of a local pointer from its straight-line
