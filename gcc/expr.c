@@ -5176,6 +5176,48 @@ pdp10_indirect_packed_scalar (root, dynamic, byte_stride, pos, width, unsignedp,
     ptr = pdp10_expand_addbp_elements (unsigned_char_type_node, gen_reg_rtx (Pmode),
                                       ptr, GEN_INT (pos / BITS_PER_UNIT));
   ptr = force_reg (Pmode, ptr);
+  /* A sixteen-bit field at a native byte boundary owns the first
+     nine bits and the upper seven bits of the next byte.  Keep the
+     two unowned bits, even for an adjacent packed bitfield.  Volatile
+     accesses must retain the physical word access contract. */
+  if (TARGET_166 && optimize && !volatilep && width == 16
+      && pos % BITS_PER_UNIT == 0)
+    {
+      rtx next, a, b;
+      rtx byte = gen_rtx_MEM (QImode, memory_address (QImode, ptr));
+      set_mem_align (byte, BITS_PER_UNIT);
+      ptr = force_reg (Pmode, pdp10_expand_addbp_elements
+               (unsigned_char_type_node, gen_reg_rtx (Pmode),
+                ptr, const1_rtx));
+      next = gen_rtx_MEM (QImode, memory_address (QImode, ptr));
+      set_mem_align (next, BITS_PER_UNIT);
+      if (value)
+        {
+          value = force_reg (SImode, value);
+          a = gen_reg_rtx (SImode);
+          b = gen_reg_rtx (SImode);
+          emit_insn (gen_lshrsi3 (a, value, GEN_INT (7)));
+          emit_move_insn (byte, convert_modes (QImode, SImode, a, 1));
+          emit_move_insn (b, convert_modes (SImode, QImode, next, 1));
+          emit_insn (gen_andsi3 (b, b, GEN_INT (3)));
+          emit_insn (gen_ashlsi3 (a, value, GEN_INT (2)));
+          emit_insn (gen_iorsi3 (b, b, a));
+          emit_move_insn (next, convert_modes (QImode, SImode, b, 1));
+          return value;
+        }
+      a = force_reg (SImode, convert_modes (SImode, QImode, byte, 1));
+      b = force_reg (SImode, convert_modes (SImode, QImode, next, 1));
+      emit_insn (gen_ashlsi3 (a, a, GEN_INT (7)));
+      emit_insn (gen_lshrsi3 (b, b, GEN_INT (2)));
+      emit_insn (gen_iorsi3 (a, a, b));
+      if (!unsignedp)
+        {
+          b = gen_reg_rtx (SImode);
+          emit_insn (gen_sign_extendsi (b, a, GEN_INT (20)));
+          a = b;
+        }
+      return a;
+    }
   /* A byte-aligned nonvolatile full word can use four native deposits.
      Reuse typed pointer adjustment, which preserves the selector across
      local address wrap.  Volatile fields retain physical word accesses. */
