@@ -2203,23 +2203,23 @@ static int
 pdp10_pdp6_udiv_ticks_v4 (enum rtx_code code, rtx operand)
 {
   int positive, compare, extra;
-  HOST_WIDE_INT n;
+  unsigned HOST_WIDE_INT n;
   positive = 3 * PDP6_MOVE_AC + PDP6_SHIFT35 + PDP6_TLZ
     + PDP6_DIV_AR_MAX;
   compare = 3 * PDP6_MOVE_AC + 2 * PDP6_TLC + PDP6_CAMGE_BOUND
     + PDP6_MOVEI + PDP6_SUB_AC + 2 * PDP6_JRST;
   if (GET_CODE (operand) == CONST_INT)
     {
-      n = INTVAL (operand);
+      n = (unsigned HOST_WIDE_INT) INTVAL (operand) & WORD_MASK;
       if (!n)
         return -1;
       if (n == 1)
         return code == UDIV ? PDP6_MOVE_AC : PDP6_SETZ_AC;
-      if (n > 0)
+      if (pdp10_positive_word_divisor_p (operand))
         return positive + (CONST_OK_FOR_LETTER_P (n, 'I')
                            ? PDP6_DIV_IMM : PDP6_DIV_CORE);
-      /* A negative RTL constant represents a high-bit unsigned
-         divisor, which is loaded before the general expansion.  */
+      /* A high-bit word divisor uses the general unsigned expansion.
+         Its host CONST_INT representation does not change the price.  */
       return PDP6_LOAD_CORE + PDP6_CAIN_BOUND + PDP6_JUMPGE + compare;
     }
   if (REG_P (operand))
