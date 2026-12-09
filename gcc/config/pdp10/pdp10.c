@@ -10898,6 +10898,7 @@ pdp10_output_maybe_bitptr_hi (operands, sign_extend)
   rtx addr;
   rtx ptrsrc;
   int ptrsrc_word = 0;
+  int direct_dispatch;
   int known_logical_bitptr = 0;
   rtx reg;
   int scratchno;
@@ -10939,6 +10940,9 @@ pdp10_output_maybe_bitptr_hi (operands, sign_extend)
   if (!REG_P (reg))
     return NULL;
 
+  /* Inspect a register-held selector before saving any scratch state.
+     Native accesses need neither the logical pointer slot nor its AC. */
+  direct_dispatch = TARGET_166 && optimize && REG_P (addr);
   scratchno = REGNO (reg) == 0 ? 1 : 0;
   scratch = gen_rtx_REG (SImode, scratchno);
   ASM_GENERATE_INTERNAL_LABEL (l_native, "BPN", n);
@@ -11034,6 +11038,15 @@ pdp10_output_maybe_bitptr_hi (operands, sign_extend)
       return "";
     }
 
+  if (direct_dispatch)
+    {
+      ops[0] = ptrsrc;
+      output_asm_insn ("tlne %0,07600", ops);
+      fprintf (asm_out_file, "\tJRST\t%s\n", l_native + 1);
+      output_asm_insn ("tlnn %0,0100", ops);
+      fprintf (asm_out_file, "\tJRST\t%s\n", l_native + 1);
+    }
+
   ops[0] = scratch;
   /* A saved scratch word changes SP-relative parameter addresses.
      Read the pointer exactly once, using its adjusted stack slot.
@@ -11060,10 +11073,11 @@ pdp10_output_maybe_bitptr_hi (operands, sign_extend)
   else
     {
       output_asm_insn ("push 017,%1", ops);
-      output_asm_insn ("move %0,%1", ops);
+      if (!direct_dispatch)
+        output_asm_insn ("move %0,%1", ops);
     }
 
-  if (!known_logical_bitptr)
+  if (!known_logical_bitptr && !direct_dispatch)
     {
       output_asm_insn ("lsh %0,-030", ops);
       output_asm_insn ("andi %0,077", ops);
@@ -11093,6 +11107,32 @@ pdp10_output_maybe_bitptr_hi (operands, sign_extend)
           output_asm_insn ("ash %0,-020", ops);
         }
     }
+  else if (TARGET_166 && optimize_size)
+    {
+      char l_loop[64], l_stored[64];
+
+      /* Rotate the sixteen value bits, followed by a sentinel, through
+         bit 35 (the DPB source bit).  Clear each emitted bit.  After
+         sixteen deposits the sentinel alone reaches the sign bit.
+         Keep the source AC and saved pointer unchanged except for the
+         original fifteen IBPs; no additional stack word is needed. */
+      ASM_GENERATE_INTERNAL_LABEL (l_loop, "BPS", n);
+      ASM_GENERATE_INTERNAL_LABEL (l_stored, "BPT", n);
+      ops[0] = scratch;
+      ops[1] = reg;
+      output_asm_insn ("move %0,%1", ops);
+      output_asm_insn ("lsh %0,024", ops);
+      output_asm_insn ("tlo %0,2", ops);
+      ASM_OUTPUT_INTERNAL_LABEL (asm_out_file, "BPS", n);
+      output_asm_insn ("rot %0,1", ops);
+      output_asm_insn ("dpb %0,0(017)", ops);
+      output_asm_insn ("trz %0,1", ops);
+      output_asm_insn ("camn %0,[0400000,,0]", ops);
+      fprintf (asm_out_file, "\tJRST\t%s\n", l_stored + 1);
+      output_asm_insn ("ibp 0(017)", ops);
+      fprintf (asm_out_file, "\tJRST\t%s\n", l_loop + 1);
+      ASM_OUTPUT_INTERNAL_LABEL (asm_out_file, "BPT", n);
+    }
   else
     {
       for (i = 15; i >= 0; --i)
@@ -11119,9 +11159,12 @@ pdp10_output_maybe_bitptr_hi (operands, sign_extend)
 
   fprintf (asm_out_file, "\tJRST\t%s\n", l_done + 1);
   ASM_OUTPUT_INTERNAL_LABEL (asm_out_file, "BPN", n);
-  ops[0] = scratch;
-  output_asm_insn ("sub 017,[1,,1]", ops);
-  output_asm_insn ("pop 017,%0", ops);
+  if (!direct_dispatch)
+    {
+      ops[0] = scratch;
+      output_asm_insn ("sub 017,[1,,1]", ops);
+      output_asm_insn ("pop 017,%0", ops);
+    }
 
   if (store)
     output_asm_insn ("dpb %1,%0", operands);
@@ -11190,10 +11233,12 @@ pdp10_signed_storehi_length (mem, store, low_alignment)
 
   if (REG_P (addr) || GET_CODE (addr) == PLUS
       || GET_CODE (addr) == MEM)
-    return store ? 75 : 80;
+    return (store ? 75 : 80)
+      - (TARGET_166 && optimize && REG_P (addr) ? 3 : 0)
+      - (store && TARGET_166 && optimize_size ? 52 : 0);
 
   if (CONSTANT_P (addr) && pdp10_hi_logical_address_v528 (addr))
-    return store ? 67 : 71;
+    return store ? (TARGET_166 && optimize_size ? 15 : 67) : 71;
 
   {
     pdp10_word36 word;
