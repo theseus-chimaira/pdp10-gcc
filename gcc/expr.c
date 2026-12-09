@@ -4528,8 +4528,14 @@ pdp10_packed_scalar_load (mem, pos, width, unsignedp)
   if (!unsignedp && width < BITS_PER_WORD)
     {
       rtx extended = gen_reg_rtx (SImode);
-      emit_insn (gen_sign_extendsi (extended, value,
-                                   GEN_INT (BITS_PER_WORD - width)));
+      /* Native halfword sign extension has an exact RTL conversion.
+         Expose it to combine instead of an opaque UNSPEC; keep the
+         original physical extraction and its memory access intact. */
+      if (TARGET_166 && optimize && width == 18)
+        emit_insn (gen_extendhisi2 (extended, gen_lowpart (HImode, value)));
+      else
+        emit_insn (gen_sign_extendsi (extended, value,
+                                     GEN_INT (BITS_PER_WORD - width)));
       value = extended;
     }
   return value;
