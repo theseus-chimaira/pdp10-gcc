@@ -3349,7 +3349,8 @@ pdp10_pdp6_conversion_ticks_v28 (rtx x)
       if (n <= 0 || n >= BITS_PER_WORD)
         return -1;
       if (op == UNSPEC_SIGN_EXTEND)
-        return 2 * (4650 + 75 * n);
+        return n == 18 && TARGET_166 && optimize ? PDP6_HALF_LOAD_AC
+          : 2 * (4650 + 75 * n);
       if (n > 18)
         return PDP6_LOGIC_IMM_SAMPLE_MAX;
       if (n == 18 && op == UNSPEC_ZERO_EXTEND)
@@ -12359,6 +12360,32 @@ pdp10_elide_extensions (rtx first)
       if (!REG_P (reg) || REGNO (reg) != REGNO (dst)
           || bits <= 0 || bits >= BITS_PER_WORD)
         continue;
+      /* A following same-AC unsigned halfword conversion overwrites
+         all bits changed by this extension.  Do not cross a label,
+         call, jump or intervening instruction.  Retain the successor
+         for the ordinary extension proof on the surviving definition. */
+      if (TARGET_166 && optimize && sign && bits == 18
+          && GET_CODE (src) == UNSPEC)
+        {
+          rtx p = next_nonnote_insn (insn);
+          if (p && GET_CODE (p) == INSN && !INSN_DELETED_P (p)
+              && !RTX_FRAME_RELATED_P (p)
+              && GET_CODE (PATTERN (p)) == SET)
+            {
+              rtx ps = PATTERN (p), d = SET_DEST (ps), v = SET_SRC (ps);
+              if (REG_P (d) && GET_MODE (d) == SImode
+                  && REGNO (d) == REGNO (dst)
+                  && GET_CODE (v) == ZERO_EXTEND
+                  && GET_MODE (v) == SImode
+                  && REG_P (XEXP (v, 0))
+                  && GET_MODE (XEXP (v, 0)) == HImode
+                  && REGNO (XEXP (v, 0)) == REGNO (dst))
+                {
+                  delete_insn (insn);
+                  continue;
+                }
+            }
+        }
       if (sign ? sign_extended_p (dst, bits, insn)
                : zero_extended_p (dst, bits, insn))
         delete_insn (insn);

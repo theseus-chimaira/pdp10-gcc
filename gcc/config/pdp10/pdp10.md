@@ -4145,6 +4145,10 @@
   ""
   {
     int extend_bits = INTVAL (operands[2]);
+    /* HRRE sign-extends the low halfword regardless of the previous
+       contents of the left half.  No zero-extension proof is needed. */
+    if (TARGET_166 && optimize && extend_bits == 18)
+      return "hrre %0,%0";
     if (extend_bits >= 18
              && zero_extended_p (operands[0], extend_bits, insn))
       {
@@ -4156,7 +4160,8 @@
     else
       return "lsh %0,%2\;ash %0,-%2";
   }
-  [(set_attr "length" "2")])
+  [(set (attr "length")
+        (symbol_ref "TARGET_166 && optimize && INTVAL (operands[2]) == 18 ? 1 : 2"))])
 
 ;; A pointer converted to a full-width integer has the same bits, but
 ;; subsequent arithmetic is integer arithmetic, not address relocation.
