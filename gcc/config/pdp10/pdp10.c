@@ -21824,13 +21824,21 @@ pdp10_native_ref_address (object)
   tree t = object, type = TREE_TYPE (object), count = NULL_TREE, words = NULL_TREE;
   HOST_WIDE_INT pos = 0;
   int width, from, record = 0, indexed_record = 0;
+  int continuous;
   rtx ptr;
+
+  /* A continuous packed aggregate has the native 9-bit pointer ABI.
+     Its dynamic address must refer to the original storage, not to an
+     aggregate value materialized by generic EXPAND_CONST_ADDRESS. */
+  while (TREE_CODE (type) == ARRAY_TYPE)
+    type = TREE_TYPE (type);
+  continuous = !TARGET_EXTENDED && pdp10_continuous_record_p (type);
 
   /* Local native member arrays use their declared storage coordinates.
      A named record with a dynamic member subscript needs the same
      initial selector as a pointer-derived record.  Keep the existing
      indirect and constant single-index paths outside this change. */
-  if (!TARGET_EXTENDED
+  if (!TARGET_EXTENDED && !continuous
       && (TREE_CODE (object) != ARRAY_REF
           || TREE_CODE (TREE_OPERAND (object, 0)) != COMPONENT_REF))
     return NULL_RTX;
@@ -21839,7 +21847,8 @@ pdp10_native_ref_address (object)
     return NULL_RTX;
   while (TREE_CODE (type) == ARRAY_TYPE)
     type = TREE_TYPE (type);
-  if (!INTEGRAL_TYPE_P (type) || TYPE_PRECISION (type) != width)
+  if (continuous ? width != BITS_PER_UNIT
+      : (!INTEGRAL_TYPE_P (type) || TYPE_PRECISION (type) != width))
     return NULL_RTX;
 
   while (TREE_CODE (t) == COMPONENT_REF || TREE_CODE (t) == ARRAY_REF)
@@ -21850,7 +21859,9 @@ pdp10_native_ref_address (object)
           tree field = TREE_OPERAND (t, 1);
           HOST_WIDE_INT bit;
           if (TREE_CODE (TREE_TYPE (parent)) != RECORD_TYPE
-              || TYPE_PACKED (TREE_TYPE (parent)) || DECL_PACKED (field)
+              || ((TYPE_PACKED (TREE_TYPE (parent)) || DECL_PACKED (field))
+                  && !(continuous
+                       && pdp10_continuous_record_p (TREE_TYPE (parent))))
               || DECL_BIT_FIELD (field) || !DECL_FIELD_OFFSET (field)
               || !host_integerp (DECL_FIELD_OFFSET (field), 1)
               || !host_integerp (DECL_FIELD_BIT_OFFSET (field), 1))
@@ -21882,7 +21893,8 @@ pdp10_native_ref_address (object)
                                         convert (sizetype, low));
               delta = size_binop (MULT_EXPR, delta,
                          convert (TREE_TYPE (delta), size_int (stride / width)));
-              if (!TARGET_EXTENDED && TREE_CODE (TREE_TYPE (t)) == RECORD_TYPE)
+              if (!TARGET_EXTENDED && !continuous
+                  && TREE_CODE (TREE_TYPE (t)) == RECORD_TYPE)
                 {
                   if (stride % BITS_PER_WORD || TYPE_PACKED (TREE_TYPE (t)))
                     return NULL_RTX;
@@ -21900,7 +21912,8 @@ pdp10_native_ref_address (object)
         }
       t = parent;
     }
-  if ((!TARGET_EXTENDED && !indexed_record
+  if ((continuous && (count == NULL_TREE || integer_zerop (count)))
+      || (!TARGET_EXTENDED && !continuous && !indexed_record
        && (count == NULL_TREE || integer_zerop (count)
            || (TREE_CODE (t) != VAR_DECL && TREE_CODE (t) != PARM_DECL)
            || pdp10_bytesize (TREE_TYPE (t)) != BITS_PER_WORD))
