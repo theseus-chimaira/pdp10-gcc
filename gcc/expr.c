@@ -5135,6 +5135,64 @@ pdp10_packed_wide_field_access (mem, pos, bit, width, unsignedp, value)
   return value;
 }
 
+/* A volatile native byte-aligned halfword owns one physical word
+   unless it starts in the last byte.  For the noncrossing case,
+   construct the architectural 18-bit pointer and use one native
+   access.  The crossing case retains the constant physical slices,
+   one access to each word, including preserving stores.  PTR is the
+   already adjusted native 9-bit pointer; its P field is zero only
+   at the final byte of a physical word. */
+static rtx
+pdp10_volatile_halfword_v898 (ptr, unsignedp, value)
+     rtx ptr, value;
+     int unsignedp;
+{
+  rtx cross = gen_label_rtx (), done = gen_label_rtx ();
+  rtx halfptr = gen_reg_rtx (Pmode);
+  rtx half, result, mem, addr;
+  rtx selector = gen_reg_rtx (SImode);
+  result = value ? force_reg (SImode, value) : gen_reg_rtx (SImode);
+  emit_insn (gen_andsi3 (selector, ptr,
+                         GEN_INT (trunc_int_for_mode (0770000000000ULL,
+                                                      SImode))));
+  emit_cmp_and_jump_insns (selector, const0_rtx, EQ, NULL_RTX,
+                           SImode, 0, cross);
+  /* Keep only P and Y.  P decreases by 9; S becomes 18.
+     The subtraction cannot borrow from Y, nor underflow P in
+     the noncrossing branch.  Match the physical word path's
+     local direct-address semantics rather than carrying I/X. */
+  emit_insn (gen_andsi3 (halfptr, ptr, GEN_INT (trunc_int_for_mode (0770000777777ULL, SImode))));
+  emit_insn (gen_addsi3 (halfptr, halfptr,
+                         GEN_INT (-((HOST_WIDE_INT) 9 << 30)
+                                  + ((HOST_WIDE_INT) 18 << 24))));
+  half = gen_rtx_MEM (HImode, memory_address (HImode, halfptr));
+  set_mem_align (half, BITS_PER_UNIT);
+  MEM_VOLATILE_P (half) = 1;
+  if (value)
+    emit_insn (gen_nativehi_store (half, result, GEN_INT (18)));
+  else
+    emit_insn (gen_nativehi_load (result, half, GEN_INT (18)));
+  emit_jump_insn (gen_jump (done));
+  emit_barrier ();
+  emit_label (cross);
+  addr = gen_reg_rtx (Pmode);
+  emit_insn (gen_HRRZ (addr, ptr));
+  mem = gen_rtx_MEM (SImode, addr);
+  MEM_VOLATILE_P (mem) = 1;
+  if (value)
+    pdp10_packed_scalar_store (mem, 27, 18, result);
+  else
+    emit_move_insn (result, pdp10_packed_scalar_load (mem, 27, 18, 1));
+  emit_label (done);
+  if (!value && !unsignedp)
+    {
+      rtx extended = gen_reg_rtx (SImode);
+      emit_insn (gen_extendhisi2 (extended, gen_lowpart (HImode, result)));
+      result = extended;
+    }
+  return result;
+}
+
 /* Lower a packed indirect reference without losing the record's byte
    selector.  Advance to the containing C byte, then extract its physical
    word and residual bit position.  Word-aligned records use the existing
@@ -5436,6 +5494,9 @@ pdp10_indirect_packed_scalar (root, dynamic, byte_stride, pos, width, unsignedp,
         }
       return convert_modes (SImode, QImode, byte, unsignedp);
     }
+  if (TARGET_166 && optimize_size && volatilep && width == 18
+      && pos % BITS_PER_UNIT == 0)
+    return pdp10_volatile_halfword_v898 (ptr, unsignedp, value);
   addr = gen_reg_rtx (Pmode);
   emit_insn (gen_HRRZ (addr, ptr));
   mem = gen_rtx_MEM (SImode, addr);
