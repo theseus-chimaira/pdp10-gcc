@@ -85,6 +85,10 @@ static int sdiv_pow2_cheap, smod_pow2_cheap;
 #define TARGET_USE_DIVSI_FOR_CONST_UDIV(MODE, OP1) 0
 #endif
 
+#ifndef TARGET_EXPMED_ADD_COST_V598
+#define TARGET_EXPMED_ADD_COST_V598(COST) (COST)
+#endif
+
 /* Reduce conditional compilation elsewhere.  */
 #ifndef HAVE_insv
 #define HAVE_insv	0
@@ -129,7 +133,8 @@ init_expmed ()
   reg = gen_rtx_REG (word_mode, 10000);
 
   zero_cost = rtx_cost (const0_rtx, 0);
-  add_cost = rtx_cost (gen_rtx_PLUS (word_mode, reg, reg), SET);
+  add_cost = TARGET_EXPMED_ADD_COST_V598
+    (rtx_cost (gen_rtx_PLUS (word_mode, reg, reg), SET));
 
   shift_insn = emit_insn (gen_rtx_SET (VOIDmode, reg,
 				       gen_rtx_ASHIFT (word_mode, reg,

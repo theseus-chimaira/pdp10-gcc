@@ -1522,6 +1522,15 @@ do {								\
   case CONST_DOUBLE:							\
     return pdp10_const_double_costs ((RTX), (CODE), (OUTER_CODE));
 
+/* Arithmetic expansion synthesizes register operations, rather than
+   pricing an arbitrary RTL expression with independently materialized
+   operands.  A Type 166 word ADD needs one instruction and at most one
+   destination copy.  Use this conservative size price for expansion
+   without changing the costs used by loop and combine heuristics.  */
+#define TARGET_EXPMED_ADD_COST_V598(COST) \
+  ((optimize_size && TARGET_166 && !TARGET_EXTENDED) \
+   ? COSTS_N_INSNS (2) : (COST))
+
 /* Like CONST_COSTS but applies to nonconstant RTL expressions.  This
    can be used, for example, to indicate how costly a multiply
    instruction is.  In writing this macro, you can use the construct
