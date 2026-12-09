@@ -5148,6 +5148,105 @@ pdp10_indirect_packed_scalar (root, dynamic, byte_stride, pos, width, unsignedp,
         }
       return pdp10_packed_scalar_load (mem, pos, width, unsignedp);
     }
+  /* A named array with a word-addressed allocation and dynamic byte
+     strides needs no architectural byte pointer for physical slices.
+     Divide the combined byte coordinate into word and residual, then
+     retain the original one- or two-word volatile access contract. */
+  if (TARGET_166 && optimize && byte_stride == 1 && dynamic
+      && TREE_CODE (root) == VAR_DECL
+      && TREE_CODE (TREE_TYPE (root)) == ARRAY_TYPE
+      && (!DECL_RTL_SET_P (root) || GET_CODE (DECL_RTL (root)) == MEM)
+      && width <= BITS_PER_WORD
+      && !(width == BITS_PER_UNIT && pos % BITS_PER_UNIT == 0)
+      && (volatilep || pos % BITS_PER_UNIT != 0))
+    {
+      rtx delta = expand_expr (dynamic, NULL_RTX, Pmode, EXPAND_NORMAL);
+      rtx words = gen_reg_rtx (Pmode);
+      rtx rem = gen_reg_rtx (SImode);
+      /* Even byte strides leave at most two physical bit positions.
+         The existing tree alignment proof excludes all other residues.
+         Keep the array coordinate independent of the constant field
+         offset, so CSE can share it across neighboring accesses. */
+      if (highest_pow2_factor (dynamic) >= 2)
+        {
+          HOST_WIDE_INT low = pos;
+          rtx upper = gen_label_rtx (), done = gen_label_rtx ();
+          rtx result = value ? force_reg (SImode, value)
+                             : gen_reg_rtx (SImode);
+          delta = force_reg (Pmode, delta);
+          emit_insn (gen_ashrsi3 (words, delta, GEN_INT (2)));
+          mem = pdp10_native_record_mem (root, NULL_TREE, volatilep);
+          /* Do not materialize a sum already legal as an effective
+             address.  Let memory_address choose its canonical form. */
+          addr = gen_rtx_PLUS (Pmode, XEXP (mem, 0), words);
+          mem = gen_rtx_MEM (SImode, memory_address (SImode, addr));
+          MEM_VOLATILE_P (mem) = volatilep;
+          set_mem_align (mem, BITS_PER_WORD);
+          if (optimize_size && low % BITS_PER_WORD + width <= 18)
+            {
+              rtx word = pdp10_slice_word (mem, low / BITS_PER_WORD);
+              if (value)
+                emit_insn (gen_pdp10_even_field_store_v793
+                           (word, result, delta, GEN_INT (width),
+                            GEN_INT (low % BITS_PER_WORD)));
+              else
+                {
+                  emit_insn (gen_pdp10_even_field_load_v793
+                             (result, word, delta, GEN_INT (width),
+                              GEN_INT (low % BITS_PER_WORD)));
+                  if (!unsignedp)
+                    {
+                      rtx extended = gen_reg_rtx (SImode);
+                      if (width == 18)
+                        emit_insn (gen_extendhisi2
+                                   (extended, gen_lowpart (HImode, result)));
+                      else
+                        emit_insn (gen_sign_extendsi
+                                   (extended, result,
+                                    GEN_INT (BITS_PER_WORD - width)));
+                      result = extended;
+                    }
+                }
+              return result;
+            }
+          emit_insn (gen_andsi3 (rem, delta, GEN_INT (2)));
+          emit_cmp_and_jump_insns (rem, const0_rtx, NE, NULL_RTX,
+                                   SImode, 0, upper);
+          if (value)
+            pdp10_packed_scalar_store (mem, low, width, result);
+          else
+            emit_move_insn (result, pdp10_packed_scalar_load
+                                     (mem, low, width, unsignedp));
+          emit_jump_insn (gen_jump (done));
+          emit_barrier ();
+          emit_label (upper);
+          if (value)
+            pdp10_packed_scalar_store (mem, low + 18, width, result);
+          else
+            emit_move_insn (result, pdp10_packed_scalar_load
+                                     (mem, low + 18, width, unsignedp));
+          emit_label (done);
+          return result;
+        }
+      delta = force_reg (Pmode, force_operand
+                 (plus_constant (delta, (pos % BITS_PER_WORD) / BITS_PER_UNIT), NULL_RTX));
+      emit_insn (gen_ashrsi3 (words, delta, GEN_INT (2)));
+      mem = pdp10_native_record_mem (root, NULL_TREE, volatilep);
+      addr = gen_rtx_PLUS (Pmode,
+                 plus_constant (XEXP (mem, 0), pos / BITS_PER_WORD), words);
+      mem = gen_rtx_MEM (SImode, memory_address (SImode, addr));
+      MEM_VOLATILE_P (mem) = volatilep;
+      set_mem_align (mem, BITS_PER_WORD);
+      emit_insn (gen_andsi3 (rem, delta, GEN_INT (3)));
+      bit = gen_reg_rtx (SImode);
+      /* The residual is 0..3.  A full signed multiply and its
+         two-word canonicalization are unnecessary for 9 * residual. */
+      emit_insn (gen_ashlsi3 (bit, rem, GEN_INT (3)));
+      emit_insn (gen_iorsi3 (bit, bit, rem));
+      if (pos % BITS_PER_UNIT)
+        emit_insn (gen_addsi3 (bit, bit, GEN_INT (pos % BITS_PER_UNIT)));
+      return pdp10_physical_scalar (mem, bit, width, unsignedp, value);
+    }
   if (TREE_CODE (root) == INDIRECT_REF)
     ptr = expand_expr (TREE_OPERAND (root, 0),
                        NULL_RTX, Pmode, EXPAND_NORMAL);

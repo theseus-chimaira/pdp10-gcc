@@ -512,6 +512,7 @@
 				;   Operand 1 is the raw high word.
    (UNSPEC_GLOBAL_RELOC 23)     ; Symbol, selector, signed word displacement.
    (UNSPEC_POINTER_INTEGER 24) ; Materialized pointer representation.
+   (UNSPEC_EVEN_FIELD_V793 26)
    (UNSPEC_NATIVE_BYTE 25)]) ; Known architectural byte access.
 
 (define_constants
@@ -1531,6 +1532,58 @@
   "@
    hrlz %0,%1
    hrlzm %1,%0")
+
+;; Two proven field positions in the same physical word.  Mutually
+;; exclusive skips execute exactly one LDB/DPB.  The load destination
+;; cannot overlap the tested register or the effective address.
+(define_insn "pdp10_even_field_load_v793"
+  [(set (match_operand:SI 0 "register_operand" "=&r")
+        (unspec:SI [(match_operand:SI 1 "pdp10_maybe_volatile_memory_operand" "m")
+                    (match_operand:SI 2 "register_operand" "r")
+                    (match_operand:SI 3 "const_int_operand" "i")
+                    (match_operand:SI 4 "const_int_operand" "i")]
+                   UNSPEC_EVEN_FIELD_V793))]
+  "TARGET_166 && optimize_size && INTVAL (operands[3]) > 0
+   && INTVAL (operands[4]) >= 0
+   && INTVAL (operands[3]) + INTVAL (operands[4]) <= 18"
+  {
+    char buf[96];
+    int n = INTVAL (operands[3]);
+    int p = INTVAL (operands[4]) + n - 1;
+    output_asm_insn ("trnn %2,2", operands);
+    sprintf (buf, "ldb %%0,[POINT %d,%%W1,%d]", n, p);
+    output_asm_insn (buf, operands);
+    output_asm_insn ("trne %2,2", operands);
+    sprintf (buf, "ldb %%0,[POINT %d,%%W1,%d]", n, p + 18);
+    output_asm_insn (buf, operands);
+    return "";
+  }
+  [(set_attr "length" "4")])
+
+(define_insn "pdp10_even_field_store_v793"
+  [(set (match_operand:SI 0 "pdp10_maybe_volatile_memory_operand" "+m")
+        (unspec:SI [(match_dup 0)
+                    (match_operand:SI 1 "register_operand" "r")
+                    (match_operand:SI 2 "register_operand" "r")
+                    (match_operand:SI 3 "const_int_operand" "i")
+                    (match_operand:SI 4 "const_int_operand" "i")]
+                   UNSPEC_EVEN_FIELD_V793))]
+  "TARGET_166 && optimize_size && INTVAL (operands[3]) > 0
+   && INTVAL (operands[4]) >= 0
+   && INTVAL (operands[3]) + INTVAL (operands[4]) <= 18"
+  {
+    char buf[96];
+    int n = INTVAL (operands[3]);
+    int p = INTVAL (operands[4]) + n - 1;
+    output_asm_insn ("trnn %2,2", operands);
+    sprintf (buf, "dpb %%1,[POINT %d,%%W0,%d]", n, p);
+    output_asm_insn (buf, operands);
+    output_asm_insn ("trne %2,2", operands);
+    sprintf (buf, "dpb %%1,[POINT %d,%%W0,%d]", n, p + 18);
+    output_asm_insn (buf, operands);
+    return "";
+  }
+  [(set_attr "length" "4")])
 
 (define_insn "native9_load"
   [(set (match_operand:SI 0 "register_operand" "=r")
