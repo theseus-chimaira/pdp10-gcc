@@ -16264,6 +16264,23 @@ pdp10_local_pointer_lh_v613 (rtx value, unsigned int *lh)
   return 0;
 }
 
+/* Recover a fixed physical origin from a proven local native byte
+   pointer.  A pointer type alone cannot establish the selector. */
+int
+pdp10_known_byte_origin_v833 (rtx ptr)
+{
+  unsigned int lh, pos;
+  if (!TARGET_166 || TARGET_EXTENDED || !optimize
+      || !pdp10_local_pointer_lh_v613 (ptr, &lh))
+    return -1;
+  pos = lh >> 12;
+  if ((lh & 077) != 0 || ((lh >> 6) & 077) != BITS_PER_UNIT
+      || pos > BITS_PER_WORD - BITS_PER_UNIT
+      || pos % BITS_PER_UNIT)
+    return -1;
+  return BITS_PER_WORD - BITS_PER_UNIT - pos;
+}
+
 /* A residual advance cannot carry out of Y if its entire bounded run
    fits in the original word.  This holds even at Y=0777777.  Never drop
    the carrier merely because a pointer's source-language type is known. */

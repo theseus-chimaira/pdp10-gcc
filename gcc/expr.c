@@ -5264,6 +5264,27 @@ pdp10_indirect_packed_scalar (root, dynamic, byte_stride, pos, width, unsignedp,
     ptr = pdp10_convert_ptr (NULL_TREE, ptr, NULL_RTX, BITS_PER_WORD,
                              BITS_PER_UNIT, 1);
   ptr = force_reg (Pmode, ptr);
+  /* A constant field offset from a proven native byte origin has a
+     fixed physical position.  Reuse the constant slice implementation
+     instead of reconstructing and then decoding another byte pointer. */
+  if (!dynamic && width > BITS_PER_UNIT && width <= BITS_PER_WORD)
+    {
+      int origin = pdp10_known_byte_origin_v833 (ptr);
+      if (origin >= 0)
+        {
+          addr = gen_reg_rtx (Pmode);
+          emit_insn (gen_andsi3 (addr, ptr, GEN_INT (0777777)));
+          mem = gen_rtx_MEM (SImode, memory_address (SImode, addr));
+          MEM_VOLATILE_P (mem) = volatilep;
+          set_mem_align (mem, BITS_PER_WORD);
+          if (value)
+            {
+              pdp10_packed_scalar_store (mem, pos + origin, width, value);
+              return value;
+            }
+          return pdp10_packed_scalar_load (mem, pos + origin, width, unsignedp);
+        }
+    }
   if (dynamic)
     {
       rtx delta = expand_expr (dynamic, NULL_RTX, Pmode, EXPAND_NORMAL);
