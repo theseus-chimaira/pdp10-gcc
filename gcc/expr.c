@@ -5190,8 +5190,12 @@ pdp10_indirect_packed_scalar (root, dynamic, byte_stride, pos, width, unsignedp,
      Divide the combined byte coordinate into word and residual, then
      retain the original one- or two-word volatile access contract. */
   if (TARGET_166 && optimize && dynamic
-      && ((byte_stride == 3
-           && (TREE_CODE (root) == PARM_DECL || TREE_CODE (root) == VAR_DECL))
+      && ((byte_stride == 1 && TREE_CODE (root) == INDIRECT_REF
+           && pdp10_bytesize (TREE_TYPE (root)) == BITS_PER_WORD
+           && pdp10_integer_record_v872 (TREE_TYPE (root))
+           && width == BITS_PER_WORD && highest_pow2_factor (dynamic) >= 2)
+          || (byte_stride == 3
+              && (TREE_CODE (root) == PARM_DECL || TREE_CODE (root) == VAR_DECL))
           || (byte_stride == 1 && TREE_CODE (root) == VAR_DECL
               && TREE_CODE (TREE_TYPE (root)) == ARRAY_TYPE
               && (!DECL_RTL_SET_P (root) || GET_CODE (DECL_RTL (root)) == MEM)
@@ -5199,9 +5203,21 @@ pdp10_indirect_packed_scalar (root, dynamic, byte_stride, pos, width, unsignedp,
               && !(width == BITS_PER_UNIT && pos % BITS_PER_UNIT == 0)
               && (volatilep || pos % BITS_PER_UNIT != 0))))
     {
-      rtx delta = expand_expr (dynamic, NULL_RTX, Pmode, EXPAND_NORMAL);
+      rtx delta, base_mem = NULL_RTX;
       rtx words = gen_reg_rtx (Pmode);
       rtx rem = gen_reg_rtx (SImode);
+      /* Preserve the evaluation order of the original indirect path.
+         A word-addressed root needs no architectural byte selector. */
+      if (TREE_CODE (root) == INDIRECT_REF)
+        {
+          addr = expand_expr (TREE_OPERAND (root, 0), NULL_RTX,
+                              Pmode, EXPAND_NORMAL);
+          addr = force_reg (Pmode, addr);
+          base_mem = gen_rtx_MEM (SImode, memory_address (SImode, addr));
+          MEM_VOLATILE_P (base_mem) = volatilep;
+          set_mem_align (base_mem, BITS_PER_WORD);
+        }
+      delta = expand_expr (dynamic, NULL_RTX, Pmode, EXPAND_NORMAL);
       /* Even byte strides leave at most two physical bit positions.
          The existing tree alignment proof excludes all other residues.
          Keep the array coordinate independent of the constant field
@@ -5214,7 +5230,8 @@ pdp10_indirect_packed_scalar (root, dynamic, byte_stride, pos, width, unsignedp,
                              : gen_reg_rtx (SImode);
           delta = force_reg (Pmode, delta);
           emit_insn (gen_ashrsi3 (words, delta, GEN_INT (2)));
-          mem = pdp10_native_record_mem (root, NULL_TREE, volatilep);
+          mem = base_mem ? base_mem
+                         : pdp10_native_record_mem (root, NULL_TREE, volatilep);
           /* Do not materialize a sum already legal as an effective
              address.  Let memory_address choose its canonical form. */
           addr = gen_rtx_PLUS (Pmode, XEXP (mem, 0), words);
