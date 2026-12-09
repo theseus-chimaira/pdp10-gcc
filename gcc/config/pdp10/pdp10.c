@@ -16226,6 +16226,16 @@ pdp10_local_pointer_lh_v613 (rtx value, unsigned int *lh)
           value = XEXP (value, 0);
           continue;
         }
+      /* A low-half mask establishes zero in every selector bit,
+         regardless of the previous value.  Later constant ORs have
+         already been accumulated in mask. */
+      if (GET_CODE (value) == AND
+          && pdp10_extract_word36_constant (XEXP (value, 1), &word)
+          && (word >> 18) == 0)
+        {
+          *lh = mask;
+          return 1;
+        }
       if (!REG_P (value) || GET_MODE (value) != Pmode
           || REGNO (value) < FIRST_PSEUDO_REGISTER)
         return 0;
