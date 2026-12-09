@@ -4254,7 +4254,21 @@ pdp10_packed_decl_ref (exp, pos, width, dynamic, byte_stride)
       tree base_type = TREE_TYPE (t);
       while (TREE_CODE (base_type) == ARRAY_TYPE)
         base_type = TREE_TYPE (base_type);
-      if (!pdp10_continuous_record_p (base_type))
+      /* A named array's allocation starts at a physical word (the
+         target DATA_ALIGNMENT and LOCAL_ALIGNMENT guarantee this).
+         Whole-word strides then preserve that origin even when the
+         record type itself has a continuous byte-pointer ABI.  Do not
+         infer the same origin for indirect or register-held objects. */
+      if (TARGET_166 && optimize && word_stride
+          && TREE_CODE (t) == VAR_DECL
+          && TREE_CODE (TREE_TYPE (t)) == ARRAY_TYPE
+          && (!DECL_RTL_SET_P (t) || GET_CODE (DECL_RTL (t)) == MEM)
+          && pdp10_continuous_record_p (base_type))
+        {
+          *dynamic = word_delta;
+          *byte_stride = 2;
+        }
+      else if (!pdp10_continuous_record_p (base_type))
         {
           /* All admitted pairs use physical word coordinates.
              The byte stride is independent of the value's mode. */
@@ -5102,7 +5116,8 @@ pdp10_indirect_packed_scalar (root, dynamic, byte_stride, pos, width, unsignedp,
      position.  The coordinate walker supplies any variable
      displacement in words, not bytes.  Evaluate an indirect root
      once and use physical word slices, rather than ADJBP. */
-  if (!byte_stride && pdp10_bytesize (TREE_TYPE (root)) == BITS_PER_WORD
+  if ((byte_stride == 2
+       || (!byte_stride && pdp10_bytesize (TREE_TYPE (root)) == BITS_PER_WORD))
       && (TREE_CODE (root) == INDIRECT_REF
           || (dynamic && (TREE_CODE (root) == VAR_DECL
                           || TREE_CODE (root) == PARM_DECL))))
