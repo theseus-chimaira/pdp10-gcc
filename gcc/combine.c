@@ -1913,7 +1913,18 @@ try_combine (i3, i2, i1, new_direct_jump_p)
      But only do this if -fexpensive-optimizations since it slows things down
      and doesn't usually win.  */
 
-  if (flag_expensive_optimizations)
+  if (flag_expensive_optimizations
+#ifdef __PDP10_H__
+      /* A narrow left shift may require an extra halfword-clearing
+         instruction.  Expose the generic simplification before merging
+         it with a consumer that only needs the low bits.  Keep the
+         normal combine legality checks; do not enable other expensive
+         transformations.  */
+      || (optimize_size && TARGET_166
+          && GET_CODE (i1 ? i1src : i2src) == ASHIFT
+          && GET_MODE (i1 ? i1src : i2src) == HImode)
+#endif
+      )
     {
       /* Pass pc_rtx so no substitutions are done, just simplifications.
 	 The cases that we are interested in here do not involve the few
