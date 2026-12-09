@@ -4129,6 +4129,27 @@ pdp10_slice_word (mem, word)
    end's field positions and array strides.  Keep variable byte strides
    separate from constant bit positions.  Ordinary scalar byte arrays
    retain their native machine-byte layout. */
+/* Keep the compact two-position scalar coordinate path homogeneous.
+   Arrays and records of native single-word integers share it across
+   all neighboring fields.  Do not mix it with floating, pair, union
+   or pointer-specific representations in one aggregate. */
+static int
+pdp10_integer_record_v872 (tree type)
+{
+  tree field;
+  if (TREE_CODE (type) == ARRAY_TYPE)
+    return pdp10_integer_record_v872 (TREE_TYPE (type));
+  if (TREE_CODE (type) == RECORD_TYPE)
+    {
+      for (field = TYPE_FIELDS (type); field; field = TREE_CHAIN (field))
+        if (TREE_CODE (field) == FIELD_DECL
+            && !pdp10_integer_record_v872 (TREE_TYPE (field)))
+          return 0;
+      return 1;
+    }
+  return INTEGRAL_TYPE_P (type) && TYPE_PRECISION (type) <= BITS_PER_WORD;
+}
+
 static tree
 pdp10_packed_decl_ref (exp, pos, width, dynamic, byte_stride)
      tree exp;
@@ -4254,6 +4275,22 @@ pdp10_packed_decl_ref (exp, pos, width, dynamic, byte_stride)
       tree base_type = TREE_TYPE (t);
       while (TREE_CODE (base_type) == ARRAY_TYPE)
         base_type = TREE_TYPE (base_type);
+      /* A single record allocation or incoming aggregate memory home
+         starts at a physical word.  For an integer-only record with an
+         even byte stride, retain the shared two-position coordinates. */
+      if (TARGET_166 && optimize && !word_stride
+          && TREE_CODE (TREE_TYPE (t)) == RECORD_TYPE
+          && pdp10_integer_record_v872 (TREE_TYPE (t))
+          && ((TREE_CODE (t) == PARM_DECL && DECL_RTL_SET_P (t)
+               && GET_CODE (DECL_RTL (t)) == MEM)
+              || (TREE_CODE (t) == VAR_DECL
+                  && (!DECL_RTL_SET_P (t) || GET_CODE (DECL_RTL (t)) == MEM)))
+          && INTEGRAL_TYPE_P (type) && *width <= BITS_PER_WORD
+          && highest_pow2_factor (*dynamic) >= 2)
+        {
+          *byte_stride = 3;
+          return t;
+        }
       /* A named array's allocation starts at a physical word (the
          target DATA_ALIGNMENT and LOCAL_ALIGNMENT guarantee this).
          Whole-word strides then preserve that origin even when the
@@ -5152,13 +5189,15 @@ pdp10_indirect_packed_scalar (root, dynamic, byte_stride, pos, width, unsignedp,
      strides needs no architectural byte pointer for physical slices.
      Divide the combined byte coordinate into word and residual, then
      retain the original one- or two-word volatile access contract. */
-  if (TARGET_166 && optimize && byte_stride == 1 && dynamic
-      && TREE_CODE (root) == VAR_DECL
-      && TREE_CODE (TREE_TYPE (root)) == ARRAY_TYPE
-      && (!DECL_RTL_SET_P (root) || GET_CODE (DECL_RTL (root)) == MEM)
-      && width <= BITS_PER_WORD
-      && !(width == BITS_PER_UNIT && pos % BITS_PER_UNIT == 0)
-      && (volatilep || pos % BITS_PER_UNIT != 0))
+  if (TARGET_166 && optimize && dynamic
+      && ((byte_stride == 3
+           && (TREE_CODE (root) == PARM_DECL || TREE_CODE (root) == VAR_DECL))
+          || (byte_stride == 1 && TREE_CODE (root) == VAR_DECL
+              && TREE_CODE (TREE_TYPE (root)) == ARRAY_TYPE
+              && (!DECL_RTL_SET_P (root) || GET_CODE (DECL_RTL (root)) == MEM)
+              && width <= BITS_PER_WORD
+              && !(width == BITS_PER_UNIT && pos % BITS_PER_UNIT == 0)
+              && (volatilep || pos % BITS_PER_UNIT != 0))))
     {
       rtx delta = expand_expr (dynamic, NULL_RTX, Pmode, EXPAND_NORMAL);
       rtx words = gen_reg_rtx (Pmode);
