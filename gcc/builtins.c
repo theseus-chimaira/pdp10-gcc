@@ -42,6 +42,7 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 #include "tm_p.h"
 #include "target.h"
 
+
 #define CALLED_AS_BUILT_IN(NODE) \
    (!strncmp (IDENTIFIER_POINTER (DECL_NAME (NODE)), "__builtin_", 10))
 
@@ -1261,6 +1262,86 @@ static enum machine_mode apply_result_mode[FIRST_PSEUDO_REGISTER];
    used for calling a function.  */
 static int apply_args_reg_offset[FIRST_PSEUDO_REGISTER];
 
+/* The generic apply layout is measured in C storage units.  PDP-10
+   addresses, unlike layout sizes, are measured in physical words.  */
+static rtx
+apply_block_address_v393 (rtx block, enum machine_mode mode, int offset)
+{
+#ifdef __PDP10_H__
+  if (offset % UNITS_PER_WORD != 0)
+    abort ();
+  return adjust_automodify_address (block, mode,
+             plus_constant (XEXP (block, 0), offset / UNITS_PER_WORD),
+             offset);
+#else
+  return adjust_address (block, mode, offset);
+#endif
+}
+
+#ifdef __PDP10_H__
+/* Copy complete argument slots, in increasing physical address order.
+   INCOMING points one word above the highest incoming stack argument.  The
+   outgoing block must end at SP, immediately below the next return PC.
+   General alloca alignment slack is not appropriate for this block. */
+static void
+pdp10_apply_stack_v393 (rtx incoming, rtx bytes)
+{
+  rtx words, from, to, end, loop, done, value;
+
+  if (GET_CODE (bytes) == CONST_INT && INTVAL (bytes) == 0)
+    return;
+
+  if (GET_CODE (bytes) == CONST_INT)
+    {
+      HOST_WIDE_INT n = (INTVAL (bytes) + UNITS_PER_WORD - 1)
+                        / UNITS_PER_WORD;
+      words = GEN_INT (n);
+      bytes = GEN_INT (n * UNITS_PER_WORD);
+    }
+  else
+    {
+      words = expand_divmod (0, CEIL_DIV_EXPR, Pmode, bytes,
+                            GEN_INT (UNITS_PER_WORD), NULL_RTX, 1);
+      bytes = expand_mult (Pmode, words, GEN_INT (UNITS_PER_WORD),
+                           NULL_RTX, 1);
+    }
+
+  current_function_calls_alloca = 1;
+  to = gen_reg_rtx (Pmode);
+  emit_insn (gen_allocate_stack (to, bytes));
+  from = expand_simple_binop (Pmode, MINUS,
+              incoming,
+              words, NULL_RTX, 1, OPTAB_LIB_WIDEN);
+
+  if (GET_CODE (words) == CONST_INT)
+    {
+      rtx dst = gen_rtx_MEM (BLKmode, to);
+      rtx src = gen_rtx_MEM (BLKmode, from);
+      set_mem_align (dst, PARM_BOUNDARY);
+      set_mem_align (src, PARM_BOUNDARY);
+      emit_block_move (dst, src, bytes);
+      return;
+    }
+
+  /* Variable length: a zero count must not transfer a word.  Reuse
+     ordinary word loads/stores; no packed-byte pointer conversion. */
+  end = expand_simple_binop (Pmode, PLUS, to, words, NULL_RTX,
+                             1, OPTAB_LIB_WIDEN);
+  from = copy_to_mode_reg (Pmode, from);
+  to = copy_to_mode_reg (Pmode, to);
+  loop = gen_label_rtx ();
+  done = gen_label_rtx ();
+  emit_cmp_and_jump_insns (to, end, EQ, NULL_RTX, Pmode, 1, done);
+  emit_label (loop);
+  value = copy_to_mode_reg (word_mode, gen_rtx_MEM (word_mode, from));
+  emit_move_insn (gen_rtx_MEM (word_mode, to), value);
+  emit_move_insn (from, force_operand (plus_constant (from, 1), NULL_RTX));
+  emit_move_insn (to, force_operand (plus_constant (to, 1), NULL_RTX));
+  emit_cmp_and_jump_insns (to, end, NE, NULL_RTX, Pmode, 1, loop);
+  emit_label (done);
+}
+#endif
+
 /* Return the offset of register REGNO into the block returned by
    __builtin_apply_args.  This is not declared static, since it is
    needed in objc-act.c.  */
@@ -1369,6 +1450,20 @@ apply_result_size ()
   int align, regno;
   enum machine_mode mode;
 
+#ifdef __PDP10_H__
+  /* Untyped calls may return an aggregate of up to pdp10_retregs
+     words. Save each physical accumulator separately: a DImode
+     move is not a general raw representation for floating, packed,
+     or native71-independent aggregate words. */
+  if (size < 0)
+    {
+      size = pdp10_retregs * UNITS_PER_WORD;
+      for (regno = 0; regno < FIRST_PSEUDO_REGISTER; ++regno)
+        apply_result_mode[regno] = (regno >= 1 && regno <= pdp10_retregs
+                                   ? word_mode : VOIDmode);
+    }
+  return size;
+#else
   /* The values computed by this function never change.  */
   if (size < 0)
     {
@@ -1431,6 +1526,7 @@ apply_result_size ()
 #endif
     }
   return size;
+#endif
 }
 
 #if defined (HAVE_untyped_call) || defined (HAVE_untyped_return)
@@ -1456,7 +1552,7 @@ result_vector (savep, result)
 	if (size % align != 0)
 	  size = CEIL (size, align) * align;
 	reg = gen_rtx_REG (mode, savep ? regno : INCOMING_REGNO (regno));
-	mem = adjust_address (result, mode, size);
+	mem = apply_block_address_v393 (result, mode, size);
 	savevec[nelts++] = (savep
 			    ? gen_rtx_SET (VOIDmode, mem, reg)
 			    : gen_rtx_SET (VOIDmode, reg, mem));
@@ -1497,20 +1593,34 @@ expand_builtin_apply_args_1 ()
 
 	tem = gen_rtx_REG (mode, INCOMING_REGNO (regno));
 
-	emit_move_insn (adjust_address (registers, mode, size), tem);
+	emit_move_insn (apply_block_address_v393 (registers, mode, size), tem);
 	size += GET_MODE_SIZE (mode);
       }
 
   /* Save the arg pointer to the block.  */
-  emit_move_insn (adjust_address (registers, Pmode, 0),
+#ifdef __PDP10_H__
+  /* FIRST_PARM_OFFSET already accounts for legacy varargs homes, but
+     not the home of a register/stack-split named argument.  Recover
+     the original caller boundary, before the return PC was relocated. */
+  {
+    int homes = current_function_pretend_args_size / UNITS_PER_WORD;
+    if (current_function_varargs && current_function_args_info < pdp10_regparm)
+      homes -= pdp10_regparm - current_function_args_info;
+    emit_move_insn (apply_block_address_v393 (registers, Pmode, 0),
+                    copy_addr_to_reg (plus_constant
+                                      (virtual_incoming_args_rtx, -homes)));
+  }
+#else
+  emit_move_insn (apply_block_address_v393 (registers, Pmode, 0),
 		  copy_to_reg (virtual_incoming_args_rtx));
+#endif
   size = GET_MODE_SIZE (Pmode);
 
   /* Save the structure value address unless this is passed as an
      "invisible" first argument.  */
   if (struct_value_incoming_rtx)
     {
-      emit_move_insn (adjust_address (registers, Pmode, size),
+      emit_move_insn (apply_block_address_v393 (registers, Pmode, size),
 		      copy_to_reg (struct_value_incoming_rtx));
       size += GET_MODE_SIZE (Pmode);
     }
@@ -1582,7 +1692,7 @@ expand_builtin_apply (function, arguments, argsize)
   /* Fetch the arg pointer from the ARGUMENTS block.  */
   incoming_args = gen_reg_rtx (Pmode);
   emit_move_insn (incoming_args, gen_rtx_MEM (Pmode, arguments));
-#ifndef STACK_GROWS_DOWNWARD
+#if !defined (STACK_GROWS_DOWNWARD) && !defined (__PDP10_H__)
   incoming_args = expand_simple_binop (Pmode, MINUS, incoming_args, argsize,
 				       incoming_args, 0, OPTAB_LIB_WIDEN);
 #endif
@@ -1596,6 +1706,12 @@ expand_builtin_apply (function, arguments, argsize)
   do_pending_stack_adjust ();
   NO_DEFER_POP;
 
+#ifdef __PDP10_H__
+  /* An effective-address copy of SP discards the pushdown counter.
+     The representation-preserving move retains the complete word. */
+  emit_stack_save (SAVE_BLOCK, &old_stack_level, NULL_RTX);
+  pdp10_apply_stack_v393 (incoming_args, argsize);
+#else
   /* Save the stack with nonlocal if available */
 #ifdef HAVE_save_stack_nonlocal
   if (HAVE_save_stack_nonlocal)
@@ -1616,6 +1732,8 @@ expand_builtin_apply (function, arguments, argsize)
   set_mem_align (src, PARM_BOUNDARY);
   emit_block_move (dest, src, argsize);
 
+#endif
+
   /* Refer to the argument block.  */
   apply_args_size ();
   arguments = gen_rtx_MEM (BLKmode, arguments);
@@ -1635,7 +1753,7 @@ expand_builtin_apply (function, arguments, argsize)
 	if (size % align != 0)
 	  size = CEIL (size, align) * align;
 	reg = gen_rtx_REG (mode, regno);
-	emit_move_insn (reg, adjust_address (arguments, mode, size));
+	emit_move_insn (reg, apply_block_address_v393 (arguments, mode, size));
 	use_reg (&call_fusage, reg);
 	size += GET_MODE_SIZE (mode);
       }
@@ -1646,7 +1764,7 @@ expand_builtin_apply (function, arguments, argsize)
   if (struct_value_rtx)
     {
       rtx value = gen_reg_rtx (Pmode);
-      emit_move_insn (value, adjust_address (arguments, Pmode, size));
+      emit_move_insn (value, apply_block_address_v393 (arguments, Pmode, size));
       emit_move_insn (struct_value_rtx, value);
       if (GET_CODE (struct_value_rtx) == REG)
 	  use_reg (&call_fusage, struct_value_rtx);
@@ -1690,7 +1808,7 @@ expand_builtin_apply (function, arguments, argsize)
 				      gen_rtx_MEM (FUNCTION_MODE, function),
 				      const0_rtx, NULL_RTX, const0_rtx));
 
-      emit_move_insn (adjust_address (result, GET_MODE (valreg), 0), valreg);
+      emit_move_insn (apply_block_address_v393 (result, GET_MODE (valreg), 0), valreg);
     }
   else
 #endif
@@ -1753,6 +1871,41 @@ expand_builtin_return (result)
   apply_result_size ();
   result = gen_rtx_MEM (BLKmode, result);
 
+#ifdef __PDP10_H__
+  if (current_function_return_rtx
+      && REG_P (current_function_return_rtx)
+      && !current_function_returns_struct
+      && !current_function_returns_pcc_struct)
+    {
+      enum machine_mode m = GET_MODE (current_function_return_rtx);
+      rtx val;
+      if (m == BLKmode)
+        {
+          tree type = TREE_TYPE (DECL_RESULT (current_function_decl));
+          HOST_WIDE_INT bytes = int_size_in_bytes (type);
+          for (m = GET_CLASS_NARROWEST_MODE (MODE_INT); m != VOIDmode;
+               m = GET_MODE_WIDER_MODE (m))
+            if (GET_MODE_SIZE (m) >= bytes)
+              break;
+          if (m == VOIDmode || bytes < 0)
+            abort ();
+          PUT_MODE (current_function_return_rtx, m);
+        }
+      if (GET_MODE_SIZE (m) < UNITS_PER_WORD)
+        {
+          val = copy_to_mode_reg (word_mode,
+                  apply_block_address_v393 (result, word_mode, 0));
+          val = convert_modes (m, word_mode, val,
+                    TREE_UNSIGNED (TREE_TYPE (DECL_RESULT
+                                               (current_function_decl))));
+        }
+      else
+        val = copy_to_mode_reg (m, apply_block_address_v393 (result, m, 0));
+      expand_value_return (val);
+      return;
+    }
+#endif
+
 #ifdef HAVE_untyped_return
   if (HAVE_untyped_return)
     {
@@ -1771,7 +1924,7 @@ expand_builtin_return (result)
 	if (size % align != 0)
 	  size = CEIL (size, align) * align;
 	reg = gen_rtx_REG (mode, INCOMING_REGNO (regno));
-	emit_move_insn (reg, adjust_address (result, mode, size));
+	emit_move_insn (reg, apply_block_address_v393 (result, mode, size));
 
 	push_to_sequence (call_fusage);
 	emit_insn (gen_rtx_USE (VOIDmode, reg));

@@ -342,6 +342,22 @@ pdp10_split_integer_double (x, word0p, word1p)
   *word1p = word1 & WORD_MASK;
 }
 
+/* Pack two physical words into the host RTL constant representation.
+   Sign extension belongs to the high physical word, independent of
+   whether the source expression has an unsigned C type. */
+static rtx
+pdp10_make_integer_double (unsigned HOST_WIDE_INT hi,
+                          unsigned HOST_WIDE_INT lo)
+{
+  unsigned HOST_WIDE_INT bits = (hi << 36) | lo;
+  HOST_WIDE_INT upper = (HOST_WIDE_INT) (hi >> (HOST_BITS_PER_WIDE_INT - 36));
+
+  if (hi & SIGN_BIT)
+    upper |= ~(((unsigned HOST_WIDE_INT) 1
+                << (72 - HOST_BITS_PER_WIDE_INT)) - 1);
+  return immed_double_const ((HOST_WIDE_INT) bits, upper, DImode);
+}
+
 /* Negate a normalized DImode integer constant modulo 2^71.  RTL stores
    the two physical words, so generic 72-bit negation would propagate
    the redundant low-word sign into the high payload.  */
@@ -349,19 +365,82 @@ rtx
 pdp10_negate_wide_constant (x)
      rtx x;
 {
-  unsigned HOST_WIDE_INT hi, lo, bits;
-  HOST_WIDE_INT upper;
+  unsigned HOST_WIDE_INT hi, lo;
 
   pdp10_split_integer_double (x, &hi, &lo);
   lo &= SIGN_BIT - 1;
   hi = (0 - hi - (lo != 0)) & WORD_MASK;
   lo = ((0 - lo) & (SIGN_BIT - 1)) | (hi & SIGN_BIT);
-  bits = (hi << 36) | lo;
-  upper = (HOST_WIDE_INT) (hi >> (HOST_BITS_PER_WIDE_INT - 36));
-  if (hi & SIGN_BIT)
-    upper |= ~(((unsigned HOST_WIDE_INT) 1
-                << (72 - HOST_BITS_PER_WIDE_INT)) - 1);
-  return immed_double_const ((HOST_WIDE_INT) bits, upper, DImode);
+  return pdp10_make_integer_double (hi, lo);
+}
+
+/* Split a coefficient of a DImode expression into logical target limbs.
+   The low limb has 35 payload bits in native mode and 36 in raw mode.
+   Keep the coefficient as two words rather than interpreting a logical
+   shift by HOST_BITS_PER_WIDE_INT-1 as a negative host integer. */
+static rtx
+pdp10_wide_coefficient (rtx x, unsigned HOST_WIDE_INT *hi,
+                       unsigned HOST_WIDE_INT *lo, int *had_mult)
+{
+  int low_bits = TARGET_71BIT ? 35 : 36;
+  unsigned HOST_WIDE_INT low_mask = TARGET_71BIT ? SIGN_BIT - 1 : WORD_MASK;
+
+  *hi = 0;
+  *lo = 1;
+  if (GET_CODE (x) == NEG)
+    {
+      *hi = WORD_MASK;
+      *lo = low_mask;
+      return XEXP (x, 0);
+    }
+  if (GET_CODE (x) == MULT
+      && (GET_CODE (XEXP (x, 1)) == CONST_INT
+          || (GET_CODE (XEXP (x, 1)) == CONST_DOUBLE
+              && GET_MODE (XEXP (x, 1)) == VOIDmode)))
+    {
+      pdp10_split_integer_double (XEXP (x, 1), hi, lo);
+      *lo &= low_mask;
+      *had_mult = 1;
+      return XEXP (x, 0);
+    }
+  if (GET_CODE (x) == ASHIFT && GET_CODE (XEXP (x, 1)) == CONST_INT)
+    {
+      HOST_WIDE_INT count = INTVAL (XEXP (x, 1));
+      if (count >= 0 && count < 36 + low_bits)
+        {
+          if (count >= low_bits)
+            {
+              *hi = (unsigned HOST_WIDE_INT) 1 << (count - low_bits);
+              *lo = 0;
+            }
+          else
+            *lo = (unsigned HOST_WIDE_INT) 1 << count;
+          return XEXP (x, 0);
+        }
+    }
+  return x;
+}
+
+/* Return the exact modular coefficient of two equal-base wide terms.
+   Leave the existing cost/shape decision to simplify-rtx.c.  */
+rtx
+pdp10_wide_coefficient_sum (rtx *lhs, rtx *rhs, int *had_mult)
+{
+  int low_bits = TARGET_71BIT ? 35 : 36;
+  unsigned HOST_WIDE_INT low_mask = TARGET_71BIT ? SIGN_BIT - 1 : WORD_MASK;
+  unsigned HOST_WIDE_INT h0, l0, h1, l1;
+  unsigned HOST_WIDE_INT hi, lo;
+
+  *lhs = pdp10_wide_coefficient (*lhs, &h0, &l0, had_mult);
+  *rhs = pdp10_wide_coefficient (*rhs, &h1, &l1, had_mult);
+  if (!rtx_equal_p (*lhs, *rhs))
+    return NULL_RTX;
+  lo = l0 + l1;
+  hi = (h0 + h1 + (lo >> low_bits)) & WORD_MASK;
+  lo &= low_mask;
+  if (TARGET_71BIT)
+    lo |= hi & SIGN_BIT;
+  return pdp10_make_integer_double (hi, lo);
 }
 
 
@@ -1144,6 +1223,20 @@ pdp10_const_ok_for_letter_p (value, c)
     case 'P': return pdp10_const_ok_for_letter_p (~value, 'I');
     }
   return 0;
+}
+
+/* The signed hardware DIV sequence is valid for an unsigned
+   word divisor only if its 36-bit value is in [2, 2^35-1].
+   CONST_INT need not be sign-extended to the host width. */
+int
+pdp10_positive_word_divisor_p (rtx x)
+{
+  unsigned HOST_WIDE_INT value;
+
+  if (GET_CODE (x) != CONST_INT)
+    return 0;
+  value = (unsigned HOST_WIDE_INT) INTVAL (x) & WORD_MASK;
+  return value > 1 && (value & SIGN_BIT) == 0;
 }
 
 /* Called by the CONST_DOUBLE_OK_FOR_LETTER_P macro.

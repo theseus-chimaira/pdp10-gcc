@@ -1866,7 +1866,9 @@
   "!reload_completed"
   [(set (match_dup 0)
 	(zero_extract:SI (match_dup 2) (const_int 9) (const_int 27)))]
-  "operands[2] = adjust_address (operands[1], SImode, UNITS_PER_WORD);")
+  "operands[2] = adjust_automodify_address
+     (operands[1], SImode, plus_constant (XEXP (operands[1], 0), 1),
+      UNITS_PER_WORD);")
 
 (define_insn "*move_dpb"
   [(set (match_operand:QI 0 "memory_operand" "=m")
@@ -3650,8 +3652,7 @@
          emit_move_insn (quotient, operands[1]);
          emit_move_insn (remainder, const0_rtx);
        }
-     else if (GET_CODE (operands[2]) == CONST_INT
-              && INTVAL (operands[2]) >= 0)
+     else if (pdp10_positive_word_divisor_p (operands[2]))
        emit_insn (gen_pdp10_udivmodsi4_positive
                   (pair, operands[1], operands[2]));
      else
@@ -3667,17 +3668,16 @@
    }")
 
 (define_insn "pdp10_udivmodsi4_positive"
-  [(set (subreg:SI (match_operand:DI 0 "register_operand" "=&r,&r,&r") 0)
-        (udiv:SI (match_operand:SI 1 "register_operand" "r,r,r")
-                 (match_operand:SI 2 "general_operand" "rm,I,i")))
+  [(set (subreg:SI (match_operand:DI 0 "register_operand" "=&r,&r") 0)
+        (udiv:SI (match_operand:SI 1 "register_operand" "r,r")
+                 (match_operand:SI 2 "const_int_operand" "I,i")))
    (set (subreg:SI (match_dup 0) 4)
         (umod:SI (match_dup 1) (match_dup 2)))]
-  ""
+  "pdp10_positive_word_divisor_p (operands[2])"
   "@
-   move %Z0,%1\;move %0,%1\;lsh %0,-43\;tlz %Z0,0400000\;div %0,%2
    move %Z0,%1\;move %0,%1\;lsh %0,-43\;tlz %Z0,0400000\;divi %0,%2
    move %Z0,%1\;move %0,%1\;lsh %0,-43\;tlz %Z0,0400000\;div %0,[%2]"
-  [(set_attr "length" "5,5,5")])
+  [(set_attr "length" "5,5")])
 
 (define_insn "pdp10_udivmodsi4_general"
   [(set (subreg:SI (match_operand:DI 0 "register_operand" "=&r") 0)
@@ -3715,8 +3715,7 @@
              emit_move_insn (operands[0], operands[1]);
              DONE;
            }
-         else if (GET_CODE (operands[2]) == CONST_INT
-                  && INTVAL (operands[2]) >= 0)
+         else if (pdp10_positive_word_divisor_p (operands[2]))
            emit_insn (gen_pdp10_udivmodsi4_positive
 		      (pair, operands[1], operands[2]));
 	 else
@@ -3770,8 +3769,7 @@
              emit_move_insn (operands[0], const0_rtx);
              DONE;
            }
-         else if (GET_CODE (operands[2]) == CONST_INT
-                  && INTVAL (operands[2]) >= 0)
+         else if (pdp10_positive_word_divisor_p (operands[2]))
            emit_insn (gen_pdp10_udivmodsi4_positive
 		      (pair, operands[1], operands[2]));
 	 else
@@ -7628,13 +7626,12 @@
 (define_peephole2
   [(set (match_operand:SI 0 "register_operand" "")
 	(unspec:SI
-	 [(truncate:SI
-	   (ashift:SI (match_operand:SI 1 "register_operand" "")
-		      (match_operand:SI 2 "const_int_operand" "")))
+	 [(ashift:SI (match_operand:SI 1 "register_operand" "")
+	             (match_operand:SI 2 "const_int_operand" ""))
 	  (match_operand:SI 3 "const_int_operand" "")]
 	 UNSPEC_SHIFTRT))]
   "INTVAL (operands[2]) == INTVAL (operands[3])"
-  [(set (match_dup 0) (truncate:SI (match_dup 1)))])
+  [(set (match_dup 0) (match_dup 1))])
 (define_peephole2
   [(set (match_operand:SI 0 "register_operand" "")
 	(ashiftrt:SI
@@ -8050,7 +8047,8 @@
 	   (label_ref (match_operand 1 "" ""))
 	   (pc)))
      (set (match_operand:SI 2 "register_operand" "")
-	  (match_dup 0))])]
+	  (match_dup 0))
+     (clobber (match_scratch:SI 4 ""))])]
   "REGNO (operands[2]) != 0
    && (GET_CODE (operands[0]) != MEM || !MEM_VOLATILE_P (operands[0]))"
   [(parallel
@@ -8081,7 +8079,8 @@
 	   (label_ref (match_operand 1 "" ""))
 	   (pc)))
      (set (match_operand:SI 2 "register_operand" "")
-	  (match_dup 0))])]
+	  (match_dup 0))
+     (clobber (match_scratch:SI 4 ""))])]
   "REGNO (operands[2]) != 0
    && (GET_CODE (operands[0]) != MEM || !MEM_VOLATILE_P (operands[0]))"
   [(parallel

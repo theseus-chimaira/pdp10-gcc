@@ -933,6 +933,19 @@ simplify_binary_operation (code, mode, op0, op1)
 	     have X (if C is 2 in the example above).  But don't make
 	     real multiply if we didn't have one before.  */
 
+          if (mode == DImode)
+            {
+              rtx lhs = op0, rhs = op1;
+              int had_mult = 0;
+              rtx coefficient = pdp10_wide_coefficient_sum (&lhs, &rhs,
+                                                          &had_mult);
+              if (coefficient)
+                {
+                  tem = simplify_gen_binary (MULT, mode, lhs, coefficient);
+                  return (GET_CODE (tem) == MULT && !had_mult) ? 0 : tem;
+                }
+            }
+          else
 	  if (! FLOAT_MODE_P (mode))
 	    {
 	      HOST_WIDE_INT coeff0 = 1, coeff1 = 1;
@@ -978,13 +991,6 @@ simplify_binary_operation (code, mode, op0, op1)
                   unsigned HOST_WIDE_INT sum = (unsigned HOST_WIDE_INT) coeff0
                     + (unsigned HOST_WIDE_INT) coeff1;
                   HOST_WIDE_INT value = (HOST_WIDE_INT) sum;
-                  /* The native pair has more value bits than the host.
-                     A coefficient outside signed host precision cannot
-                     be represented by this single-host calculation. */
-                  if (TARGET_71BIT && mode == DImode
-                      && ((coeff0 < 0) == (coeff1 < 0))
-                      && ((value < 0) != (coeff0 < 0)))
-                    return 0;
                   tem = simplify_gen_binary (MULT, mode, lhs,
                     pdp10_arith_const_v377 (value, mode));
 		  return (GET_CODE (tem) == MULT && ! had_mult) ? 0 : tem;

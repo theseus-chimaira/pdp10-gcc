@@ -1954,6 +1954,7 @@ extern void purge_hard_subreg_sets			PARAMS ((rtx));
 
 /* In stmt.c */
 extern void set_file_and_line_for_stmt	PARAMS ((const char *, int));
+extern void expand_value_return PARAMS ((rtx));
 extern void expand_null_return		PARAMS ((void));
 extern void emit_jump			PARAMS ((rtx));
 extern int preserve_subexpressions_p	PARAMS ((void));

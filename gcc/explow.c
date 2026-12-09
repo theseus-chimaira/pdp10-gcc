@@ -936,6 +936,27 @@ round_push (size)
   return size;
 }
 
+#ifdef __PDP10_H__
+/* Save the actual stack register, not its effective address.  Local
+   PUSH/POP use both halves of the pushdown pointer.  A regular SP move
+   computes only its address on this target.  */
+static rtx
+pdp10_gen_save_stack_v394 (rtx dest, rtx sp)
+{
+  rtx temp, seq;
+
+  if (REG_P (dest))
+    return gen_pdp10_pointer_integer (dest, sp);
+  start_sequence ();
+  temp = gen_reg_rtx (Pmode);
+  emit_insn (gen_pdp10_pointer_integer (temp, sp));
+  emit_move_insn (dest, temp);
+  seq = gen_sequence ();
+  end_sequence ();
+  return seq;
+}
+#endif
+
 /* Save the stack pointer for the purpose in SAVE_LEVEL.  PSAVE is a pointer
    to a previously-created save area.  If no save area has been allocated,
    this function will allocate one.  If a save area is specified, it
@@ -954,6 +975,10 @@ emit_stack_save (save_level, psave, after)
   /* The default is that we use a move insn and save in a Pmode object.  */
   rtx (*fcn) PARAMS ((rtx, rtx)) = gen_move_insn;
   enum machine_mode mode = STACK_SAVEAREA_MODE (save_level);
+#ifdef __PDP10_H__
+  fcn = pdp10_gen_save_stack_v394;
+#endif
+
 
   /* See if this machine has anything special to do for this kind of save.  */
   switch (save_level)
