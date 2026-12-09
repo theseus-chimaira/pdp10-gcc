@@ -4575,23 +4575,22 @@ gen_lowpart_if_possible (mode, x)
     return result;
   else if (GET_CODE (x) == MEM)
     {
-      /* This is the only other case we handle.  */
-      int offset = 0;
-      rtx new;
+      rtx new, mem;
 
-      if (WORDS_BIG_ENDIAN)
-	offset = (MAX (GET_MODE_SIZE (GET_MODE (x)), UNITS_PER_WORD)
-		  - MAX (GET_MODE_SIZE (mode), UNITS_PER_WORD));
-      if (BYTES_BIG_ENDIAN)
-	/* Adjust the address so that the address-after-the-data is
-	   unchanged.  */
-	offset -= (MIN (UNITS_PER_WORD, GET_MODE_SIZE (mode))
-		   - MIN (UNITS_PER_WORD, GET_MODE_SIZE (GET_MODE (x))));
+      /* Do not replace a volatile or auto-updated reference with a
+         different-width memory operation.  */
+      if (MEM_VOLATILE_P (x) || mode_dependent_address_p (XEXP (x, 0)))
+        return 0;
 
-      new = adjust_address_nv (x, mode, offset);
-      if (! memory_address_p (mode, XEXP (new, 0)))
-	return 0;
-
+      new = pdp10_lowpart_memory_v472 (mode, x, 0);
+      if (!new)
+        return 0;
+      mem = new;
+      if (GET_CODE (new) == SUBREG
+          && GET_CODE (SUBREG_REG (new)) == ZERO_EXTRACT)
+        mem = XEXP (SUBREG_REG (new), 0);
+      if (!memory_address_p (GET_MODE (mem), XEXP (mem, 0)))
+        return 0;
       return new;
     }
   else

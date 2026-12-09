@@ -4494,16 +4494,23 @@ make_memloc (ad, regno)
 {
   /* We must rerun eliminate_regs, in case the elimination
      offsets have changed.  */
-  rtx tem
-    = XEXP (eliminate_regs (reg_equiv_memory_loc[regno], 0, NULL_RTX), 0);
+  rtx mem = eliminate_regs (reg_equiv_memory_loc[regno], 0, NULL_RTX);
+  rtx storage = mem;
+  rtx tem;
 
-  /* If TEM might contain a pseudo, we must copy it to avoid
-     modifying it when we do the substitution for the reload.  */
+  /* A narrow spilled pseudo is a field in a word slot.  Extract
+     the actual address, not the ZERO_EXTRACT value expression.  */
+  if (GET_CODE (storage) == SUBREG
+      && GET_CODE (SUBREG_REG (storage)) == ZERO_EXTRACT)
+    storage = XEXP (SUBREG_REG (storage), 0);
+  tem = XEXP (storage, 0);
+
   if (rtx_varies_p (tem, 0))
     tem = copy_rtx (tem);
 
   tem = replace_equiv_address_nv (reg_equiv_memory_loc[regno], tem);
-  tem = adjust_address_nv (tem, GET_MODE (ad), 0);
+  if (GET_MODE (tem) != GET_MODE (ad))
+    tem = adjust_address_nv (tem, GET_MODE (ad), 0);
 
   /* Copy the result if it's still the same as the equivalence, to avoid
      modifying it when we do the substitution for the reload.  */

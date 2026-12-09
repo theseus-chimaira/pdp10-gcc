@@ -1289,6 +1289,10 @@ extern rtvec gen_rtvec_v		PARAMS ((int, rtx *));
 extern rtx gen_reg_rtx			PARAMS ((enum machine_mode));
 extern rtx gen_label_rtx		PARAMS ((void));
 extern int subreg_hard_regno		PARAMS ((rtx, int));
+/* PDP-10 word-addressed memory lowpart, shared with CSE and combine.  */
+extern rtx pdp10_memory_subreg_v472 PARAMS ((enum machine_mode, rtx,
+                                            unsigned int, int));
+extern rtx pdp10_lowpart_memory_v472 PARAMS ((enum machine_mode, rtx, int));
 extern rtx gen_lowpart_common		PARAMS ((enum machine_mode, rtx));
 extern rtx gen_lowpart			PARAMS ((enum machine_mode, rtx));
 

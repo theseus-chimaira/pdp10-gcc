@@ -2539,31 +2539,7 @@ simplify_subreg (outermode, op, innermode, byte)
 	  || ! have_insn_for (SET, innermode))
       && GET_MODE_SIZE (outermode) <= GET_MODE_SIZE (GET_MODE (op)))
     {
-      if (GET_MODE_SIZE (outermode) < UNITS_PER_WORD)
-	{
-	  rtx extr;
-
-	  /* A narrow MEM selects a logical byte or halfword through its
-	     address.  Recasting it as MEM:SI loses that selector; BYTE
-	     is relative to the selected value, not the physical word.
-	     Keep the original load unless the inner object is a word
-	     or larger.  */
-	  if (GET_MODE_SIZE (innermode) < UNITS_PER_WORD)
-	    return 0;
-
-	  /* Select the physical word first, then its intra-word field.
-             ZERO_EXTRACT is right justified; the resulting narrow
-             view must be its lowpart, not its highpart.  */
-          extr = gen_rtx_ZERO_EXTRACT
-            (word_mode, adjust_address_nv (op, word_mode,
-                                           byte / UNITS_PER_WORD),
-             GEN_INT (GET_MODE_BITSIZE (outermode)),
-             GEN_INT (BITS_PER_UNIT * (byte % UNITS_PER_WORD)));
-          return gen_rtx_SUBREG
-            (outermode, extr, subreg_lowpart_offset (outermode, word_mode));
-	}
-      else
-	return adjust_address_nv (op, outermode, byte / UNITS_PER_WORD);
+      return pdp10_memory_subreg_v472 (outermode, op, byte, 0);
     }
 
   /* Handle complex values represented as CONCAT

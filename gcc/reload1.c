@@ -2196,108 +2196,67 @@ alter_reg (i, from_reg)
       && reg_equiv_memory_loc[i] == 0)
     {
       rtx x;
+      enum machine_mode mode = GET_MODE (regno_reg_rtx[i]);
       unsigned int inherent_size = PSEUDO_REGNO_BYTES (i);
       unsigned int total_size = MAX (inherent_size, reg_max_ref_width[i]);
-      int adjust = 0;
+      unsigned int byte;
+      rtx slot, storage;
 
-      /* Each pseudo reg has an inherent size which comes from its own mode,
-	 and a total size which provides room for paradoxical subregs
-	 which refer to the pseudo reg in wider modes.
-
-	 We can use a slot already allocated if it provides both
-	 enough inherent space and enough total space.
-	 Otherwise, we allocate a new slot, making sure that it has no less
-	 inherent space, and no less total space, then the previous slot.  */
-      if (from_reg == -1)
-	{
-	  /* No known place to spill from => no slot to reuse.  */
-	  x = assign_stack_local (GET_MODE (regno_reg_rtx[i]), total_size,
-				  inherent_size == total_size ? 0 : -1);
-	  if (BYTES_BIG_ENDIAN)
-	    /* Cancel the  big-endian correction done in assign_stack_local.
-	       Get the address of the beginning of the slot.
-	       This is so we can do a big-endian correction unconditionally
-	       below.  */
-	    adjust = inherent_size - total_size;
-
-	  RTX_UNCHANGING_P (x) = RTX_UNCHANGING_P (regno_reg_rtx[i]);
-
-	  /* Nothing can alias this slot except this pseudo.  */
-	  set_mem_alias_set (x, new_alias_set ());
-	}
-
-      /* Reuse a stack slot if possible.  */
-      else if (spill_stack_slot[from_reg] != 0
-	       && spill_stack_slot_width[from_reg] >= total_size
-	       && (GET_MODE_SIZE (GET_MODE (spill_stack_slot[from_reg]))
-		   >= inherent_size))
-	x = spill_stack_slot[from_reg];
-
-      /* Allocate a bigger slot.  */
+      /* A PDP-10 spill slot is word storage, not a byte pointer.
+         Keep the allocated extent in C storage units and the slot
+         itself at its first physical word.  This also permits reuse
+         by narrower pseudos without inventing a byte address.  */
+      total_size = ((total_size + UNITS_PER_WORD - 1) / UNITS_PER_WORD
+                    * UNITS_PER_WORD);
+      if (from_reg != -1 && spill_stack_slot[from_reg]
+          && spill_stack_slot_width[from_reg] >= total_size)
+        {
+          slot = spill_stack_slot[from_reg];
+          total_size = spill_stack_slot_width[from_reg];
+        }
       else
-	{
-	  /* Compute maximum size needed, both for inherent size
-	     and for total size.  */
-	  enum machine_mode mode = GET_MODE (regno_reg_rtx[i]);
-	  rtx stack_slot;
+        {
+          slot = assign_stack_local (BLKmode, total_size, -1);
+          set_mem_align (slot, BITS_PER_WORD);
 
-	  if (spill_stack_slot[from_reg])
-	    {
-	      if (GET_MODE_SIZE (GET_MODE (spill_stack_slot[from_reg]))
-		  > inherent_size)
-		mode = GET_MODE (spill_stack_slot[from_reg]);
-	      if (spill_stack_slot_width[from_reg] > total_size)
-		total_size = spill_stack_slot_width[from_reg];
-	    }
+          if (from_reg != -1 && spill_stack_slot[from_reg])
+            set_mem_alias_set (slot, MEM_ALIAS_SET (spill_stack_slot[from_reg]));
+          else
+            set_mem_alias_set (slot, new_alias_set ());
 
-	  /* Make a slot with that size.  */
-	  x = assign_stack_local (mode, total_size,
-				  inherent_size == total_size ? 0 : -1);
-	  stack_slot = x;
+          if (from_reg != -1)
+            {
+              spill_stack_slot[from_reg] = slot;
+              spill_stack_slot_width[from_reg] = total_size;
+            }
+          else
+            RTX_UNCHANGING_P (slot) = RTX_UNCHANGING_P (regno_reg_rtx[i]);
+        }
 
-	  /* All pseudos mapped to this slot can alias each other.  */
-	  if (spill_stack_slot[from_reg])
-	    set_mem_alias_set (x, MEM_ALIAS_SET (spill_stack_slot[from_reg]));
-	  else
-	    set_mem_alias_set (x, new_alias_set ());
+      /* The big-endian low part ends at the end of the reserved slot.
+         A paradoxical wider reference can consequently address its
+         preceding words without escaping the allocation.  */
+      byte = total_size - inherent_size;
+      if (inherent_size >= UNITS_PER_WORD)
+        x = adjust_address_nv (slot, mode, byte / UNITS_PER_WORD);
+      else
+        {
+          storage = adjust_address_nv (slot, word_mode, byte / UNITS_PER_WORD);
+          x = pdp10_memory_subreg_v472 (mode, storage, byte % UNITS_PER_WORD, 0);
+          if (!x)
+            abort ();
+        }
 
-	  if (BYTES_BIG_ENDIAN)
-	    {
-	      /* Cancel the  big-endian correction done in assign_stack_local.
-		 Get the address of the beginning of the slot.
-		 This is so we can do a big-endian correction unconditionally
-		 below.  */
-	      adjust = GET_MODE_SIZE (mode) - total_size;
-	      if (adjust)
-		stack_slot
-		  = adjust_address_nv (x, mode_for_size (total_size
-							 * BITS_PER_UNIT,
-							 MODE_INT, 1),
-				       adjust);
-	    }
-
-	  spill_stack_slot[from_reg] = stack_slot;
-	  spill_stack_slot_width[from_reg] = total_size;
-	}
-
-      /* On a big endian machine, the "address" of the slot
-	 is the address of the low part that fits its inherent mode.  */
-      if (BYTES_BIG_ENDIAN && inherent_size < total_size)
-	adjust += (total_size - inherent_size);
-
-      /* If we have any adjustment to make, or if the stack slot is the
-	 wrong mode, make a new stack slot.  */
-      x = adjust_address_nv (x, GET_MODE (regno_reg_rtx[i]), adjust);
-
-      /* If we have a decl for the original register, set it for the
-	 memory.  If this is a shared MEM, make a copy.  */
+      /* The shared slot owns the alias set; a pseudo's declaration
+         belongs to its view, never to the shared slot descriptor.  */
       if (REGNO_DECL (i))
-	{
-	  if (from_reg != -1 && spill_stack_slot[from_reg] == x)
-	    x = copy_rtx (x);
-
-	  set_mem_expr (x, REGNO_DECL (i));
-	}
+        {
+          x = copy_rtx (x);
+          storage = x;
+          if (GET_CODE (storage) == SUBREG)
+            storage = XEXP (SUBREG_REG (storage), 0);
+          set_mem_expr (storage, REGNO_DECL (i));
+        }
 
       /* Save the stack slot for later.  */
       reg_equiv_memory_loc[i] = x;
@@ -2789,7 +2748,13 @@ eliminate_regs (x, mem_mode, insn)
 		   )
 		  || x_size == new_size)
 	      )
-	    return adjust_address_nv (new, GET_MODE (x), SUBREG_BYTE (x));
+            {
+              rtx view = pdp10_memory_subreg_v472
+                (GET_MODE (x), new, SUBREG_BYTE (x), 0);
+              if (view)
+                return view;
+              return gen_rtx_SUBREG (GET_MODE (x), new, SUBREG_BYTE (x));
+            }
 	  else
 	    return gen_rtx_SUBREG (GET_MODE (x), new, SUBREG_BYTE (x));
 	}

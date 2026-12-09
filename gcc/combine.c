@@ -9957,50 +9957,24 @@ gen_lowpart_for_combine (mode, x)
 
   if (GET_CODE (x) == MEM)
     {
-      int offset = 0;
-
-      /* Refuse to work on a volatile memory ref or one with a mode-dependent
-	 address.  */
+      /* Refuse to work on a volatile memory ref or one with a
+         mode-dependent address.  */
       if (MEM_VOLATILE_P (x) || mode_dependent_address_p (XEXP (x, 0)))
-	return gen_rtx_CLOBBER (GET_MODE (x), const0_rtx);
+        return gen_rtx_CLOBBER (GET_MODE (x), const0_rtx);
 
-      /* If we want to refer to something bigger than the original memref,
-	 generate a perverse subreg instead.  That will force a reload
-	 of the original memref X.  */
+      /* Paradoxical subregs force a reload of the original MEM.  */
       if (GET_MODE_SIZE (GET_MODE (x)) < GET_MODE_SIZE (mode))
-	return gen_rtx_SUBREG (mode, x, 0);
+        return gen_rtx_SUBREG (mode, x, 0);
 
-      if (WORDS_BIG_ENDIAN)
-	offset = (MAX (GET_MODE_SIZE (GET_MODE (x)), UNITS_PER_WORD)
-		  - MAX (GET_MODE_SIZE (mode), UNITS_PER_WORD));
+      result = pdp10_lowpart_memory_v472 (mode, x, 0);
+      if (result)
+        return result;
 
-      if (BYTES_BIG_ENDIAN)
-	{
-	  /* Adjust the address so that the address-after-the-data is
-	     unchanged.  */
-	  offset -= (MIN (UNITS_PER_WORD, GET_MODE_SIZE (mode))
-		     - MIN (UNITS_PER_WORD, GET_MODE_SIZE (GET_MODE (x))));
-	}
-
-#if REAL_BITS_PER_UNIT == 9
-      return adjust_address_nv (x, mode, offset);
-#else
-      /* PDP-10 subword memory accesses use a ZERO_EXTRACT wrapper.
-         Word-sized and wider modes are directly addressable and must not
-         be wrapped: doing so would create a negative SUBREG byte offset.  */
-      if (GET_MODE_SIZE (mode) >= UNITS_PER_WORD)
-	return adjust_address_nv (x, mode, offset);
-      return
-	gen_rtx_SUBREG
-	(mode,
-	 gen_rtx_ZERO_EXTRACT
-	 (SImode,
-	  x,
-	  GEN_INT (GET_MODE_BITSIZE (mode)),
-	  GEN_INT (BITS_PER_UNIT * offset)),
-	 UNITS_PER_WORD - GET_MODE_SIZE (mode));
-			     
-#endif
+      /* A narrower part of an already selected byte must refer to
+         that value, not to the underlying word.  Preserve the
+         original access for reload instead of inventing a field.  */
+      return gen_rtx_SUBREG (mode, x,
+                             subreg_lowpart_offset (mode, GET_MODE (x)));
     }
 
   /* If X is a comparison operator, rewrite it in a new mode.  This

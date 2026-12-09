@@ -2247,7 +2247,8 @@ fixup_var_refs_1 (var, promoted_mode, loc, insn, replacements, no_share)
 	     for an extract from memory.  This can only be done if the
 	     extract is at a constant position and length.  */
 
-	  if (! flag_force_mem && GET_CODE (XEXP (x, 1)) == CONST_INT
+	  if (! flag_force_mem && GET_CODE (tem) == MEM
+              && GET_CODE (XEXP (x, 1)) == CONST_INT
 	      && GET_CODE (XEXP (x, 2)) == CONST_INT
 	      && ! mode_dependent_address_p (XEXP (tem, 0))
 	      && ! MEM_VOLATILE_P (tem))
@@ -2287,7 +2288,9 @@ fixup_var_refs_1 (var, promoted_mode, loc, insn, replacements, no_share)
 
 		  pos %= GET_MODE_BITSIZE (wanted_mode);
 
-		  newmem = adjust_address_nv (tem, wanted_mode, offset);
+		  newmem = pdp10_memory_subreg_v472 (wanted_mode, tem, offset, 0);
+                  if (!newmem || GET_CODE (newmem) != MEM)
+                    goto extract_v483;
 
 		  /* Make the change and see if the insn remains valid.  */
 		  INSN_CODE (insn) = -1;
@@ -2302,6 +2305,8 @@ fixup_var_refs_1 (var, promoted_mode, loc, insn, replacements, no_share)
 		  XEXP (x, 2) = old_pos;
 		}
 	    }
+
+	  extract_v483:
 
 	  /* If we get here, the bitfield extract insn can't accept a memory
 	     reference.  Copy the input into a register.  */
@@ -2448,7 +2453,8 @@ fixup_var_refs_1 (var, promoted_mode, loc, insn, replacements, no_share)
 	    else
 	      tem = fixup_stack_1 (tem, insn);
 
-	    if (GET_CODE (XEXP (outerdest, 1)) == CONST_INT
+	    if (GET_CODE (tem) == MEM
+                && GET_CODE (XEXP (outerdest, 1)) == CONST_INT
 		&& GET_CODE (XEXP (outerdest, 2)) == CONST_INT
 		&& ! mode_dependent_address_p (XEXP (tem, 0))
 		&& ! MEM_VOLATILE_P (tem))
@@ -2472,7 +2478,9 @@ fixup_var_refs_1 (var, promoted_mode, loc, insn, replacements, no_share)
 
 		    pos %= GET_MODE_BITSIZE (wanted_mode);
 
-		    newmem = adjust_address_nv (tem, wanted_mode, offset);
+		    newmem = pdp10_memory_subreg_v472 (wanted_mode, tem, offset, 0);
+                    if (!newmem || GET_CODE (newmem) != MEM)
+                      goto insert_v483;
 
 		    /* Make the change and see if the insn remains valid.  */
 		    INSN_CODE (insn) = -1;
@@ -2487,6 +2495,8 @@ fixup_var_refs_1 (var, promoted_mode, loc, insn, replacements, no_share)
 		    XEXP (outerdest, 2) = old_pos;
 		  }
 	      }
+
+	    insert_v483:
 
 	    /* If we get here, the bit-field store doesn't allow memory
 	       or isn't located at a constant position.  Load the value into
@@ -2703,23 +2713,33 @@ fixup_memory_subreg (x, insn, uncritical)
      rtx insn;
      int uncritical;
 {
-  int offset = SUBREG_BYTE (x);
-  rtx addr = XEXP (SUBREG_REG (x), 0);
+  unsigned int byte = SUBREG_BYTE (x);
+  rtx mem = SUBREG_REG (x);
   enum machine_mode mode = GET_MODE (x);
-  rtx result;
+  rtx result, storage;
 
-  /* Paradoxical SUBREGs are usually invalid during RTL generation.  */
-  if (GET_MODE_SIZE (mode) > GET_MODE_SIZE (GET_MODE (SUBREG_REG (x)))
-      && ! uncritical)
-    abort ();
+  /* A paradoxical subreg is only permitted in a note.  It has no
+     independently addressable wider value.  Retain the original view.  */
+  if (GET_MODE_SIZE (mode) > GET_MODE_SIZE (GET_MODE (mem)))
+    {
+      if (!uncritical)
+        abort ();
+      return x;
+    }
 
+  result = pdp10_memory_subreg_v472 (mode, mem, byte, 0);
+  /* A selected narrow MEM must remain a view of that value.  */
+  if (!result)
+    return x;
+  storage = result;
+  if (GET_CODE (result) == SUBREG)
+    storage = XEXP (SUBREG_REG (result), 0);
   if (!flag_force_addr
-      && memory_address_p (mode, plus_constant (addr, offset)))
-    /* Shortcut if no insns need be emitted.  */
-    return adjust_address (SUBREG_REG (x), mode, offset);
+      && memory_address_p (GET_MODE (storage), XEXP (storage, 0)))
+    return result;
 
   start_sequence ();
-  result = adjust_address (SUBREG_REG (x), mode, offset);
+  result = pdp10_memory_subreg_v472 (mode, mem, byte, 1);
   emit_insn_before (gen_sequence (), insn);
   end_sequence ();
   return result;

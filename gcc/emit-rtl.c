@@ -1156,6 +1156,62 @@ subreg_realpart_p (x)
 	  < GET_MODE_UNIT_SIZE (GET_MODE (SUBREG_REG (x))));
 }
 
+/* Select a subreg of a word-addressed PDP-10 memory value.
+   BYTE is an offset in C storage units; MEM addresses count words.
+   A narrow source already selects a byte/halfword, so its value
+   must be loaded before selecting a subpart.  Return NULL_RTX when
+   a non-emitting representation is not available.  VALIDATE is
+   passed to adjust_address_1 so optimizers need not emit RTL.  */
+
+rtx
+pdp10_memory_subreg_v472 (mode, x, byte, validate)
+     enum machine_mode mode;
+     rtx x;
+     unsigned int byte;
+     int validate;
+{
+  unsigned int size = GET_MODE_SIZE (mode);
+  unsigned int inner_size = GET_MODE_SIZE (GET_MODE (x));
+  unsigned int position = byte % UNITS_PER_WORD;
+
+  if (GET_CODE (x) != MEM || inner_size < UNITS_PER_WORD
+      || !size || byte > inner_size || size > inner_size - byte
+      || mode == BLKmode || mode == VOIDmode)
+    return NULL_RTX;
+
+  if (size >= UNITS_PER_WORD)
+    {
+      if (position != 0)
+        return NULL_RTX;
+      return adjust_address_1 (x, mode, byte / UNITS_PER_WORD,
+                               validate, 1);
+    }
+
+  if (position + size > UNITS_PER_WORD)
+    return NULL_RTX;
+
+  /* Select the containing word first.  ZERO_EXTRACT positions are
+     relative to that word, never to the original multiword MEM.  */
+  x = adjust_address_1 (x, word_mode, byte / UNITS_PER_WORD,
+                        validate, 1);
+  return gen_rtx_SUBREG
+    (mode, gen_rtx_ZERO_EXTRACT (word_mode, x,
+                                 GEN_INT (GET_MODE_BITSIZE (mode)),
+                                 GEN_INT (position * BITS_PER_UNIT)),
+     subreg_lowpart_offset (mode, word_mode));
+}
+
+/* The endian-aware lowpart offset is in C storage units.  */
+rtx
+pdp10_lowpart_memory_v472 (mode, x, validate)
+     enum machine_mode mode;
+     rtx x;
+     int validate;
+{
+  return pdp10_memory_subreg_v472
+    (mode, x, subreg_lowpart_offset (mode, GET_MODE (x)), validate);
+}
+
 /* Assuming that X is an rtx (e.g., MEM, REG or SUBREG) for a value,
    return an rtx (MEM, SUBREG, or CONST_INT) that refers to the
    least-significant part of X.
@@ -1182,52 +1238,22 @@ gen_lowpart (mode, x)
     }
   else if (GET_CODE (x) == MEM)
     {
-      /* The only additional case we can do is MEM.  */
-      int offset = 0;
-      if (WORDS_BIG_ENDIAN)
-	offset = (MAX (GET_MODE_SIZE (GET_MODE (x)), UNITS_PER_WORD)
-		  - MAX (GET_MODE_SIZE (mode), UNITS_PER_WORD));
+      result = pdp10_lowpart_memory_v472 (mode, x, 1);
+      if (result)
+        return result;
 
-      if (BYTES_BIG_ENDIAN)
-	/* Adjust the address so that the address-after-the-data
-	   is unchanged.  */
-	offset -= (MIN (UNITS_PER_WORD, GET_MODE_SIZE (mode))
-		   - MIN (UNITS_PER_WORD, GET_MODE_SIZE (GET_MODE (x))));
+      /* A narrow MEM can already carry a byte/halfword selector.
+         Load that selected value before taking its low part.  */
+      if (GET_MODE_SIZE (GET_MODE (x)) < UNITS_PER_WORD
+          && GET_MODE_SIZE (mode) < UNITS_PER_WORD)
+        return gen_lowpart (mode, force_reg (GET_MODE (x), x));
 
-      if (GET_MODE_SIZE (mode) < UNITS_PER_WORD)
-        {
-          /* A narrow MEM can already carry a byte/halfword selector.
-             Its low part is relative to that selected value, not to
-             the containing physical word.  Load in the original mode
-             before selecting the register low part.  This also keeps
-             a volatile access in its original mode.  */
-          if (GET_MODE_SIZE (GET_MODE (x)) < UNITS_PER_WORD)
-            return gen_lowpart (mode, force_reg (GET_MODE (x), x));
-
-          /* PDP-10 addresses memory in words.  For a subword of a
-             multiword object, select its containing physical word
-             before constructing the bit-field extraction.  Passing
-             the original DImode MEM with a bit position >= 36 makes
-             generic RTL normalization apply a C-unit displacement
-             to a word address.  */
-          if (GET_MODE_SIZE (GET_MODE (x)) > UNITS_PER_WORD)
-            {
-              x = adjust_address (x, word_mode,
-                                  offset / (UNITS_PER_WORD
-                                            / REAL_UNITS_PER_WORD));
-              offset %= UNITS_PER_WORD;
-            }
-          return gen_rtx_SUBREG
-            (mode, gen_rtx_ZERO_EXTRACT (word_mode, x,
-                                         GEN_INT (GET_MODE_BITSIZE (mode)),
-                                         GEN_INT (offset * BITS_PER_UNIT)),
-             subreg_lowpart_offset (mode, word_mode));
-        }
-      else
-	return adjust_address (x, mode,
-			       /* PDP-10: adjust by number of words,
-				  not number of bytes.  */
-			       offset / (UNITS_PER_WORD / REAL_UNITS_PER_WORD));
+      /* Preserve the original handling of paradoxical memory modes.  */
+      return adjust_address
+        (x, mode,
+         ((int) MAX (GET_MODE_SIZE (GET_MODE (x)), UNITS_PER_WORD)
+          - (int) MAX (GET_MODE_SIZE (mode), UNITS_PER_WORD))
+         / UNITS_PER_WORD);
     }
   else if (GET_CODE (x) == ADDRESSOF)
     return gen_lowpart (mode, force_reg (GET_MODE (x), x));
