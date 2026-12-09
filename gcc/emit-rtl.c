@@ -2039,10 +2039,11 @@ change_address (memref1, mode, addr)
 }
 
 /* Return a memory reference like MEMREF, but with its mode changed
-   to MODE and its address offset by OFFSET bytes.  If VALIDATE is
+   to MODE and its address offset by OFFSET address units.  If VALIDATE is
    nonzero, the memory address is forced to be valid.
-   If ADJUST is zero, OFFSET is only used to update MEM_ATTRS
-   and caller is responsible for adjusting MEMREF base register.  */
+   If ADJUST is zero, OFFSET is in C storage units and is only used to
+   update MEM_ATTRS; the caller has already adjusted the address.
+   PDP-10 word addresses and C storage units differ.  */
 
 rtx
 adjust_address_1 (_memref, mode, offset, validate, adjust)
@@ -2082,8 +2083,13 @@ adjust_address_1 (_memref, mode, offset, validate, adjust)
 
   new = change_address_1 (memref, mode, addr, validate);
 
-  /* Compute the new values of the memory attributes due to this adjustment.
-     We add the offsets and update the alignment.  */
+  /* MEM_OFFSET, MEM_SIZE and alignment use C storage units, even when
+     the address expression uses physical PDP-10 word displacements.
+     Metadata-only callers already supply a storage-unit offset.  */
+#ifdef __PDP10_H__
+  if (adjust)
+    offset *= UNITS_PER_WORD;
+#endif
   if (memoffset)
     memoffset = GEN_INT (offset + INTVAL (memoffset));
 
@@ -2093,8 +2099,7 @@ adjust_address_1 (_memref, mode, offset, validate, adjust)
   if (offset != 0)
     memalign
       = MIN (memalign,
-	     /* PDP-10: offset is number of words.  */
-	     (unsigned HOST_WIDE_INT) (offset & -offset) * REAL_BITS_PER_UNIT);
+	     (unsigned HOST_WIDE_INT) (offset & -offset) * BITS_PER_UNIT);
 
   /* We can compute the size in a number of ways.  */
   if (GET_MODE (new) != BLKmode)

@@ -1997,6 +1997,13 @@ nonoverlapping_memrefs_p (x, y)
 	   : MEM_SIZE (rtly) ? INTVAL (MEM_SIZE (rtly)) :
 	   -1);
 
+#ifdef __PDP10_H__
+  /* Declaration base displacements are physical word addresses, whereas
+     MEM_OFFSET, MEM_SIZE and GET_MODE_SIZE describe C storage units.  */
+  offsetx *= UNITS_PER_WORD;
+  offsety *= UNITS_PER_WORD;
+#endif
+
   /* If we have an offset for either memref, it can update the values computed
      above.  */
   if (moffsetx)
