@@ -5176,6 +5176,34 @@ pdp10_indirect_packed_scalar (root, dynamic, byte_stride, pos, width, unsignedp,
     ptr = pdp10_expand_addbp_elements (unsigned_char_type_node, gen_reg_rtx (Pmode),
                                       ptr, GEN_INT (pos / BITS_PER_UNIT));
   ptr = force_reg (Pmode, ptr);
+  /* A byte-aligned nonvolatile full word can use four native deposits.
+     Reuse typed pointer adjustment, which preserves the selector across
+     local address wrap.  Volatile fields retain physical word accesses. */
+  if (TARGET_166 && optimize_size && !volatilep && value
+      && mode == SImode && width == BITS_PER_WORD
+      && pos % BITS_PER_UNIT == 0)
+    {
+      int i;
+      rtx part;
+      value = force_reg (SImode, value);
+      part = copy_to_mode_reg (SImode, value);
+      for (i = UNITS_PER_WORD - 1; i >= 0; --i)
+        {
+          rtx byte;
+          /* Rotating left by one C byte exposes the next source byte
+             in the low bits.  The last byte is already in VALUE. */
+          if (i)
+            emit_insn (gen_rotlsi3 (part, part, GEN_INT (BITS_PER_UNIT)));
+          byte = gen_rtx_MEM (QImode, memory_address (QImode, ptr));
+          set_mem_align (byte, BITS_PER_UNIT);
+          emit_move_insn (byte, convert_modes (QImode, SImode, i ? part : value, 1));
+          if (i)
+            ptr = force_reg (Pmode, pdp10_expand_addbp_elements
+                     (unsigned_char_type_node, gen_reg_rtx (Pmode),
+                      ptr, const1_rtx));
+        }
+      return value;
+    }
   /* Native nine-bit fields never straddle a physical word.  Use
      LDB/DPB directly rather than materializing a mask and shift. */
   if (width == BITS_PER_UNIT && pos % BITS_PER_UNIT == 0)
