@@ -6266,6 +6266,26 @@ pdp10_const_software_pointer_p (x)
   return (tag >= 1 && tag <= 044) || tag == 045 || tag == 054;
 }
 
+/* A pure numeric constant in a byte-address context is a full
+   local P,S,I,X,Y word, not an 18-bit memory displacement.  Do not
+   classify ordinary integer constants as pointers in arithmetic
+   predicates; callers must already know this is a byte address.  */
+static int
+pdp10_absolute_byte_address_v528 (rtx x, pdp10_word36 *word,
+                                 int *position, int *size)
+{
+  int ps;
+
+  if (TARGET_EXTENDED || GET_CODE (x) != CONST_INT
+      || !pdp10_extract_word36_constant (x, word))
+    return 0;
+  ps = (*word >> 24) & 07777;
+  if (ps >= 04600 || decode_ps (ps, position, size) != 0)
+    return 0;
+  return *size > 0 && *position >= 0
+    && *position + *size <= BITS_PER_WORD;
+}
+
 /* Return nonzero if X is the internal local S=1 byte-pointer form used
    for a logical exact-width pointer into a non-byte-aligned packed object.
    The extended exact32 representation instead uses high-six-bit tags
@@ -6299,6 +6319,20 @@ pdp10_const_logical_bit_pointer_p (x)
     return 0;
 
   return s == 1 && p >= 0 && p < BITS_PER_WORD;
+}
+
+/* HImode uses S=1 for a contiguous sixteen-bit logical value.
+   The numeric form obeys the same non-indexed, non-indirect local
+   bit-pointer contract as the symbolic producer. */
+static int
+pdp10_hi_logical_address_v528 (rtx x)
+{
+  pdp10_word36 word;
+  int pos, size;
+
+  return pdp10_const_logical_bit_pointer_p (x)
+    || (pdp10_absolute_byte_address_v528 (x, &word, &pos, &size)
+        && size == 1 && (word & (077ULL << 18)) == 0);
 }
 
 static void
@@ -6404,6 +6438,22 @@ pdp10_print_operand_address (stream, x, mode, flags)
   switch (GET_CODE (x))
     {
     case CONST_INT:
+      if (byte_pointer)
+        {
+          pdp10_word36 word;
+          int pos, size;
+          if (pdp10_absolute_byte_address_v528 (x, &word, &pos, &size))
+            {
+              /* LDB/DPB consume the complete byte pointer from a
+                 literal.  Its selector and I/X bits are data. */
+              if (!(flags & PRINT_OP_NO_BRACKETS))
+                fputc ('[', stream);
+              pdp10_print_unsigned (stream, word);
+              if (!(flags & PRINT_OP_NO_BRACKETS))
+                fputc (']', stream);
+              break;
+            }
+        }
       flags = PRINT_OP_INDIRECT;
       if (TARGET_EXTENDED && INTVAL (x) > 017)
 	flags |= PRINT_OP_GIW;
@@ -10877,7 +10927,7 @@ pdp10_output_maybe_bitptr_hi (operands, sign_extend)
       ptrsrc = gen_rtx_MEM (SImode, XEXP (addr, 0));
       ptrsrc_word = 1;
     }
-  else if (CONSTANT_P (addr) && pdp10_const_logical_bit_pointer_p (addr))
+  else if (CONSTANT_P (addr) && pdp10_hi_logical_address_v528 (addr))
     {
       ptrsrc = addr;
       known_logical_bitptr = 1;
@@ -11112,7 +11162,7 @@ pdp10_loadhi_length (mem)
         return 18;
       if (GET_CODE (addr) == PLUS || GET_CODE (addr) == MEM)
         return 20;
-      if (CONSTANT_P (addr) && pdp10_const_logical_bit_pointer_p (addr))
+      if (CONSTANT_P (addr) && pdp10_hi_logical_address_v528 (addr))
         return 13;
     }
 
@@ -11142,8 +11192,15 @@ pdp10_signed_storehi_length (mem, store, low_alignment)
       || GET_CODE (addr) == MEM)
     return store ? 75 : 80;
 
-  if (CONSTANT_P (addr) && pdp10_const_logical_bit_pointer_p (addr))
+  if (CONSTANT_P (addr) && pdp10_hi_logical_address_v528 (addr))
     return store ? 67 : 71;
+
+  {
+    pdp10_word36 word;
+    int pos, size;
+    if (pdp10_absolute_byte_address_v528 (addr, &word, &pos, &size))
+      return store ? 1 : 2;
+  }
 
   if (CONSTANT_P (addr) && pdp10_const_word36_byte_pointer_p (addr))
     {
@@ -11214,6 +11271,23 @@ pdp10_output_movhi (operands, sign_extend)
       const char *bitmove = pdp10_output_maybe_bitptr_hi (operands, sign_extend);
       if (bitmove != NULL)
         return bitmove;
+    }
+
+  if (address)
+    {
+      pdp10_word36 word;
+      int pos, size;
+      if (pdp10_absolute_byte_address_v528 (address, &word, &pos, &size))
+        {
+          if (store)
+            return "dpb %1,%0";
+          if (!sign_extend)
+            return "ldb %0,%1";
+          /* Raw HImode sign extension is eighteen bits.  Exact16 C
+             values have their own explicit precision conversion. */
+          output_asm_insn ("ldb %0,%1", operands);
+          return "hrre %0,%0";
+        }
     }
 
   /* A constant native POINT address still carries an exact byte
