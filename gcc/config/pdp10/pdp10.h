@@ -1531,6 +1531,19 @@ do {								\
   ((optimize_size && TARGET_166 && !TARGET_EXTENDED) \
    ? COSTS_N_INSNS (2) : (COST))
 
+/* A native word subtraction is tied to its first operand.  When
+   that operand is invariant and a distinct basic IV is subtracted,
+   the original loop must copy the invariant before the subtraction. */
+#define TARGET_LOOP_GIV_COPY_COST_V942(SET, BIV) \
+  (pdp10_pdp6_speed_active_v4 () \
+   && GET_CODE (SET_SRC (SET)) == MINUS \
+   && GET_MODE (SET_SRC (SET)) == SImode \
+   && REG_P (SET_DEST (SET)) \
+   && REG_P (XEXP (SET_SRC (SET), 0)) \
+   && rtx_equal_p (XEXP (SET_SRC (SET), 1), (BIV)) \
+   && !rtx_equal_p (SET_DEST (SET), XEXP (SET_SRC (SET), 0)) \
+   ? COSTS_N_INSNS (1) : 0)
+
 /* Like CONST_COSTS but applies to nonconstant RTL expressions.  This
    can be used, for example, to indicate how costly a multiply
    instruction is.  In writing this macro, you can use the construct

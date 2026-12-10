@@ -4109,6 +4109,23 @@ pdp10_aggregate_word_mem (mem)
   return mem;
 }
 
+/* Keep a legal local symbol+index coordinate when expensive CSE
+   and register optimization are available, or for size.  The
+   generic memory_address path can materialize the symbol for CSE;
+   a PDP-10 indexed effective address needs no extra word or AC.
+   Never bypass validation for a dynamic or byte-pointer address. */
+static rtx
+pdp10_slice_address_v943 (rtx addr)
+{
+  if (TARGET_166 && !TARGET_EXTENDED && (optimize_size || flag_expensive_optimizations)
+      && GET_CODE (addr) == PLUS && REG_P (XEXP (addr, 0))
+      && CONSTANT_P (XEXP (addr, 1))
+      && !pdp10_const_word36_byte_pointer_p (XEXP (addr, 1))
+      && memory_address_p (SImode, addr))
+    return addr;
+  return memory_address (SImode, addr);
+}
+
 /* Construct a physical word reference.  The original MEM's object and
    offset attributes describe a C subobject, not this containing word.
    Do not allow reload or the target output hooks to narrow it again. */
@@ -4118,8 +4135,8 @@ pdp10_slice_word (mem, word)
      HOST_WIDE_INT word;
 {
   rtx ref = gen_rtx_MEM (SImode,
-                        memory_address (SImode,
-                          plus_constant (XEXP (mem, 0), word)));
+                        pdp10_slice_address_v943
+                          (plus_constant (XEXP (mem, 0), word)));
   MEM_VOLATILE_P (ref) = MEM_VOLATILE_P (mem);
   set_mem_align (ref, BITS_PER_WORD);
   return ref;
@@ -4500,10 +4517,33 @@ pdp10_native_record_mem (root, words, volatilep)
      tree root, words;
      int volatilep;
 {
-  rtx mem = expand_expr (root, NULL_RTX, VOIDmode, EXPAND_NORMAL);
-  rtx addr;
+  rtx mem, addr;
+  /* A named static object has a relocatable address.  Keep it as
+     part of the indexed EA rather than creating a CSE pseudo for it.
+     EXPAND_CONST_ADDRESS is safe for this declaration, not for an
+     arbitrary aggregate expression or a dynamic lvalue. */
+  int indexed = TARGET_166 && !TARGET_EXTENDED && (optimize_size || flag_expensive_optimizations)
+    && words && TREE_CODE (root) == VAR_DECL
+    && (TREE_STATIC (root) || DECL_EXTERNAL (root));
+  mem = expand_expr (root, NULL_RTX, VOIDmode,
+                     indexed ? EXPAND_CONST_ADDRESS : EXPAND_NORMAL);
   if (GET_CODE (mem) != MEM)
     abort ();
+  if (indexed && pdp10_const_word36_byte_pointer_p (XEXP (mem, 0)))
+    {
+      rtx base;
+      pdp10_expr_word36 offset;
+      if (pdp10_expr_decompose_symbolic_word36 (XEXP (mem, 0), &base, &offset)
+          && base != NULL_RTX)
+        {
+          addr = plus_constant (base, offset & 0777777ULL);
+          if (memory_address_p (SImode, addr))
+            {
+              mem = replace_equiv_address_nv (mem, addr);
+              set_mem_align (mem, BITS_PER_WORD);
+            }
+        }
+    }
   mem = pdp10_aggregate_word_mem (mem);
   if (!words && !volatilep)
     return mem;
@@ -4511,13 +4551,24 @@ pdp10_native_record_mem (root, words, volatilep)
     addr = XEXP (mem, 0);
   else
     {
-      addr = force_reg (Pmode, XEXP (mem, 0));
-      addr = force_operand (gen_rtx_PLUS (Pmode, addr,
-                expand_expr (words, NULL_RTX, Pmode, EXPAND_NORMAL)), NULL_RTX);
+      rtx base = XEXP (mem, 0);
+      if (TARGET_166 && !TARGET_EXTENDED && (optimize_size || flag_expensive_optimizations)
+          && CONSTANT_P (base) && !pdp10_const_word36_byte_pointer_p (base))
+        {
+          rtx index = force_reg (Pmode, expand_expr (words, NULL_RTX,
+                                                   Pmode, EXPAND_NORMAL));
+          addr = gen_rtx_PLUS (Pmode, index, base);
+        }
+      else
+        {
+          addr = force_reg (Pmode, base);
+          addr = force_operand (gen_rtx_PLUS (Pmode, addr,
+                    expand_expr (words, NULL_RTX, Pmode, EXPAND_NORMAL)), NULL_RTX);
+        }
     }
   /* A fresh physical MEM avoids mutating DECL_RTL.  Volatility must
      survive the computed word address and the final field slice. */
-  mem = gen_rtx_MEM (SImode, memory_address (SImode, addr));
+  mem = gen_rtx_MEM (SImode, pdp10_slice_address_v943 (addr));
   MEM_VOLATILE_P (mem) = volatilep;
   set_mem_align (mem, BITS_PER_WORD);
   return mem;

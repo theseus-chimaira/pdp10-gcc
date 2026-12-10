@@ -4852,6 +4852,28 @@ loop_giv_reduce_benefit (loop, bl, v, test_reg)
      determining code size than run-time benefits.  */
   benefit -= add_cost * bl->biv_count;
 
+#ifdef TARGET_LOOP_GIV_COPY_COST_V942
+  /* A tied subtraction with an invariant minuend must preserve the
+     minuend for the next iteration.  The reduced IV instead uses a
+     destructive constant increment.  Count the otherwise omitted copy. */
+  if (v->giv_type == DEST_REG && !bl->eliminable)
+    {
+      rtx set = single_set (v->insn);
+      rtx next = next_nonnote_insn (v->insn);
+      rtx use = next && GET_CODE (next) == INSN ? single_set (next) : 0;
+      /* V945: a short-lived subtraction immediately negated by its
+         consumer can become the opposite subtraction (or an ADDI).
+         Do not price a separate copy that combine can eliminate.
+         Keeping the original expression also avoids a new live IV. */
+      if (set && GET_CODE (SET_SRC (set)) == MINUS
+          && loop_invariant_p (loop, XEXP (SET_SRC (set), 0)) == 1
+          && !(v->lifetime == 1 && use && GET_CODE (SET_SRC (use)) == NEG
+               && rtx_equal_p (XEXP (SET_SRC (use), 0), SET_DEST (set))))
+        benefit += TARGET_LOOP_GIV_COPY_COST_V942 (set, v->src_reg);
+    }
+#endif
+
+
   /* Decide whether to strength-reduce this giv or to leave the code
      unchanged (recompute it from the biv each time it is used).  This
      decision can be made independently for each giv.  */
