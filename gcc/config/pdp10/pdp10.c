@@ -12276,6 +12276,15 @@ pdp10_extension_bits_v28 (rtx x, int sign, rtx insn, int depth)
       return BITS_PER_WORD-n-sign;
 
     case UNSPEC:
+      /* The local MOVEI pattern returns an 18-bit effective address.
+         Do not generalize UNSPEC_ADDRESS: ADDI also uses that code
+         but adds to the full accumulator.  Require the actual pattern. */
+      if (TARGET_166 && !TARGET_EXTENDED && optimize && insn
+          && XINT (x, 1) == UNSPEC_ADDRESS && XVECLEN (x, 0) == 1
+          && GET_CODE (PATTERN (insn)) == SET
+          && SET_SRC (PATTERN (insn)) == x
+          && recog_memoized (insn) == CODE_FOR_MOVEI)
+        return 18 - sign;
       if (XVECLEN (x, 0) != 2 || GET_CODE (XVECEXP (x, 0, 1)) != CONST_INT)
         return 0;
       n = INTVAL (XVECEXP (x, 0, 1));

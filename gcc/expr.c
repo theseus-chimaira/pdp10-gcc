@@ -5250,7 +5250,15 @@ pdp10_volatile_halfword_v898 (ptr, unsignedp, value)
   if (value)
     pdp10_packed_scalar_store (mem, 27, 18, result);
   else
-    emit_move_insn (result, pdp10_packed_scalar_load (mem, 27, 18, 1));
+    {
+      rtx tail = gen_reg_rtx (SImode);
+      emit_insn (gen_pdp10_load_physical_byte_v1018
+                 (result, mem, GEN_INT (27)));
+      emit_insn (gen_pdp10_load_physical_byte_v1018
+                 (tail, pdp10_slice_word (mem, 1), const0_rtx));
+      emit_insn (gen_ashlsi3 (result, result, GEN_INT (9)));
+      emit_insn (gen_iorsi3 (result, result, tail));
+    }
   emit_label (done);
   if (!value && !unsignedp)
     {
@@ -5562,8 +5570,11 @@ pdp10_indirect_packed_scalar (root, dynamic, byte_stride, pos, width, unsignedp,
         }
       return convert_modes (SImode, QImode, byte, unsignedp);
     }
-  if (TARGET_166 && optimize_size && volatilep && width == 18
-      && pos % BITS_PER_UNIT == 0)
+  /* A native partial store avoids a separate read/mask/write sequence.
+     For loads the alternate word/shift sequence can be smaller and
+     does not need a byte-pointer literal on the crossing path. */
+  if (TARGET_166 && optimize && (optimize_size || value)
+      && volatilep && width == 18 && pos % BITS_PER_UNIT == 0)
     return pdp10_volatile_halfword_v898 (ptr, unsignedp, value);
   addr = gen_reg_rtx (Pmode);
   emit_insn (gen_HRRZ (addr, ptr));

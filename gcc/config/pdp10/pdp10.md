@@ -1830,6 +1830,21 @@
 ;; A scalar slot occupies a word, but a narrow store may preserve its
 ;; unused bits (DPB or HRRM).  An explicit zero_extract must therefore
 ;; clear those bits even when the source has scalar memory attributes.
+;; A physical nine-bit slice of an already word-addressed MEM.
+;; Preserve its volatility; unlike a generic C byte address this is
+;; not a pointer that needs native/logical dispatch.
+(define_insn "pdp10_load_physical_byte_v1018"
+  [(set (match_operand:SI 0 "register_operand" "=r")
+        (zero_extract:SI
+          (match_operand:SI 1 "pdp10_maybe_volatile_memory_operand" "m")
+          (const_int 9) (match_operand:SI 2 "const_int_operand" "")))]
+  "TARGET_166 && !TARGET_EXTENDED && optimize
+   && (INTVAL (operands[2]) == 0 || INTVAL (operands[2]) == 27)"
+  {
+    return INTVAL (operands[2]) == 0
+      ? "ldb %0,[POINT 9,%W1,8]" : "ldb %0,[POINT 9,%W1,35]";
+  })
+
 (define_insn "*scalar_qi_extzv_memsi"
   [(set (match_operand:SI 0 "register_operand" "=r")
         (zero_extract:SI (match_operand:SI 1 "pdp10_maybe_volatile_memory_operand" "m")
@@ -5279,6 +5294,38 @@
   [(set_attr "length" "2")])
 
 ;; IOR -- iorsi3
+
+;; Replace a complete left half with an immediate, retaining Y.
+(define_insn "*pdp10_replace_lh_v986"
+  [(set (match_operand:SI 0 "register_operand" "=r")
+        (ior:SI (and:SI (match_operand:SI 1 "register_operand" "0")
+                        (const_int RIGHT_HALF))
+                (match_operand:SI 2 "const_int_operand" "L")))]
+  "TARGET_166 && !TARGET_EXTENDED && optimize"
+  "hrli %0,%S2")
+
+;; Reload has exposed the two tied operations.  Preserve their final
+;; full-register result without carrying an intermediate zeroed LH.
+(define_peephole2
+  [(set (match_operand:SI 0 "register_operand" "")
+        (and:SI (match_dup 0) (const_int RIGHT_HALF)))
+   (set (match_dup 0)
+        (ior:SI (match_dup 0) (match_operand:SI 1 "const_int_operand" "")))]
+  "TARGET_166 && !TARGET_EXTENDED && optimize
+   && pdp10_const_ok_for_letter_p (INTVAL (operands[1]), 'L')"
+  [(set (match_dup 0)
+        (ior:SI (and:SI (match_dup 0) (const_int RIGHT_HALF))
+                (match_dup 1)))])
+
+;; Native halfword instructions take distinct input/output ACs.
+(define_peephole2
+  [(set (match_operand:SI 0 "register_operand" "")
+        (match_operand:SI 1 "register_operand" ""))
+   (set (match_dup 0)
+        (and:SI (match_dup 0) (match_operand:SI 2 "const_int_operand" "")))]
+  "TARGET_166 && !TARGET_EXTENDED && optimize
+   && (INTVAL (operands[2]) == RIGHT_HALF || INTVAL (operands[2]) == LEFT_HALF)"
+  [(set (match_dup 0) (and:SI (match_dup 1) (match_dup 2)))])
 
 (define_insn "iorsi3"
   [(set (match_operand:SI 0 "nonimmediate_operand" "=r,r,r,r,r,m")
