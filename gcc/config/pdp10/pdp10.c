@@ -12281,6 +12281,14 @@ pdp10_extension_bits_v28 (rtx x, int sign, rtx insn, int depth)
       n = INTVAL (XVECEXP (x, 0, 1));
       if (n <= 0 || n >= BITS_PER_WORD)
         return 0;
+      /* Native byte loads explicitly zero-fill the accumulator.  The
+         width is also used by the register forwarding patterns.  Do
+         not infer this from an arbitrary HI/QI memory reference. */
+      if (TARGET_166 && optimize && XINT (x, 1) == UNSPEC_NATIVE_BYTE
+          && (GET_MODE (XVECEXP (x, 0, 0)) == HImode
+              || GET_MODE (XVECEXP (x, 0, 0)) == QImode)
+          && n <= GET_MODE_BITSIZE (GET_MODE (XVECEXP (x, 0, 0))))
+        return BITS_PER_WORD - n - sign;
       if (XINT (x, 1) == UNSPEC_SIGN_EXTEND)
         return sign ? n : 0;
       if (XINT (x, 1) == UNSPEC_ZERO_EXTEND || XINT (x, 1) == UNSPEC_TRUNCATE)
@@ -16464,7 +16472,7 @@ expand_adjust_byte_pointer_size (int byte_size, rtx target, rtx op0, rtx op1)
   /* Two slots imply a remainder of zero or one.  The preceding zero
      test already establishes that exactly one increment is needed.
      Do not allocate a countdown or execute a redundant loop branch. */
-  if (optimize_size && TARGET_166 && slots == 2)
+  if (optimize && TARGET_166 && slots == 2)
     pdp10_emit_ibp1 (saved, saved);
   else
     {
