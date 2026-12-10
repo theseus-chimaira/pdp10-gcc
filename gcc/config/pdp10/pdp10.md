@@ -5053,6 +5053,30 @@
   ""
   "")
 
+;; In size mode share the native byte literal with other accesses.
+(define_insn "*pdp10_low9_frame_extract_v955"
+  [(set (match_operand:SI 0 "register_operand" "=r")
+        (and:SI (match_operand:SI 1 "pdp10_maybe_volatile_memory_operand" "m")
+                (const_int 511)))]
+  "TARGET_166 && !TARGET_EXTENDED && optimize_size && reload_completed
+   && pdp10_low9_frame_word_v955 (operands[1])"
+  "ldb %0,[POINT 9,%W1,35]")
+
+;; A zero-extending frame-to-word copy need not materialize the
+;; full source word.  Match the complete post-reload copy and leave
+;; general arithmetic/compare consumers to their existing cost model.
+(define_peephole2
+  [(set (match_operand:SI 0 "register_operand" "")
+        (match_operand:SI 1 "pdp10_maybe_volatile_memory_operand" ""))
+   (set (match_dup 0)
+        (and:SI (match_dup 0) (const_int 511)))
+   (set (match_operand:SI 2 "pdp10_maybe_volatile_memory_operand" "")
+        (match_dup 0))]
+  "TARGET_166 && !TARGET_EXTENDED && optimize_size
+   && pdp10_low9_frame_word_v955 (operands[1])"
+  [(set (match_dup 0) (and:SI (match_dup 1) (const_int 511)))
+   (set (match_dup 2) (match_dup 0))])
+
 (define_insn "*andsi3"
   [(set (match_operand:SI 0 "nonimmediate_operand" "=r,r,r,r,r,m")
         (and:SI (match_operand:SI 1 "reg_or_mem_operand" "%0,0,0,0,0,0")

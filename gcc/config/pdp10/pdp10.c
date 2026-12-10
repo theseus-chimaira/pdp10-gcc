@@ -11632,6 +11632,17 @@ pdp10_expand_narrow_subreg_move (dest, src)
    pattern in some special cases.  Return zero if nothing special has
    to be done, nonzero otherwise.  */
 
+/* An aligned physical frame word needs no byte-pointer reconstruction.
+   A rightmost byte extraction occupies one instruction plus a literal;
+   the assembler shares identical literals with stores and other loads. */
+int
+pdp10_low9_frame_word_v955 (rtx mem)
+{
+  return GET_CODE (mem) == MEM && GET_MODE (mem) == SImode
+    && MEM_ALIGN (mem) >= BITS_PER_WORD
+    && pdp10_frame_address_p (XEXP (mem, 0));
+}
+
 int
 pdp10_expand_extzv (operands)
      rtx *operands;
@@ -16197,11 +16208,13 @@ pdp10_end_typed_ibp_v142 (rtx pointer, rtx carrier)
    hard registers and unknown definitions.  Bound the scan independently
    of function size; this is a proof, not a speculative optimization.  */
 static int
-pdp10_local_pointer_proof_v844 (rtx value, unsigned int *lh, rtx *symbol, pdp10_word36 *encoded)
+pdp10_local_pointer_proof_v923 (rtx value, unsigned int *lh, rtx *symbol,
+                                 pdp10_word36 *encoded, rtx *frame)
 {
   rtx insn = get_last_insn ();
   unsigned int mask = 0;
   int low_or = 0;
+  int masked = 0;
   int budget = 128;
 
   while (budget-- > 0)
@@ -16212,6 +16225,8 @@ pdp10_local_pointer_proof_v844 (rtx value, unsigned int *lh, rtx *symbol, pdp10_
       if (pdp10_decompose_symbolic_word36 (value, &base, &word)
           && (!base || pdp10_const_word36_byte_pointer_p (value)))
         {
+          if (frame)
+            return 0;
           *lh = mask | (unsigned int) (word >> 18);
           if (symbol && encoded && !low_or && base)
             {
@@ -16223,6 +16238,21 @@ pdp10_local_pointer_proof_v844 (rtx value, unsigned int *lh, rtx *symbol, pdp10_
       if (GET_CODE (value) == UNSPEC && XINT (value, 1) == UNSPEC_ADDRESS)
         {
           *lh = mask;
+          if (frame)
+            {
+              rtx addr = XVECEXP (value, 0, 0);
+              rtx origin = addr;
+              if (GET_CODE (addr) == PLUS
+                  && GET_CODE (XEXP (addr, 1)) == CONST_INT)
+                origin = XEXP (addr, 0);
+              /* These virtual frame bases are invariant until elimination.
+                 Do not reconstruct an arbitrary earlier register value. */
+              if (low_or || (origin != virtual_stack_vars_rtx
+                             && origin != virtual_incoming_args_rtx))
+                return 0;
+              *frame = addr;
+              return 1;
+            }
           /* MOVEI of a relocatable word origin, followed only by
              selector ORs, also has an exact symbolic representation. */
           if (symbol && encoded && !low_or
@@ -16238,7 +16268,8 @@ pdp10_local_pointer_proof_v844 (rtx value, unsigned int *lh, rtx *symbol, pdp10_
       if (GET_CODE (value) == IOR
           && pdp10_extract_word36_constant (XEXP (value, 1), &word))
         {
-          mask |= (unsigned int) (word >> 18);
+          if (!masked)
+            mask |= (unsigned int) (word >> 18);
           if (word & ADDRESS_MASK)
             low_or = 1;
           value = XEXP (value, 0);
@@ -16251,6 +16282,15 @@ pdp10_local_pointer_proof_v844 (rtx value, unsigned int *lh, rtx *symbol, pdp10_
           && pdp10_extract_word36_constant (XEXP (value, 1), &word)
           && (word >> 18) == 0)
         {
+          if (frame)
+            {
+              /* Only a full Y mask preserves the word coordinate. */
+              if (word != ADDRESS_MASK)
+                return 0;
+              masked = 1;
+              value = XEXP (value, 0);
+              continue;
+            }
           *lh = mask;
           return 1;
         }
@@ -16285,7 +16325,7 @@ pdp10_local_pointer_proof_v844 (rtx value, unsigned int *lh, rtx *symbol, pdp10_
 static int
 pdp10_local_pointer_lh_v613 (rtx value, unsigned int *lh)
 {
-  return pdp10_local_pointer_proof_v844 (value, lh, NULL, NULL);
+  return pdp10_local_pointer_proof_v923 (value, lh, NULL, NULL, NULL);
 }
 
 /* Recover a fixed physical origin from a proven local native byte
@@ -16303,6 +16343,61 @@ pdp10_known_byte_origin_v833 (rtx ptr)
       || pos % BITS_PER_UNIT)
     return -1;
   return BITS_PER_WORD - BITS_PER_UNIT - pos;
+}
+
+/* A native narrow store needs no logical S=1 dispatch if the
+   address construction proves its architectural selector.  Preserve
+   volatility and use a conservative alias set for the containing word. */
+int
+pdp10_expand_known_narrow_store_v954 (rtx dest, rtx src)
+{
+  unsigned int lh, size, pos;
+  rtx value, frame = NULL_RTX;
+  unsigned int frame_lh;
+  if (!TARGET_166 || TARGET_EXTENDED || !optimize || no_new_pseudos
+      || GET_CODE (dest) != MEM
+      || (GET_MODE (dest) != HImode && GET_MODE (dest) != QImode)
+      || !REG_P (XEXP (dest, 0))
+      /* Do not evaluate a memory source after proving the destination:
+         an auto-update or another side effect could change its address. */
+      || !(REG_P (src) || GET_CODE (src) == CONST_INT
+           || (GET_CODE (src) == SUBREG && REG_P (SUBREG_REG (src))
+               && subreg_lowpart_p (src)))
+      || !pdp10_local_pointer_lh_v613 (XEXP (dest, 0), &lh))
+    return 0;
+  size = (lh >> 6) & 077;
+  pos = lh >> 12;
+  if ((lh & 077) != 0
+      || (GET_MODE (dest) == HImode ? (size != 16 && size != 18) : size != 9)
+      || pos > 36 - size)
+    return 0;
+  if (pdp10_local_pointer_proof_v923 (XEXP (dest, 0), &frame_lh,
+                                      NULL, NULL, &frame)
+      && frame_lh != lh)
+    frame = NULL_RTX;
+  if (GET_MODE (dest) == QImode && !frame)
+    return 0;
+  value = force_reg (SImode, convert_to_mode (SImode, src, 1));
+  /* The proven local pointer has no I or X bits.  Its low half is
+     the physical word address, and P/S determines the constant slice.
+     A fresh word MEM avoids attaching narrow scalar attributes to the
+     containing word.  The mask exposes redundant selector construction
+     to combine without relying on an untracked earlier register value. */
+  {
+    rtx addr = frame;
+    rtx word;
+    if (!addr)
+      {
+        addr = gen_reg_rtx (Pmode);
+        emit_insn (gen_andsi3 (addr, XEXP (dest, 0), GEN_INT (ADDRESS_MASK)));
+      }
+    word = gen_rtx_MEM (SImode, memory_address (SImode, addr));
+    MEM_VOLATILE_P (word) = MEM_VOLATILE_P (dest);
+    set_mem_align (word, BITS_PER_WORD);
+    emit_insn (gen_insv (word, GEN_INT (size),
+                         GEN_INT (36 - size - pos), value));
+  }
+  return 1;
 }
 
 /* A residual advance cannot carry out of Y if its entire bounded run
@@ -16460,7 +16555,7 @@ maybe_expand_ibp (int byte_size, rtx op0, rtx op1, long long increment)
       unsigned int lh;
       int origin = pdp10_known_byte_origin_v833 (op1);
       if (origin >= 0
-          && pdp10_local_pointer_proof_v844 (op1, &lh, &symbol, &encoded)
+          && pdp10_local_pointer_proof_v923 (op1, &lh, &symbol, &encoded, NULL)
           && symbol)
         {
           rest = pdp10_adjbp_slots_v141 (&words, UNITS_PER_WORD,

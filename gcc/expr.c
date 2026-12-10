@@ -3096,6 +3096,13 @@ emit_move_insn (x, y)
   if (mode == BLKmode)
     abort ();
 
+#if REAL_BITS_PER_UNIT == 36
+  /* Prove the selector before the generated move expander starts its
+     private instruction sequence. */
+  if ((mode == HImode || mode == QImode)
+      && pdp10_expand_known_narrow_store_v954 (x, y))
+    return get_last_insn ();
+#endif
   last_insn = emit_move_insn_1 (x, y);
 
   if (y_cst && GET_CODE (x) == REG)

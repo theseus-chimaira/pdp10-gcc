@@ -7879,6 +7879,79 @@ product_cheap_p (a, b)
   return win;
 }
 
+/* Recover the induction variable hidden by sign-bit biasing of an
+   unsigned constant comparison.  The adjacent full SET is the exact
+   reaching definition, not an inferred type or a stale register note.
+   Admit only ascending, unit-stride basic induction variables with
+   constant nonnegative bounds: the iteration count is then exact and
+   cannot cross either the signed or unsigned wrap boundary.  Leave
+   runtime bounds and all other forms to the existing analysis. */
+static rtx
+loop_unbias_counter_v923 (loop, jump, comparison, earliest)
+     struct loop *loop;
+     rtx jump, comparison;
+     rtx *earliest;
+{
+  struct loop_ivs *ivs = LOOP_IVS (loop);
+  struct iv_class *bl;
+  rtx dest, bound, prev, set, src, reg, mask, increment, p;
+  enum machine_mode mode;
+  HOST_WIDE_INT sign, limit;
+
+  if (GET_CODE (comparison) != LT)
+    return comparison;
+  dest = XEXP (comparison, 0);
+  bound = XEXP (comparison, 1);
+  if (!REG_P (dest) || REGNO (dest) < FIRST_PSEUDO_REGISTER
+      || GET_CODE (bound) != CONST_INT
+      || INTVAL (bound) >= 0)
+    return comparison;
+  mode = GET_MODE (dest);
+  if (GET_MODE_CLASS (mode) != MODE_INT
+      || GET_MODE_BITSIZE (mode) >= HOST_BITS_PER_WIDE_INT)
+    return comparison;
+  sign = trunc_int_for_mode ((unsigned HOST_WIDE_INT) 1
+                             << (GET_MODE_BITSIZE (mode) - 1), mode);
+  prev = prev_nonnote_insn (jump);
+  if (!prev || GET_CODE (prev) != INSN
+      || GET_CODE (PATTERN (prev)) != SET
+      || FIND_REG_INC_NOTE (prev, NULL_RTX))
+    return comparison;
+  set = PATTERN (prev);
+  src = SET_SRC (set);
+  if (!rtx_equal_p (SET_DEST (set), dest) || GET_CODE (src) != XOR
+      || GET_MODE (src) != mode)
+    return comparison;
+  reg = XEXP (src, 0);
+  mask = XEXP (src, 1);
+  if (!REG_P (reg) || GET_MODE (reg) != mode
+      || rtx_equal_p (reg, dest) || GET_CODE (mask) != CONST_INT
+      || INTVAL (mask) != sign || REGNO (reg) >= ivs->n_regs
+      || REG_IV_TYPE (ivs, REGNO (reg)) != BASIC_INDUCT)
+    return comparison;
+  bl = REG_IV_CLASS (ivs, REGNO (reg));
+  if (!bl->initial_value || GET_CODE (bl->initial_value) != CONST_INT
+      || !bl->biv->always_executed || bl->biv->maybe_multiple)
+    return comparison;
+  limit = trunc_int_for_mode (INTVAL (bound) ^ sign, mode);
+  increment = biv_total_increment (bl);
+  if (limit <= 0 || INTVAL (bl->initial_value) < 0
+      || INTVAL (bl->initial_value) >= limit || increment != const1_rtx)
+    return comparison;
+  if (bl->biv_count != 1)
+    return comparison;
+  /* The reversal pass deletes the bias SET.  Prove that its result
+     has no other use, including outside the loop or in another note.
+     regscan bounds alone can be stale during strength reduction. */
+  for (p = get_insns (); p; p = NEXT_INSN (p))
+    if (p != prev && p != jump && INSN_P (p)
+        && (reg_mentioned_p (dest, PATTERN (p))
+            || reg_mentioned_p (dest, REG_NOTES (p))))
+      return comparison;
+  *earliest = prev;
+  return gen_rtx_LT (VOIDmode, reg, GEN_INT (limit));
+}
+
 /* Check to see if loop can be terminated by a "decrement and branch until
    zero" instruction.  If so, add a REG_NONNEG note to the branch insn if so.
    Also try reversing an increment loop to a decrement loop
@@ -7930,6 +8003,12 @@ check_dbra_loop (loop, insn_count)
   /* Try to compute whether the compare/branch at the loop end is one or
      two instructions.  */
   get_condition (jump, &first_compare);
+  /* Recover the original counter for reversal, not for unrolling or
+     allocating an additional count register.  The existing reversal
+     pass verifies uses and preserves the induction variable's exit value. */
+  if (first_compare == jump)
+    comparison = loop_unbias_counter_v923 (loop, jump, comparison,
+                                           &first_compare);
   if (first_compare == jump)
     compare_and_branch = 1;
   else if (first_compare == prev_nonnote_insn (jump))
