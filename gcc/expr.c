@@ -4599,6 +4599,16 @@ pdp10_packed_scalar_store (mem, pos, width, value)
 {
   HOST_WIDE_INT first = MIN (width, BITS_PER_WORD - pos % BITS_PER_WORD);
   rtx word = pdp10_slice_word (mem, pos / BITS_PER_WORD);
+  if (TARGET_166 && !TARGET_EXTENDED && optimize_size && value == const0_rtx
+      && first == 18 && pos % 18 == 0 && (width == 18 || width == 36))
+    {
+      emit_insn (gen_pdp10_clear_physical_halfword_v928
+                 (word, GEN_INT (pos % BITS_PER_WORD)));
+      if (width == 36)
+        emit_insn (gen_pdp10_clear_physical_halfword_v928
+                   (pdp10_slice_word (mem, pos / BITS_PER_WORD + 1), const0_rtx));
+      return;
+    }
   value = force_reg (SImode, value);
   if (first == BITS_PER_WORD)
     emit_move_insn (word, value);

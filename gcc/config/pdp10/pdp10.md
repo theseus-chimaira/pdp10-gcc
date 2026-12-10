@@ -2011,6 +2011,21 @@
   ""
   "*return pdp10_output_insv (insn, operands);")
 
+;; Clearing a complete physical halfword needs no source AC.  The
+;; self halfword instruction reads and writes exactly that word, while
+;; preserving the other half.  Retain the partial-store RTL semantics.
+(define_insn "pdp10_clear_physical_halfword_v928"
+  [(set (zero_extract:SI
+          (match_operand:SI 0 "pdp10_maybe_volatile_memory_operand" "+m")
+          (const_int 18)
+          (match_operand:SI 1 "const_int_operand" "i"))
+        (const_int 0))]
+  "TARGET_166 && !TARGET_EXTENDED && optimize_size
+   && (INTVAL (operands[1]) == 0 || INTVAL (operands[1]) == 18)"
+  {
+    return INTVAL (operands[1]) == 0 ? "hrrzs %@%W0" : "hllzs %@%W0";
+  })
+
 ;; Prefer the explicit DPB path for 32-bit stores into a word.  This is
 ;; still an insert, not a full-word store: the remaining four bits of the
 ;; containing word must be preserved.
