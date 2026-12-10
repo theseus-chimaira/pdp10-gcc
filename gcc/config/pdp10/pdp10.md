@@ -7162,7 +7162,7 @@
 (define_insn "doloop_end"
   [(set (pc)
 	(if_then_else
-	 (ge (plus:SI (match_operand:SI 0 "register_operand" "+r")
+	 (ge (plus:SI (match_operand:SI 0 "nonimmediate_operand" "+r,m")
 		      (const_int -1))
 	     (const_int 0))
 	 (label_ref (match_operand 4 "" ""))
@@ -7173,7 +7173,16 @@
    (use (match_operand 2 "" ""))	; max iterations
    (use (match_operand 3 "" ""))]	; loop level
   ""
-  "sojge %0,%l4%; doloop_end")
+  {
+    if (which_alternative == 0)
+      return "sojge %0,%l4%; doloop_end";
+    /* A spilled count must be decremented in its home: no reload
+       may write it back after a taken branch.  SOSL skips the
+       following jump when the decremented count is negative. */
+    output_asm_insn ("sosl %@%0", operands);
+    return pdp10_output_jrst (operands[4]);
+  }
+  [(set_attr "length" "1,2")])
 
 (define_insn "decrement_and_branch_until_zero"
   [(set (pc)
