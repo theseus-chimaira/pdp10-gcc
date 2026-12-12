@@ -1825,6 +1825,7 @@ extern int rtx_cost			PARAMS ((rtx, enum rtx_code));
 extern int address_cost			PARAMS ((rtx, enum machine_mode));
 extern int delete_trivially_dead_insns	PARAMS ((rtx, int));
 #ifdef BUFSIZ
+extern void cse_fold_invariant_typed_residuals_v1549 PARAMS ((rtx, int));
 extern int cse_main			PARAMS ((rtx, int, int, FILE *));
 #endif
 extern void cse_end_of_basic_block	PARAMS ((rtx,

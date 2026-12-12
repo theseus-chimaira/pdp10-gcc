@@ -2686,6 +2686,9 @@ rest_of_compilation (decl)
 
       reg_scan (insns, max_reg_num (), 1);
 
+#ifdef TARGET_CSE_TYPED_RESIDUAL_P_V1546
+      cse_fold_invariant_typed_residuals_v1549 (insns, max_reg_num ());
+#endif
       tem = cse_main (insns, max_reg_num (), 0, rtl_dump_file);
       if (tem)
 	rebuild_jump_labels (insns);
@@ -2736,6 +2739,7 @@ rest_of_compilation (decl)
     {
       int save_csb, save_cfj;
       int tem2 = 0;
+      int size_cleanup_v1907 = 0;
 
       timevar_push (TV_GCSE);
       open_dump_file (DFI_gcse, decl);
@@ -2751,7 +2755,22 @@ rest_of_compilation (decl)
 
       /* If -fexpensive-optimizations, re-run CSE to clean up things done
 	 by gcse.  */
-      if (flag_expensive_optimizations)
+      /* V1907: do not perturb the input of loop strength reduction
+         with an additional size cleanup.  Reuse the loop notes already
+         consumed by the following loop pass. */
+      if (optimize_size && TARGET_166 && !TARGET_EXTENDED)
+        {
+          rtx p;
+          size_cleanup_v1907 = 1;
+          for (p = insns; p; p = NEXT_INSN (p))
+            if (GET_CODE (p) == NOTE
+                && NOTE_LINE_NUMBER (p) == NOTE_INSN_LOOP_BEG)
+              {
+                size_cleanup_v1907 = 0;
+                break;
+              }
+        }
+      if (flag_expensive_optimizations || size_cleanup_v1907)
 	{
 	  timevar_push (TV_CSE);
 	  reg_scan (insns, max_reg_num (), 1);
@@ -3315,6 +3334,11 @@ rest_of_compilation (decl)
 	  reorder_basic_blocks ();
 	  cleanup_cfg (CLEANUP_EXPENSIVE | CLEANUP_POST_REGSTACK);
 	}
+#ifdef TARGET_SIZE_TERMINAL_CHAIN_V1486
+      else if (TARGET_SIZE_TERMINAL_CHAIN_V1486 ()
+               && reorder_terminal_chain_for_size_v1486 ())
+        cleanup_cfg (CLEANUP_EXPENSIVE | CLEANUP_POST_REGSTACK);
+#endif
 
       close_dump_file (DFI_bbro, print_rtl_with_bb, insns);
       timevar_pop (TV_REORDER_BLOCKS);

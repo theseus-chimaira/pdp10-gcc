@@ -4358,6 +4358,43 @@ build_modify_expr (lhs, modifycode, rhs)
   if (modifycode != NOP_EXPR)
     {
       lhs = stabilize_reference (lhs);
+#ifdef __PDP10_H__
+      /* A dynamic native byte address contains a residual loop on
+         Type 166.  Stabilizing only the index leaves two copies of
+         that loop, which ordinary CSE cannot merge.  Save the exact
+         address of an addressable byte array in an indirect naturally
+         byte-addressed record.  Do not reinterpret bit-fields or physical slices. */
+      if (optimize && TARGET_166 && !TARGET_EXTENDED
+          && TREE_CODE (lhs) == ARRAY_REF
+          && TREE_CODE (lhstype) == INTEGER_TYPE
+          && TYPE_MODE (lhstype) == QImode
+          && TYPE_PRECISION (lhstype) == BITS_PER_UNIT
+          && !TREE_CONSTANT (TREE_OPERAND (lhs, 1))
+          && TREE_CODE (TREE_OPERAND (lhs, 0)) == COMPONENT_REF
+          && !TREE_THIS_VOLATILE (lhs)
+          && !TREE_THIS_VOLATILE (TREE_OPERAND (lhs, 0)))
+        {
+          tree record = TREE_OPERAND (TREE_OPERAND (lhs, 0), 0);
+          tree field = TREE_OPERAND (TREE_OPERAND (lhs, 0), 1);
+          if (TREE_CODE (record) == INDIRECT_REF
+              && TREE_CODE (TREE_TYPE (record)) == RECORD_TYPE
+              && !TYPE_PACKED (TREE_TYPE (record))
+              && pdp10_bytesize (TREE_TYPE (record)) == BITS_PER_UNIT
+              && !TREE_THIS_VOLATILE (record)
+              && TREE_CODE (field) == FIELD_DECL
+              && !DECL_PACKED (field) && !DECL_BIT_FIELD (field)
+              && pdp10_preserve_array_ref_address_p (lhs))
+            {
+              tree addr = build1 (ADDR_EXPR, build_pointer_type (lhstype), lhs);
+              tree saved = save_expr (addr);
+              tree ref = build1 (INDIRECT_REF, lhstype, saved);
+              TREE_READONLY (ref) = TREE_READONLY (lhs);
+              TREE_SIDE_EFFECTS (ref) = TREE_SIDE_EFFECTS (lhs);
+              TREE_THIS_VOLATILE (ref) = TREE_THIS_VOLATILE (lhs);
+              lhs = ref;
+            }
+        }
+#endif
       newrhs = build_binary_op (modifycode, lhs, rhs, 1);
     }
 

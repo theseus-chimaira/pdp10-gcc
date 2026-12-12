@@ -90,6 +90,11 @@
 #include "output.h"
 #include "cfglayout.h"
 #include "target.h"
+#ifdef TARGET_SIZE_TERMINAL_CHAIN_V1486
+#include "insn-config.h"
+#include "recog.h"
+#include "insn-attr.h"
+#endif
 
 /* Local function prototypes.  */
 static void make_reorder_chain		PARAMS ((void));
@@ -131,6 +136,175 @@ make_reorder_chain ()
   while (next);
   RBI (prev)->next = NULL;
 }
+
+#ifdef TARGET_SIZE_TERMINAL_CHAIN_V1486
+/* V1971: keep a forward short-circuit chain contiguous when its last
+   conditional can become a one-word skip over a single instruction.
+   Placing the common join before the chain can destroy the skip and
+   require a compensation jump.  Without measured probabilities,
+   prefer this structural saving to guessed hot-edge placement.
+   Restrict to a pure comparison chain and a single Boolean register
+   assignment, rather than a chain with calls or a memory update. */
+static int
+pdp10_short_skip_chain_v1971 (basic_block bb, basic_block join)
+{
+  basic_block cur = bb;
+  edge e, fall, taken;
+  rtx p, set, real = NULL_RTX;
+
+  if (join == EXIT_BLOCK_PTR || join->index <= bb->index + 1
+      || RBI (join)->visited)
+    return 0;
+
+  while (any_condjump_p (cur->end))
+    {
+      /* Interior tests must be pure comparisons, not blocks that
+         evaluate further values or call functions. */
+      if (cur != bb)
+        for (p = cur->head; p != cur->end; p = NEXT_INSN (p))
+          if (INSN_P (p))
+            return 0;
+
+      fall = taken = NULL;
+      for (e = cur->succ; e; e = e->succ_next)
+        {
+          if (e->flags & EDGE_COMPLEX)
+            return 0;
+          if (e->flags & EDGE_FALLTHRU)
+            {
+              if (fall)
+                return 0;
+              fall = e;
+            }
+          else
+            {
+              if (taken)
+                return 0;
+              taken = e;
+            }
+        }
+      if (!fall || !taken || taken->dest != join
+          || fall->dest == EXIT_BLOCK_PTR
+          || fall->dest->index != cur->index + 1
+          || fall->dest->index >= join->index
+          || RBI (fall->dest)->visited)
+        return 0;
+      cur = fall->dest;
+    }
+
+  if (cur->index + 1 != join->index || !cur->succ
+      || cur->succ->succ_next || cur->succ->dest != join
+      || !(cur->succ->flags & EDGE_FALLTHRU)
+      || (cur->succ->flags & EDGE_COMPLEX))
+    return 0;
+
+  for (p = cur->head; ; p = NEXT_INSN (p))
+    {
+      if (INSN_P (p))
+        {
+          if (GET_CODE (p) != INSN || real
+              || recog_memoized (p) < 0
+              || insn_default_length (p) != 1)
+            return 0;
+          set = single_set (p);
+          if (!set || GET_CODE (PATTERN (p)) != SET
+              || !REG_P (SET_DEST (set))
+              || (SET_SRC (set) != const0_rtx && SET_SRC (set) != const1_rtx))
+            return 0;
+          real = p;
+        }
+      else if (GET_CODE (p) != NOTE && GET_CODE (p) != CODE_LABEL)
+        return 0;
+      if (p == cur->end)
+        break;
+    }
+  return real != NULL_RTX;
+}
+#endif
+
+#ifdef TARGET_SIZE_TERMINAL_CHAIN_V1486
+/* V2058: do not move a shared epilogue ahead of a forward chain of
+   independent checks.  Doing so introduces a compensation jump on
+   the final successful path, without removing an epilogue instruction.
+   Only use the original layout for a contiguous chain which reaches
+   the same terminal block through all of its taken edges. */
+static int
+pdp10_shared_terminal_checks_v2058 (basic_block bb, basic_block join)
+{
+  basic_block cur = bb;
+  edge e, fall, taken;
+  int checks = 0, preds = 0, first = bb->index, i;
+  rtx p;
+  if (join == EXIT_BLOCK_PTR || join->index <= bb->index + 1
+      || RBI (join)->visited || !returnjump_p (join->end)
+      || !join->succ || join->succ->succ_next
+      || join->succ->dest != EXIT_BLOCK_PTR)
+    return 0;
+  /* Preserve the final suffix too. Otherwise the greedy layout
+     merely moves the same epilogue ahead of the last two checks. */
+  for (e = join->pred; e; e = e->pred_next)
+    {
+      if (e->flags & EDGE_COMPLEX)
+        return 0;
+      if (e->src == ENTRY_BLOCK_PTR || e->src->index >= join->index)
+        return 0;
+      if (e->src->index < first)
+        first = e->src->index;
+      ++preds;
+    }
+  if (preds < 4)
+    return 0;
+  /* Calls in the continuation can have different dynamic instruction
+     costs after relocation; preserve their existing speed layout.
+     Exclude calls after the first check, including the final suffix. */
+  for (i = first + 1; i < join->index; ++i)
+    {
+      basic_block b = BASIC_BLOCK (i);
+      for (p = b->head; ; p = NEXT_INSN (p))
+        {
+          if (GET_CODE (p) == CALL_INSN)
+            return 0;
+          if (p == b->end)
+            break;
+        }
+    }
+  while (cur != join)
+    {
+      fall = taken = NULL;
+      for (e = cur->succ; e; e = e->succ_next)
+        {
+          if (e->flags & EDGE_COMPLEX)
+            return 0;
+          if (e->flags & EDGE_FALLTHRU)
+            {
+              if (fall)
+                return 0;
+              fall = e;
+            }
+          else
+            {
+              if (taken)
+                return 0;
+              taken = e;
+            }
+        }
+      if (!fall || fall->dest == EXIT_BLOCK_PTR
+          || fall->dest->index != cur->index + 1
+          || RBI (fall->dest)->visited)
+        return 0;
+      if (taken)
+        {
+          if (!any_condjump_p (cur->end) || taken->dest != join)
+            return 0;
+          ++checks;
+        }
+      else if (fall->dest != join)
+        return 0;
+      cur = fall->dest;
+    }
+  return checks >= 1;
+}
+#endif
 
 /* A helper function for make_reorder_chain.
 
@@ -206,6 +380,19 @@ make_reorder_chain_1 (bb, prev)
 	}
 
       /* JFFO bug?  */
+#ifdef TARGET_SIZE_TERMINAL_CHAIN_V1486
+      if (taken && e_taken && e_fall
+          && TARGET_166 && !TARGET_EXTENDED
+          && optimize >= 2 && !optimize_size && !flag_branch_probabilities
+          && (pdp10_short_skip_chain_v1971 (bb, e_taken->dest)
+              || pdp10_shared_terminal_checks_v2058 (bb, e_taken->dest)))
+        {
+          taken = 0;
+          if (rtl_dump_file)
+            fprintf (rtl_dump_file, "V1971: retain short skip chain at %d\n",
+                     bb->index);
+        }
+#endif
       next = ((taken && e_taken) ? e_taken : e_fall)->dest;
     }
 
@@ -273,4 +460,72 @@ reorder_basic_blocks ()
     dump_flow_info (rtl_dump_file);
 
   cfg_layout_finalize ();
+}
+
+/* Rotate the terminal fallthrough/return chain immediately after an
+   earlier unconditional jump to that chain.  All existing fallthrough
+   edges remain adjacent: the chain's old predecessor has no fallthrough,
+   the selected jump has none, and the explicit return has none.  Thus
+   normal CFG cleanup can delete the selected jump without introducing
+   compensation branches or inverting a conditional.  Use the established
+   layout machinery for labels, notes, scopes and block indices.  */
+int
+reorder_terminal_chain_for_size_v1486 (void)
+{
+  basic_block tail, ret, old_prev, from = NULL, bb;
+  edge e;
+  int i, n = n_basic_blocks;
+
+  if (n < 4 || (*targetm.cannot_modify_jumps_p) ())
+    return 0;
+  ret = BASIC_BLOCK (n - 1);
+  tail = BASIC_BLOCK (n - 2);
+  old_prev = BASIC_BLOCK (n - 3);
+  if (!returnjump_p (ret->end) || !ret->succ
+      || ret->succ->succ_next || ret->succ->dest != EXIT_BLOCK_PTR
+      || (ret->succ->flags & (EDGE_FALLTHRU | EDGE_COMPLEX))
+      || !tail->succ || tail->succ->succ_next
+      || tail->succ->dest != ret || !(tail->succ->flags & EDGE_FALLTHRU)
+      || (tail->succ->flags & EDGE_COMPLEX))
+    return 0;
+  /* Do not rotate a table, EH region or abnormal control-flow graph. */
+  for (i = 0; i < n; ++i)
+    {
+      bb = BASIC_BLOCK (i);
+      for (e = bb->succ; e; e = e->succ_next)
+        if ((e->flags & EDGE_COMPLEX)
+            || (bb == old_prev && (e->flags & EDGE_FALLTHRU)))
+          return 0;
+      if (GET_CODE (bb->end) == JUMP_INSN
+          && !simplejump_p (bb->end) && !any_condjump_p (bb->end)
+          && !returnjump_p (bb->end))
+        return 0;
+    }
+  /* Prefer the most frequently executed removable jump.  The old
+     predecessor is already adjacent to the tail and cannot benefit. */
+  for (e = tail->pred; e; e = e->pred_next)
+    {
+      bb = e->src;
+      if (bb == ENTRY_BLOCK_PTR || bb->index >= n - 3
+          || (e->flags & (EDGE_FALLTHRU | EDGE_COMPLEX))
+          || bb->succ != e || e->succ_next || !simplejump_p (bb->end)
+          || !onlyjump_p (bb->end))
+        continue;
+      if (!from || bb->frequency > from->frequency)
+        from = bb;
+    }
+  if (!from)
+    return 0;
+
+  cfg_layout_initialize ();
+  for (i = 0; i < n - 1; ++i)
+    RBI (BASIC_BLOCK (i))->next = BASIC_BLOCK (i + 1);
+  RBI (ret)->next = BASIC_BLOCK (from->index + 1);
+  RBI (from)->next = tail;
+  RBI (old_prev)->next = NULL;
+  if (rtl_dump_file)
+    fprintf (rtl_dump_file, "Size terminal chain: %d -> %d -> %d\n",
+             from->index, tail->index, ret->index);
+  cfg_layout_finalize ();
+  return 1;
 }

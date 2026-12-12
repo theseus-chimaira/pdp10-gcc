@@ -881,6 +881,32 @@ gcse_main (f, file)
       pass++;
     }
 
+  /* Keep the established size GCSE and hoisting results.  Add only
+     the selected fully redundant expressions in one bounded PRE pass.
+     Rebuild CUID and register-set data before using PRE. */
+  if (optimize_size && TARGET_166 && !TARGET_EXTENDED)
+    {
+      int pre_changed;
+      bytes_used = initial_bytes_used;
+      max_gcse_regno = max_reg_num ();
+      free_reg_set_mem ();
+      alloc_reg_set_mem (max_gcse_regno);
+      compute_sets (f);
+      alloc_gcse_mem (f);
+      pre_changed = one_pre_gcse_pass (pass + 1);
+      if (max_pass_bytes < bytes_used)
+        max_pass_bytes = bytes_used;
+      free_gcse_mem ();
+      obstack_free (&gcse_obstack, gcse_obstack_bottom);
+      if (pre_changed)
+        {
+          free_reg_set_mem ();
+          alloc_reg_set_mem (max_reg_num ());
+          compute_sets (f);
+          run_jump_opt_after_gcse = 1;
+        }
+    }
+
   /* Do one last pass of copy propagation, including cprop into
      conditional jumps.  */
 
@@ -5001,6 +5027,176 @@ pre_delete ()
    can't handle PARALLELs in the cases where there are no partial
    redundancies.  */
 
+/* V1854: one reusable worklist and one visited bitmap, rather than a
+   second liveness matrix.  These checks are a size-profitability
+   filter; PRE's existing dataflow/recognition still decides legality.
+   Follow only edges carrying an available expression.  Inspect calls
+   in the actual endpoint intervals, and all calls in transit blocks. */
+static void
+pre_size_push_preds_v1854 (basic_block bb, sbitmap visited,
+                           int *work, int *tail)
+{
+  edge e;
+  for (e = bb->pred; e; e = e->pred_next)
+    if (e->src != ENTRY_BLOCK_PTR
+        && !TEST_BIT (visited, e->src->index))
+      {
+        SET_BIT (visited, e->src->index);
+        work[(*tail)++] = e->src->index;
+      }
+}
+
+/* Count only calls inside the existing CUID interval. */
+static int
+pre_size_calls_v1887 (int first, int last)
+{
+  int k, n = 0;
+  if (first < 0)
+    return 0;
+  for (k = first; k <= last; k++)
+    if (GET_CODE (CUID_INSN (k)) == CALL_INSN)
+      n++;
+  return n;
+}
+
+/* V1909: bounded single-deletion exposure, in compact RTL UIDs.
+   The limit is a conservative empirical profitability policy. */
+#define PRE_SIZE_SINGLE_SPAN_V1909 72
+
+static int
+pre_size_profitable_v1854 (struct expr *expr, const int *first_call,
+                            const int *last_call, sbitmap visited,
+                            int *work)
+{
+  struct occr *o, *a, *d;
+  int i, head = 0, tail = 0, deletes = 0, calls = 0, span = 0, joined = 0;
+  int index = expr->bitmap_index;
+
+  /* A fresh reaching pseudo needs a copy and may raise pressure.
+     Prefer repeated elimination.  For a single deletion, require a
+     CFG join, no call and a small static union of relevant intervals.
+     The interval count is a pressure heuristic, not a liveness proof. */
+  for (o = expr->antic_occr; o; o = o->next)
+    if (TEST_BIT (pre_delete_map[BLOCK_FOR_INSN (o->insn)->index], index))
+      deletes++;
+  if (!deletes)
+    return 0;
+
+  sbitmap_zero (visited);
+  for (o = expr->antic_occr; o; o = o->next)
+    {
+      i = BLOCK_FOR_INSN (o->insn)->index;
+      if (!TEST_BIT (pre_delete_map[i], index))
+        continue;
+      calls += pre_size_calls_v1887 (first_call[i],
+                      MIN (last_call[i], INSN_CUID (o->insn) - 1));
+      if (calls > 1)
+        return 0;
+      if (deletes == 1)
+        {
+          if (BASIC_BLOCK (i)->pred && BASIC_BLOCK (i)->pred->pred_next)
+            joined = 1;
+          span += INSN_CUID (o->insn) - INSN_CUID (BLOCK_HEAD (i));
+          if (span > PRE_SIZE_SINGLE_SPAN_V1909 || calls)
+            return 0;
+        }
+      pre_size_push_preds_v1854 (BASIC_BLOCK (i), visited, work, &tail);
+    }
+
+  while (head < tail)
+    {
+      i = work[head++];
+      if (TEST_BIT (comp[i], index))
+        {
+          /* Stop at an available definition unless it is itself
+             going to be replaced by a copy of the reaching value. */
+          for (a = expr->avail_occr; a; a = a->next)
+            if (BLOCK_FOR_INSN (a->insn)->index == i)
+              break;
+          if (!a)
+            return 0;
+          d = NULL;
+          if (TEST_BIT (pre_delete_map[i], index))
+            for (d = expr->antic_occr; d; d = d->next)
+              if (d->insn == a->insn)
+                break;
+          if (!d)
+            {
+              if (last_call[i] > INSN_CUID (a->insn))
+                calls += pre_size_calls_v1887 (MAX (first_call[i],
+                                  INSN_CUID (a->insn) + 1), last_call[i]);
+              if (calls > 1)
+                return 0;
+              if (deletes == 1)
+                {
+                  span += INSN_CUID (BLOCK_END (i)) - INSN_CUID (a->insn);
+                  if (span > PRE_SIZE_SINGLE_SPAN_V1909 || calls)
+                    return 0;
+                }
+              continue;
+            }
+        }
+      else if (!TEST_BIT (transp[i], index))
+        continue;
+
+      calls += pre_size_calls_v1887 (first_call[i], last_call[i]);
+      if (calls > 1)
+        return 0;
+      if (deletes == 1)
+        {
+          if (BASIC_BLOCK (i)->pred && BASIC_BLOCK (i)->pred->pred_next)
+            joined = 1;
+          span += INSN_CUID (BLOCK_END (i)) - INSN_CUID (BLOCK_HEAD (i)) + 1;
+          if (span > PRE_SIZE_SINGLE_SPAN_V1909 || calls)
+            return 0;
+        }
+      pre_size_push_preds_v1854 (BASIC_BLOCK (i), visited, work, &tail);
+    }
+  return deletes > 1 || joined;
+}
+
+static void
+pre_size_filter_v1854 (struct edge_list *edges)
+{
+  int e, bb, k;
+  unsigned int i;
+  struct expr *expr;
+  sbitmap excluded = sbitmap_alloc (n_exprs);
+  sbitmap visited = sbitmap_alloc (n_basic_blocks);
+  int *scratch = (int *) xmalloc (3 * n_basic_blocks * sizeof (int));
+  int *first_call = scratch;
+  int *last_call = scratch + n_basic_blocks;
+  int *work = last_call + n_basic_blocks;
+
+  sbitmap_zero (excluded);
+  for (e = 0; e < NUM_EDGES (edges); e++)
+    sbitmap_a_or_b (excluded, excluded, pre_insert_map[e]);
+
+  for (bb = 0; bb < n_basic_blocks; bb++)
+    first_call[bb] = last_call[bb] = -1;
+  for (k = 0; k < max_cuid; k++)
+    if (GET_CODE (CUID_INSN (k)) == CALL_INSN)
+      {
+        bb = BLOCK_FOR_INSN (CUID_INSN (k))->index;
+        if (first_call[bb] < 0)
+          first_call[bb] = k;
+        last_call[bb] = k;
+      }
+
+  for (i = 0; i < expr_hash_table_size; i++)
+    for (expr = expr_hash_table[i]; expr; expr = expr->next_same_hash)
+      if (!TEST_BIT (excluded, expr->bitmap_index)
+          && !pre_size_profitable_v1854 (expr, first_call, last_call,
+                                        visited, work))
+        SET_BIT (excluded, expr->bitmap_index);
+
+  for (bb = 0; bb < n_basic_blocks; bb++)
+    sbitmap_difference (pre_delete_map[bb], pre_delete_map[bb], excluded);
+  free (scratch);
+  sbitmap_free (visited);
+  sbitmap_free (excluded);
+}
+
 static int
 pre_gcse ()
 {
@@ -5025,6 +5221,9 @@ pre_gcse ()
      - we know what register to use for the new insns and for the other
        ones with reaching expressions
      - we know which insns are redundant when we go to create copies  */
+
+  if (optimize_size && TARGET_166 && !TARGET_EXTENDED)
+    pre_size_filter_v1854 (edge_list);
 
   changed = pre_delete ();
 

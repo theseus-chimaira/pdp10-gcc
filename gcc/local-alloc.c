@@ -803,6 +803,34 @@ function_invariant_p (x)
   return 0;
 }
 
+#ifdef TARGET_SHARE_INITIAL_SPILLS_V1800
+/* V1811: use the actual sites, not the aggregate weighted reference
+   count (which also charges definitions and liveness).  In particular,
+   never move a loop-invariant constant into a deeper loop.  Only the
+   rare, two-use candidate needs this scan; no per-pseudo allocation. */
+static int
+constant_use_depth_v1811 (rtx reg, rtx def, int depth)
+{
+  int block, uses = 0;
+  for (block = 0; block < n_basic_blocks; block++)
+    {
+      basic_block bb = BASIC_BLOCK (block);
+      rtx insn;
+      for (insn = bb->head; insn != NEXT_INSN (bb->end);
+           insn = NEXT_INSN (insn))
+        if (insn != def && INSN_P (insn)
+            && (reg_mentioned_p (reg, PATTERN (insn))
+                || (GET_CODE (insn) == CALL_INSN
+                    && find_reg_fusage (insn, USE, reg))))
+          {
+            if (bb->loop_depth > depth || ++uses > 2)
+              return 0;
+          }
+    }
+  return uses == 2;
+}
+#endif
+
 /* Find registers that are equivalent to a single value throughout the
    compilation (either because they can be referenced in memory or are set once
    from a single constant).  Lower their priority for a register.
@@ -1014,6 +1042,27 @@ update_equiv_regs ()
 		  /* Note that the statement below does not affect the priority
 		     in local-alloc!  */
 		  REG_LIVE_LENGTH (regno) *= 2;
+
+#ifdef TARGET_SHARE_INITIAL_SPILLS_V1800
+                  /* V1804: two uses of a one-instruction constant
+                     across calls do not justify opening a preserved
+                     register.  The existing REG_EQUIV reload machinery
+                     supplies the value, without a stack home.  Restrict
+                     to a single direct definition and global lifetime. */
+                  if (TARGET_SHARE_INITIAL_SPILLS_V1800 ()
+                      && !current_function_calls_setjmp
+                      && !current_function_has_nonlocal_label
+                      && REG_BASIC_BLOCK (regno) < 0
+                      && REG_N_CALLS_CROSSED (regno) > 0
+                      && REG_N_SETS (regno) == 1
+                      && REG_N_REFS (regno) == 3
+                      && GET_MODE (dest) == SImode
+                      && GET_CODE (src) == CONST_INT
+                      && INTVAL (src) >= 0 && INTVAL (src) <= 0777777
+                      && rtx_equal_p (src, XEXP (note, 0))
+                      && constant_use_depth_v1811 (dest, insn, loop_depth))
+                    REG_LIVE_LENGTH (regno) = -2;
+#endif
 
 
 		  /* If the register is referenced exactly twice, meaning it is

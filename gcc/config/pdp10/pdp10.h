@@ -462,6 +462,8 @@ extern char *pdp10_char_bytesize_arg;
 #define OPTIMIZATION_OPTIONS(LEVEL, SIZE) \
   do \
     { \
+      if ((LEVEL) == 1) \
+        flag_peephole2 = 1; \
       if (SIZE) \
 	{ \
 	  flag_expensive_optimizations = 0; \
@@ -471,6 +473,11 @@ extern char *pdp10_char_bytesize_arg;
 	} \
     } \
   while (0)
+
+/* A late CFG rotation may eliminate a jump without creating another.
+   Do not enable the general speed-oriented block reordering for -Os. */
+#define TARGET_SIZE_TERMINAL_CHAIN_V1486() \
+  (TARGET_166 && !TARGET_EXTENDED && optimize_size)
 
 /* Define this macro if debugging can be performed even without a
    frame pointer.  If this macro is defined, GCC will turn on the
@@ -1694,6 +1701,26 @@ do {								\
 
 /* Complete recognized patterns, in a common target-specific unit.
    Unknown costs leave the original combine decision unchanged.  */
+/* Limit CSE lifetime extension of rematerializable target expressions. */
+#define TARGET_CSE_TYPED_RESIDUAL_P_V1546(X) \
+  pdp10_cse_typed_residual_p_v1546 (X)
+#define TARGET_CSE_FOLD_TYPED_RESIDUAL_V1546(X, P) \
+  pdp10_cse_fold_typed_residual_v1546 ((X), (P))
+
+#define TARGET_CSE_EXPIRE_EXPR_V1132(X) pdp10_cse_expire_pointer_v1132 (X)
+/* V1800: initially unallocated spill homes with proven disjoint lives. */
+#define TARGET_SHARE_INITIAL_SPILLS_V1800() \
+  (TARGET_166 && !TARGET_EXTENDED && optimize >= 2 && !optimize_size \
+   && pdp10_pdp6_speed_active_v4 ())
+/* V1732: merge profitable identical single-use GIVs at both O2 and Os. */
+#define TARGET_COMBINE_SINGLE_GIV_V1654() \
+  (TARGET_166 && !TARGET_EXTENDED && optimize >= 2)
+#define TARGET_RELOAD_FRAME_ADDRESS_V1658(X) pdp10_reload_frame_address_v1658 (X)
+
+/* The proved narrow-compare fold is independent of pointer expiry. */
+#define TARGET_CSE_TRUNC_COMPARE_V1401() \
+  (TARGET_166 && !TARGET_EXTENDED && optimize)
+
 #define TARGET_COMBINE_PATTERN_COST(PATTERN, MEMORY_RESULT_ONLY) \
   pdp10_combine_pattern_ticks_v8 ((PATTERN), (MEMORY_RESULT_ONLY))
 

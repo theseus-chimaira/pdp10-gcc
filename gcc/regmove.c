@@ -1805,6 +1805,25 @@ fixup_match_1 (insn, set, src, src_subreg, dst, backward, operand_number,
 		     src -= insn_const; .
 		     This also gives opportunities for subsequent
 		     optimizations in the backward pass, so do it there.  */
+#ifdef TARGET_SHARE_INITIAL_SPILLS_V1800
+                  /* V2130: a single-use narrow extension can share
+                     the original ADD result's AC.  Destructively
+                     updating and restoring the live source would
+                     add an instruction instead of eliminating a copy. */
+                  if (TARGET_166 && !TARGET_EXTENDED && optimize >= 2
+                      && !optimize_size && code == PLUS && backward
+                      && length == 1 && num_calls == 0
+                      && leaf_function_p ()
+                      && single_set (p)
+                      && REG_P (SET_DEST (single_set (p)))
+                      && (GET_CODE (SET_SRC (single_set (p))) == ZERO_EXTEND
+                          || GET_CODE (SET_SRC (single_set (p))) == SIGN_EXTEND)
+                      && GET_MODE (XEXP (SET_SRC (single_set (p)), 0)) == QImode
+                      && GET_CODE (XEXP (SET_SRC (single_set (p)), 0)) == SUBREG
+                      && rtx_equal_p (SUBREG_REG
+                           (XEXP (SET_SRC (single_set (p)), 0)), dst))
+                    break;
+#endif
 		  if (code == PLUS && backward
 		      /* Don't do this if we can likely tie DST to SET_DEST
 			 of P later; we can't do this tying here if we got a

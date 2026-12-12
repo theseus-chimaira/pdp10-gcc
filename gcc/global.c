@@ -600,6 +600,17 @@ global_alloc (file)
   return retval;
 }
 
+#ifdef TARGET_SHARE_INITIAL_SPILLS_V1800
+/* The symmetric original allocation conflict matrix is available until
+   reload returns. A shared allocno is not a disjoint-lifetime proof. */
+int
+global_spills_disjoint_v1800 (int a, int b)
+{
+  int x = reg_allocno[a], y = reg_allocno[b];
+  return x >= 0 && y >= 0 && x != y && !CONFLICTP (x, y);
+}
+#endif
+
 /* Sort predicate for ordering the allocnos.
    Returns -1 (1) if *v1 should be allocated before (after) *v2.  */
 

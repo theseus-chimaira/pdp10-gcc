@@ -2441,6 +2441,60 @@ invalidate_mems_from_set (pbi, exp)
     }
 }
 
+/* V1395: recognize a complete two-word pseudo definition in one
+   unconditional parallel.  Two adjacent full-word SET destinations
+   cover the entire register; a scratch clobber is independent.  Do
+   not infer coverage from partial, conditional or overlapping writes.
+   Sources are still scanned separately, including real uses of the
+   old register value.  No auxiliary liveness storage is necessary. */
+static rtx
+complete_word_pair_v1395 (rtx x)
+{
+  rtx a, b, pair;
+  int i, seen = 0;
+
+  if (reload_in_progress || reload_completed || !x
+      || GET_CODE (x) != PARALLEL
+      || XVECLEN (x, 0) < 2 || XVECLEN (x, 0) > 3)
+    return NULL_RTX;
+  a = XVECEXP (x, 0, 0);
+  b = XVECEXP (x, 0, 1);
+  if (GET_CODE (a) != SET || GET_CODE (b) != SET)
+    return NULL_RTX;
+  a = SET_DEST (a);
+  b = SET_DEST (b);
+  if (GET_CODE (a) != SUBREG || GET_CODE (b) != SUBREG)
+    return NULL_RTX;
+  pair = SUBREG_REG (a);
+  if (GET_CODE (pair) != REG || REGNO (pair) < FIRST_PSEUDO_REGISTER
+      || !rtx_equal_p (pair, SUBREG_REG (b))
+      || GET_MODE_CLASS (GET_MODE (pair)) != MODE_INT
+      || GET_MODE_SIZE (GET_MODE (pair)) != 2 * UNITS_PER_WORD)
+    return NULL_RTX;
+  for (i = 0; i < 2; ++i)
+    {
+      rtx part = i ? b : a;
+      if (GET_MODE (part) != word_mode)
+        return NULL_RTX;
+      if (SUBREG_BYTE (part) == 0)
+        seen |= 1;
+      else if (SUBREG_BYTE (part) == UNITS_PER_WORD)
+        seen |= 2;
+      else
+        return NULL_RTX;
+    }
+  if (seen != 3)
+    return NULL_RTX;
+  if (XVECLEN (x, 0) == 3)
+    {
+      rtx extra = XVECEXP (x, 0, 2);
+      if (GET_CODE (extra) != CLOBBER
+          || GET_CODE (XEXP (extra, 0)) != SCRATCH)
+        return NULL_RTX;
+    }
+  return pair;
+}
+
 /* Process the registers that are set within X.  Their bits are set to
    1 in the regset DEAD, because they are dead prior to this insn.
 
@@ -2482,10 +2536,30 @@ mark_set_regs (pbi, x, insn)
     case PARALLEL:
       {
 	int i;
+        rtx pair = cond == NULL_RTX ? complete_word_pair_v1395 (x) : NULL_RTX;
 
 	for (i = XVECLEN (x, 0) - 1; i >= 0; i--)
 	  {
 	    rtx sub = XVECEXP (x, 0, i);
+            if (pair && i < 2)
+              {
+                if (i == 0)
+                  {
+                    mark_set_1 (pbi, SET, pair, NULL_RTX, insn, pbi->flags);
+                    /* Liveness is per pseudo and instruction, but there
+                       are two explicit RTL stores.  Count the second
+                       reference without inventing a use of the old value
+                       or a second live instruction.  */
+                    if (pbi->flags & PROP_REG_INFO)
+                      {
+                        int regno = REGNO (pair);
+                        REG_N_SETS (regno)++;
+                        REG_N_REFS (regno)++;
+                        REG_FREQ (regno) += REG_FREQ_FROM_BB (pbi->bb);
+                      }
+                  }
+                continue;
+              }
 	    switch (code = GET_CODE (sub))
 	      {
 	      case COND_EXEC:
@@ -3871,6 +3945,17 @@ mark_used_regs (pbi, x, cond, insn)
 #endif
 		))
 	  {
+            /* Full simultaneous definitions have no implicit use of
+               the old destination.  Explicit source uses still count. */
+            if (mark_dest && !cond && insn
+                && GET_CODE (SET_DEST (x)) == SUBREG)
+              {
+                rtx pair = complete_word_pair_v1395 (PATTERN (insn));
+                if (pair && rtx_equal_p (pair, SUBREG_REG (SET_DEST (x)))
+                    && (x == XVECEXP (PATTERN (insn), 0, 0)
+                        || x == XVECEXP (PATTERN (insn), 0, 1)))
+                  mark_dest = 0;
+              }
 	    if (mark_dest)
 	      mark_used_regs (pbi, SET_DEST (x), cond, insn);
 	    mark_used_regs (pbi, SET_SRC (x), cond, insn);

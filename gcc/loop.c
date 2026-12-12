@@ -436,6 +436,67 @@ compute_luids (start, end, prev_luid)
   return i + 1;
 }
 
+
+#ifdef TARGET_COMBINE_SINGLE_GIV_V1654
+/* V2151: recover an already recorded exact scalar product inside
+   a loop. The original modular MUL lowering has a REG_EQUAL note
+   on the final low-word copy; exposing the affine expression
+   here allows the ordinary GIV pass to analyze it. The recognized
+   replacement is pure, and ordinary dead-code removal discards
+   any now-unused pair operations. */
+static void
+pdp10_loop_affine_product_v2153 (rtx first)
+{
+  rtx p, set, note, expr, source;
+  int depth = 0, changed = 0, a, b;
+  if (!TARGET_166 || TARGET_EXTENDED || optimize < 2 || optimize_size)
+    return;
+  for (p = first; p; p = NEXT_INSN (p))
+    {
+      if (GET_CODE (p) == NOTE)
+        {
+          if (NOTE_LINE_NUMBER (p) == NOTE_INSN_LOOP_BEG)
+            ++depth;
+          else if (NOTE_LINE_NUMBER (p) == NOTE_INSN_LOOP_END)
+            --depth;
+          continue;
+        }
+      if (!depth || GET_CODE (p) != INSN
+          || GET_CODE (PATTERN (p)) != SET)
+        continue;
+      set = PATTERN (p);
+      source = SET_SRC (set);
+      if (!REG_P (SET_DEST (set))
+          || GET_MODE (SET_DEST (set)) != SImode
+          || REGNO (SET_DEST (set)) < FIRST_PSEUDO_REGISTER
+          || GET_CODE (source) != SUBREG
+          || GET_MODE (source) != SImode
+          || GET_MODE (SUBREG_REG (source)) != DImode
+          || SUBREG_BYTE (source) != UNITS_PER_WORD)
+        continue;
+      note = find_reg_note (p, REG_EQUAL, NULL_RTX);
+      if (!note)
+        continue;
+      expr = XEXP (note, 0);
+      if (GET_CODE (expr) != MULT || GET_MODE (expr) != SImode
+          || !REG_P (XEXP (expr, 0))
+          || GET_CODE (XEXP (expr, 1)) != CONST_INT
+          || !pdp10_mul_shift_add_v1434 (XEXP (expr, 1), &a, &b)
+          || b == 0 || a + b > 2)
+        continue;
+      if (validate_change (p, &SET_SRC (set), copy_rtx (expr), 0))
+        {
+          changed = 1;
+          if (loop_dump_stream)
+            fprintf (loop_dump_stream, "V2153: affine product %d\n",
+                     INSN_UID (p));
+        }
+    }
+  if (changed)
+    delete_trivially_dead_insns (first, max_reg_num ());
+}
+#endif
+
 /* Entry point of this file.  Perform loop optimization
    on the current function.  F is the first insn of the function
    and DUMPFILE is a stream for output of a trace of actions taken
@@ -458,6 +519,9 @@ loop_optimize (f, dumpfile, flags)
 
   init_recog_no_volatile ();
 
+#ifdef TARGET_COMBINE_SINGLE_GIV_V1654
+  pdp10_loop_affine_product_v2153 (f);
+#endif
   max_reg_before_loop = max_reg_num ();
   loop_max_reg = max_reg_before_loop;
 
@@ -908,6 +972,106 @@ scan_loop (loop, flags)
 		  continue;
 		}
 
+#ifdef TARGET_SHARE_INITIAL_SPILLS_V1800
+              /* V2037: a single-use unsigned halfword immediate in
+                 the first input of a two-address operation is cheap
+                 to materialize in the result register. Keeping it in
+                 the loop avoids an invariant AC plus a per-use copy. */
+              if (TARGET_166 && !TARGET_EXTENDED && optimize >= 2
+                  && !optimize_size && !loop_info->has_call
+                  && !dependencies
+                  && GET_CODE (PATTERN (p)) == SET
+                  && !find_reg_note (p, REG_RETVAL, NULL_RTX)
+                  && !find_reg_note (p, REG_LIBCALL, NULL_RTX)
+                  && regs->array[regno].set_in_loop == 1
+                  && GET_MODE (SET_DEST (set)) == SImode
+                  && GET_CODE (SET_SRC (set)) == CONST_INT
+                  && INTVAL (SET_SRC (set)) > 0
+                  && INTVAL (SET_SRC (set)) <= 0777777
+                  && !LOOP_REG_GLOBAL_P (loop, regno)
+                  && regs->array[regno].single_usage != 0
+                  && regs->array[regno].single_usage != const0_rtx)
+                {
+                  rtx use = regs->array[regno].single_usage;
+                  rtx use_set = single_set (use);
+                  if (use_set && GET_MODE (SET_DEST (use_set)) == SImode
+                      && (GET_CODE (SET_SRC (use_set)) == MINUS
+                          || GET_CODE (SET_SRC (use_set)) == ASHIFT
+                          || GET_CODE (SET_SRC (use_set)) == LSHIFTRT
+                          || GET_CODE (SET_SRC (use_set)) == ASHIFTRT)
+                      && rtx_equal_p (XEXP (SET_SRC (use_set), 0),
+                                      SET_DEST (set))
+                      && !reg_mentioned_p (SET_DEST (set),
+                                          XEXP (SET_SRC (use_set), 1)))
+                    {
+                      int retain = 0;
+                      rtx operation = SET_SRC (use_set);
+                      /* Preserve induction opportunities: only retain
+                         a subtraction whose result feeds a variable
+                         shift COUNT, not the value being shifted. */
+                      if (GET_CODE (operation) == MINUS)
+                        {
+                          rtx dst = SET_DEST (use_set);
+                          rtx next_use = NULL_RTX, next_set = NULL_RTX;
+                          if (REG_P (dst)
+                              && REGNO (dst) >= FIRST_PSEUDO_REGISTER
+                              && REGNO (dst) < regs->num)
+                            next_use = regs->array[REGNO (dst)].single_usage;
+                          if (next_use && next_use != const0_rtx)
+                            next_set = single_set (next_use);
+                          if (next_set
+                              && (GET_CODE (SET_SRC (next_set)) == ASHIFT
+                                  || GET_CODE (SET_SRC (next_set)) == LSHIFTRT
+                                  || GET_CODE (SET_SRC (next_set)) == ASHIFTRT)
+                              && rtx_equal_p (dst, XEXP (SET_SRC (next_set), 1)))
+                            retain = 1;
+                        }
+                      else if (GET_CODE (XEXP (operation, 1)) != CONST_INT)
+                        retain = 1;
+                      if (retain)
+                        {
+                          if (loop_dump_stream)
+                            fprintf (loop_dump_stream,
+                                     "V2039: retain immediate %d\n",
+                                     INSN_UID (p));
+                          continue;
+                        }
+                    }
+                }
+              /* V1813: a cheap word extraction from an invariant pair
+                 should not acquire a second call-spanning home when
+                 the original complete pair is still consumed in the
+                 loop.  Leave the copy in the call-free inner region.
+                 Do not change any forced or multi-insn motion. */
+              if (TARGET_SHARE_INITIAL_SPILLS_V1800 ()
+                  && loop_info->has_call && !move_insn && !dependencies
+                  && regs->array[regno].set_in_loop == 1
+                  && GET_CODE (SET_SRC (set)) == SUBREG
+                  && GET_MODE (SET_SRC (set)) == SImode
+                  && REG_P (SUBREG_REG (SET_SRC (set)))
+                  && REGNO (SUBREG_REG (SET_SRC (set))) >= FIRST_PSEUDO_REGISTER
+                  && GET_MODE_SIZE (GET_MODE (SUBREG_REG (SET_SRC (set))))
+                     == 2 * UNITS_PER_WORD)
+                {
+                  rtx wide = SUBREG_REG (SET_SRC (set));
+                  rtx q;
+                  for (q = NEXT_INSN (loop_start); q != loop_end;
+                       q = NEXT_INSN (q))
+                    if (q != p && INSN_P (q))
+                      {
+                        rtx whole = single_set (q);
+                        if (whole && rtx_equal_p (SET_SRC (whole), wide))
+                          break;
+                      }
+                  if (q != loop_end)
+                    {
+                      if (loop_dump_stream)
+                        fprintf (loop_dump_stream,
+                                 "V1813: retain pair-word copy %d\n", INSN_UID (p));
+                      continue;
+                    }
+                }
+#endif
 	      m = (struct movable *) xmalloc (sizeof (struct movable));
 	      m->next = 0;
 	      m->insn = p;
@@ -4910,6 +5074,66 @@ loop_giv_reduce_benefit (loop, bl, v, test_reg)
 }
 
 
+#ifdef TARGET_COMBINE_SINGLE_GIV_V1654
+/* V1737: extend only the remaining, uncombined single-use GIVs.
+   Do not perturb the established ordering of ordinary combinations.
+   Reuse the actual reduction cost and lifetime test before committing
+   a new group.  No extra per-GIV array is necessary. */
+static void
+combine_remaining_givs_v1737 (struct loop *loop, struct loop_regs *regs,
+                              struct iv_class *bl, rtx test_reg,
+                              int threshold, int insn_count)
+{
+  struct induction *a, *b;
+  for (a = bl->giv; a; a = a->next_iv)
+    {
+      rtx use;
+      if (a->ignore || a->same || a->combined_with
+          || a->giv_type != DEST_REG || !a->replaceable
+          || a->ext_dependent || a->benefit <= copy_cost
+          /* A nontrivial constant scale saves a separate calculation.
+             Do not add a loop-carried register for a cheap unit-stride
+             sum of an existing IV and an invariant register. */
+          || GET_CODE (a->mult_val) != CONST_INT
+          || INTVAL (a->mult_val) <= 1
+          || GET_CODE (a->add_val) != CONST_INT
+          || !(use = regs->array[REGNO (a->dest_reg)].single_usage)
+          || use == const0_rtx)
+        continue;
+      for (b = a->next_iv; b; b = b->next_iv)
+        {
+          struct induction trial;
+          int benefit;
+          if (b->ignore || b->same || b->combined_with
+              || b->giv_type != DEST_REG || !b->replaceable
+              || b->ext_dependent || b->benefit <= copy_cost
+              || a->mode != b->mode
+              || !rtx_equal_p (a->mult_val, b->mult_val)
+              || !rtx_equal_p (a->add_val, b->add_val)
+              || combine_givs_p (a, b) != a->dest_reg)
+            continue;
+          trial = *a;
+          trial.benefit += b->benefit;
+          trial.lifetime += b->lifetime;
+          benefit = loop_giv_reduce_benefit (loop, bl, &trial, test_reg);
+          if (benefit <= 0
+              || (HOST_WIDE_INT) trial.lifetime * threshold * benefit
+                 < insn_count)
+            continue;
+          b->new_reg = a->dest_reg;
+          b->same = a;
+          a->combined_with++;
+          a->benefit = trial.benefit;
+          a->lifetime = trial.lifetime;
+          if (loop_dump_stream)
+            fprintf (loop_dump_stream,
+                     "V1737: giv %d shares %d; benefit %d\n",
+                     INSN_UID (b->insn), INSN_UID (a->insn), benefit);
+        }
+    }
+}
+#endif
+
 /* Free IV structures for LOOP.  */
 
 static void
@@ -5059,6 +5283,11 @@ strength_reduce (loop, flags)
 
       /* Combine all giv's for this iv_class.  */
       combine_givs (regs, bl);
+#ifdef TARGET_COMBINE_SINGLE_GIV_V1654
+      if (TARGET_COMBINE_SINGLE_GIV_V1654 ())
+        combine_remaining_givs_v1737 (loop, regs, bl, test_reg,
+                                      threshold, insn_count);
+#endif
 
       for (v = bl->giv; v; v = v->next_iv)
 	{
