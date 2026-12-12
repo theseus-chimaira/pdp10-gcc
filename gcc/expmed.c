@@ -702,8 +702,9 @@ store_bit_field (str_rtx, bitsize, bitnum, fieldmode, value, total_size)
       && GET_MODE_CLASS (GET_MODE (value)) != MODE_PARTIAL_INT)
     value = gen_lowpart (word_mode, value);
 
-  /* Now OFFSET is nonzero only if OP0 is memory
-     and is therefore always measured in bytes.  */
+  /* OFFSET is nonzero only for memory.  The native insertion path
+     takes physical address units; store_fixed_bit_field takes GCC
+     storage units.  Convert exactly once at the two fallback calls.  */
 
   /* PDP-10: for MEM bitfields, the outer store_bit_field code counts
      BITPOS within a real 36-bit memory word.  The normal insv/fixed
@@ -861,13 +862,17 @@ store_bit_field (str_rtx, bitsize, bitnum, fieldmode, value, total_size)
       else
         {
 	  delete_insns_since (last);
-	  store_fixed_bit_field (op0, offset, bitsize, bitpos, value);
+	  store_fixed_bit_field (op0,
+                               offset * REAL_BITS_PER_UNIT / BITS_PER_UNIT,
+                               bitsize, bitpos, value);
 	}
     }
   else
     insv_loses:
     /* Insv is not available; store using shifts and boolean ops.  */
-    store_fixed_bit_field (op0, offset, bitsize, bitpos, value);
+    store_fixed_bit_field (op0,
+                               offset * REAL_BITS_PER_UNIT / BITS_PER_UNIT,
+                               bitsize, bitpos, value);
   return value;
 }
 
