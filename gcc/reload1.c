@@ -2604,8 +2604,20 @@ eliminate_regs (x, mem_mode, insn)
       else if (reg_renumber && reg_renumber[regno] < 0
 	       && reg_equiv_constant && reg_equiv_constant[regno]
 	       && ! CONSTANT_P (reg_equiv_constant[regno]))
-	return eliminate_regs (copy_rtx (reg_equiv_constant[regno]),
-			       mem_mode, insn);
+        {
+          rtx equiv = reg_equiv_constant[regno];
+#ifdef TARGET_RELOAD_FRAME_ADDRESS_V1658
+          /* A rematerializable local frame EA is a masked address value
+             when copied to a register.  Inside a memory address, hardware
+             EA calculation already applies the same local address mask.
+             Substitute its coordinate, not the value-producing UNSPEC,
+             before elimination folds any outer word displacement.  Do
+             not strip other UNSPECs or change the value-context case. */
+          if (mem_mode != VOIDmode && TARGET_RELOAD_FRAME_ADDRESS_V1658 (equiv))
+            equiv = XVECEXP (equiv, 0, 0);
+#endif
+          return eliminate_regs (copy_rtx (equiv), mem_mode, insn);
+        }
       return x;
 
     /* You might think handling MINUS in a manner similar to PLUS is a
