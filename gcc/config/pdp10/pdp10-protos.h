@@ -51,6 +51,8 @@ int		pdp10_scalar_qi_word_slot_p PARAMS ((rtx op));
 extern int	pdp10_halfword_constant_v139 PARAMS ((rtx, int));
 int		pdp10_qi_mem_expr_bitpos PARAMS ((rtx mem, int *bitposp));
 
+extern rtx pdp10_reuse_pointer_v1065 PARAMS ((rtx *, int));
+
 /* Run-time Target Specification.  */
 extern void	pdp10_override_options PARAMS ((void));
 
@@ -98,10 +100,12 @@ extern int	pdp10_const_int_costs PARAMS ((HOST_WIDE_INT i,
 					       Rcode outer_code));
 extern int	pdp10_const_double_costs PARAMS ((rtx x, Rcode code,
 						  Rcode outer_code));
+extern int pdp10_mul_shift_add_v1434 PARAMS ((rtx, int *, int *));
 extern int	pdp10_pdp6_speed_active_v4 PARAMS ((void));
 extern int	pdp10_memory_move_cost_v6 PARAMS ((enum machine_mode, int));
 extern int	pdp10_register_move_cost_v33 PARAMS ((enum machine_mode));
 extern int	pdp10_speed_cost_v6 PARAMS ((rtx x, Rcode outer_code));
+extern int pdp10_cse_expire_pointer_v1132 PARAMS ((rtx));
 extern int	pdp10_combine_pattern_ticks_v8 PARAMS ((rtx, int));
 extern rtx	pdp10_expand_word_preinc_v9 PARAMS ((rtx, rtx));
 extern rtx	pdp10_fold_pair_load_v11 PARAMS ((rtx *));
@@ -327,6 +331,9 @@ extern rtx	pdp10_expand_binop PARAMS ((enum machine_mode mode,
 					    rtx target, int unsignedp,
 					    Optab_methods methods, tree exp));
 extern rtx	pdp10_native_ref_address PARAMS ((tree object));
+extern int	pdp10_known_byte_origin_v833 PARAMS ((rtx));
+extern int	pdp10_expand_known_narrow_store_v954 PARAMS ((rtx, rtx));
+extern int	pdp10_low9_frame_word_v955 PARAMS ((rtx));
 extern rtx	pdp10_expand_ADDR_EXP PARAMS ((tree exp, tree type, rtx target,
 					       int ignore, int mod));
 extern rtx	pdp10_convert_pointer PARAMS ((tree exp, rtx op0, rtx target,

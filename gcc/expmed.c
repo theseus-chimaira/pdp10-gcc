@@ -85,6 +85,10 @@ static int sdiv_pow2_cheap, smod_pow2_cheap;
 #define TARGET_USE_DIVSI_FOR_CONST_UDIV(MODE, OP1) 0
 #endif
 
+#ifndef TARGET_EXPMED_ADD_COST_V598
+#define TARGET_EXPMED_ADD_COST_V598(COST) (COST)
+#endif
+
 /* Reduce conditional compilation elsewhere.  */
 #ifndef HAVE_insv
 #define HAVE_insv	0
@@ -129,7 +133,8 @@ init_expmed ()
   reg = gen_rtx_REG (word_mode, 10000);
 
   zero_cost = rtx_cost (const0_rtx, 0);
-  add_cost = rtx_cost (gen_rtx_PLUS (word_mode, reg, reg), SET);
+  add_cost = TARGET_EXPMED_ADD_COST_V598
+    (rtx_cost (gen_rtx_PLUS (word_mode, reg, reg), SET));
 
   shift_insn = emit_insn (gen_rtx_SET (VOIDmode, reg,
 				       gen_rtx_ASHIFT (word_mode, reg,
@@ -697,8 +702,9 @@ store_bit_field (str_rtx, bitsize, bitnum, fieldmode, value, total_size)
       && GET_MODE_CLASS (GET_MODE (value)) != MODE_PARTIAL_INT)
     value = gen_lowpart (word_mode, value);
 
-  /* Now OFFSET is nonzero only if OP0 is memory
-     and is therefore always measured in bytes.  */
+  /* OFFSET is nonzero only for memory.  The native insertion path
+     takes physical address units; store_fixed_bit_field takes GCC
+     storage units.  Convert exactly once at the two fallback calls.  */
 
   /* PDP-10: for MEM bitfields, the outer store_bit_field code counts
      BITPOS within a real 36-bit memory word.  The normal insv/fixed
@@ -856,13 +862,17 @@ store_bit_field (str_rtx, bitsize, bitnum, fieldmode, value, total_size)
       else
         {
 	  delete_insns_since (last);
-	  store_fixed_bit_field (op0, offset, bitsize, bitpos, value);
+	  store_fixed_bit_field (op0,
+                               offset * REAL_BITS_PER_UNIT / BITS_PER_UNIT,
+                               bitsize, bitpos, value);
 	}
     }
   else
     insv_loses:
     /* Insv is not available; store using shifts and boolean ops.  */
-    store_fixed_bit_field (op0, offset, bitsize, bitpos, value);
+    store_fixed_bit_field (op0,
+                               offset * REAL_BITS_PER_UNIT / BITS_PER_UNIT,
+                               bitsize, bitpos, value);
   return value;
 }
 

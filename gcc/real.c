@@ -290,6 +290,12 @@ do {									\
          memcpy (((EMUSHORT *) r) + 3, &w[1], sizeof (EMUSHORT));	\
          memcpy (((EMUSHORT *) r) + 4, &w[0], sizeof (EMUSHORT));	\
        }								\
+     /* The target representation occupies five 16-bit units.  Clear \
+        the remaining host storage, which is included in REAL_VALUES_IDENTICAL \
+        and CONST_DOUBLE interning but has no floating-point meaning. */ \
+     if (5 * sizeof (EMUSHORT) < sizeof (*(r)))                       \
+       memset ((char *) (r) + 5 * sizeof (EMUSHORT), 0,              \
+               sizeof (*(r)) - 5 * sizeof (EMUSHORT));              \
    } while (0)
 
 #else /* LONG_TYPE_SIZE != 72 */

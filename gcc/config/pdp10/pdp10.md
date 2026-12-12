@@ -512,6 +512,10 @@
 				;   Operand 1 is the raw high word.
    (UNSPEC_GLOBAL_RELOC 23)     ; Symbol, selector, signed word displacement.
    (UNSPEC_POINTER_INTEGER 24) ; Materialized pointer representation.
+   (UNSPEC_EVEN_FIELD_V793 26)
+   (UNSPEC_TYPED_RESIDUAL_V1134 27) ; Pure pointer equivalence note.
+   (UNSPEC_FLOOR_QUOTIENT_V1206 28)
+   (UNSPEC_FLOOR_REMAINDER_V1206 29)
    (UNSPEC_NATIVE_BYTE 25)]) ; Known architectural byte access.
 
 (define_constants
@@ -894,7 +898,7 @@
     return pdp10_output_range_compare (insn, ops, 0);
   }
   [(set (attr "length")
-        (symbol_ref "pdp10_unsigned_range_length (NULL_RTX, operands[1], 0, 0, 1)"))])
+        (symbol_ref "pdp10_unsigned_range_length (NULL_RTX, operands[1], 0, 0, 2)"))])
 
 
 (define_insn "*cbranchgeu_plus"
@@ -985,7 +989,7 @@
     return pdp10_output_range_compare (insn, ops, 1);
   }
   [(set (attr "length")
-        (symbol_ref "pdp10_unsigned_range_length (NULL_RTX, operands[1], 1, 0, 1)"))])
+        (symbol_ref "pdp10_unsigned_range_length (NULL_RTX, operands[1], 1, 0, 2)"))])
 
 
 (define_insn "*cbranchltu_plus"
@@ -1374,6 +1378,17 @@
       return "hllm %1,%W0";
   })
 
+;; Replace the left half, retaining the low half.  A complete SET lets
+;; CSE track the result, unlike an update of ZERO_EXTRACT of a pseudo.
+(define_insn "pdp10_merge_lh_v754"
+  [(set (match_operand:SI 0 "register_operand" "=r")
+        (ior:SI (and:SI (match_operand:SI 1 "register_operand" "0")
+                        (const_int RIGHT_HALF))
+                (and:SI (match_operand:SI 2 "register_operand" "r")
+                        (const_int LEFT_HALF))))]
+  "TARGET_166 && optimize"
+  "hll %0,%2")
+
 (define_insn "HRR"
   [(set (zero_extract:SI (match_operand:SI 0 "nonimmediate_operand" "+r,m")
 			 (const_int 18)
@@ -1520,6 +1535,58 @@
   "@
    hrlz %0,%1
    hrlzm %1,%0")
+
+;; Two proven field positions in the same physical word.  Mutually
+;; exclusive skips execute exactly one LDB/DPB.  The load destination
+;; cannot overlap the tested register or the effective address.
+(define_insn "pdp10_even_field_load_v793"
+  [(set (match_operand:SI 0 "register_operand" "=&r")
+        (unspec:SI [(match_operand:SI 1 "pdp10_maybe_volatile_memory_operand" "m")
+                    (match_operand:SI 2 "register_operand" "r")
+                    (match_operand:SI 3 "const_int_operand" "i")
+                    (match_operand:SI 4 "const_int_operand" "i")]
+                   UNSPEC_EVEN_FIELD_V793))]
+  "TARGET_166 && optimize_size && INTVAL (operands[3]) > 0
+   && INTVAL (operands[4]) >= 0
+   && INTVAL (operands[3]) + INTVAL (operands[4]) <= 18"
+  {
+    char buf[96];
+    int n = INTVAL (operands[3]);
+    int p = INTVAL (operands[4]) + n - 1;
+    output_asm_insn ("trnn %2,2", operands);
+    sprintf (buf, "ldb %%0,[POINT %d,%%W1,%d]", n, p);
+    output_asm_insn (buf, operands);
+    output_asm_insn ("trne %2,2", operands);
+    sprintf (buf, "ldb %%0,[POINT %d,%%W1,%d]", n, p + 18);
+    output_asm_insn (buf, operands);
+    return "";
+  }
+  [(set_attr "length" "4")])
+
+(define_insn "pdp10_even_field_store_v793"
+  [(set (match_operand:SI 0 "pdp10_maybe_volatile_memory_operand" "+m")
+        (unspec:SI [(match_dup 0)
+                    (match_operand:SI 1 "register_operand" "r")
+                    (match_operand:SI 2 "register_operand" "r")
+                    (match_operand:SI 3 "const_int_operand" "i")
+                    (match_operand:SI 4 "const_int_operand" "i")]
+                   UNSPEC_EVEN_FIELD_V793))]
+  "TARGET_166 && optimize_size && INTVAL (operands[3]) > 0
+   && INTVAL (operands[4]) >= 0
+   && INTVAL (operands[3]) + INTVAL (operands[4]) <= 18"
+  {
+    char buf[96];
+    int n = INTVAL (operands[3]);
+    int p = INTVAL (operands[4]) + n - 1;
+    output_asm_insn ("trnn %2,2", operands);
+    sprintf (buf, "dpb %%1,[POINT %d,%%W0,%d]", n, p);
+    output_asm_insn (buf, operands);
+    output_asm_insn ("trne %2,2", operands);
+    sprintf (buf, "dpb %%1,[POINT %d,%%W0,%d]", n, p + 18);
+    output_asm_insn (buf, operands);
+    return "";
+  }
+  [(set_attr "length" "4")])
 
 (define_insn "native9_load"
   [(set (match_operand:SI 0 "register_operand" "=r")
@@ -1766,6 +1833,21 @@
 ;; A scalar slot occupies a word, but a narrow store may preserve its
 ;; unused bits (DPB or HRRM).  An explicit zero_extract must therefore
 ;; clear those bits even when the source has scalar memory attributes.
+;; A physical nine-bit slice of an already word-addressed MEM.
+;; Preserve its volatility; unlike a generic C byte address this is
+;; not a pointer that needs native/logical dispatch.
+(define_insn "pdp10_load_physical_byte_v1018"
+  [(set (match_operand:SI 0 "register_operand" "=r")
+        (zero_extract:SI
+          (match_operand:SI 1 "pdp10_maybe_volatile_memory_operand" "m")
+          (const_int 9) (match_operand:SI 2 "const_int_operand" "")))]
+  "TARGET_166 && !TARGET_EXTENDED && optimize
+   && (INTVAL (operands[2]) == 0 || INTVAL (operands[2]) == 27)"
+  {
+    return INTVAL (operands[2]) == 0
+      ? "ldb %0,[POINT 9,%W1,8]" : "ldb %0,[POINT 9,%W1,35]";
+  })
+
 (define_insn "*scalar_qi_extzv_memsi"
   [(set (match_operand:SI 0 "register_operand" "=r")
         (zero_extract:SI (match_operand:SI 1 "pdp10_maybe_volatile_memory_operand" "m")
@@ -1946,6 +2028,21 @@
 	(match_operand:SI 3 "register_operand" "r"))]
   ""
   "*return pdp10_output_insv (insn, operands);")
+
+;; Clearing a complete physical halfword needs no source AC.  The
+;; self halfword instruction reads and writes exactly that word, while
+;; preserving the other half.  Retain the partial-store RTL semantics.
+(define_insn "pdp10_clear_physical_halfword_v928"
+  [(set (zero_extract:SI
+          (match_operand:SI 0 "pdp10_maybe_volatile_memory_operand" "+m")
+          (const_int 18)
+          (match_operand:SI 1 "const_int_operand" "i"))
+        (const_int 0))]
+  "TARGET_166 && !TARGET_EXTENDED && optimize_size
+   && (INTVAL (operands[1]) == 0 || INTVAL (operands[1]) == 18)"
+  {
+    return INTVAL (operands[1]) == 0 ? "hrrzs %@%W0" : "hllzs %@%W0";
+  })
 
 ;; Prefer the explicit DPB path for 32-bit stores into a word.  This is
 ;; still an insert, not a full-word store: the remaining four bits of the
@@ -2150,7 +2247,7 @@
   }
   [(set_attr "length" "2")])
 
-(define_insn "*MOVEI_const_plus_reg"
+(define_insn "pdp10_local_movei_v1193"
   [(set (match_operand:SI 0 "register_operand" "=r")
 	(and:SI (plus:SI (match_operand:SI 1 "register_operand" "x")
 			 (match_operand:SI 2 "const_int_operand" "I"))
@@ -3130,6 +3227,29 @@
      DONE;
    }")
 
+;; A positive coefficient (2^a+1)*2^b can use an exact modular
+;; sequence shorter than the general MUL/canonicalize sequence.
+(define_insn "pdp10_mul_shift_add_insn_v1434"
+  [(set (match_operand:SI 0 "register_operand" "=&r")
+        (mult:SI (match_operand:SI 1 "register_operand" "r")
+                 (match_operand:SI 2 "const_int_operand" "i")))]
+  "reload_completed && pdp10_mul_shift_add_v1434 (operands[2], NULL, NULL)"
+  {
+    int a, b;
+    if (!pdp10_mul_shift_add_v1434 (operands[2], &a, &b))
+      abort ();
+    operands[2] = GEN_INT (a);
+    output_asm_insn ("move %0,%1\n\tlsh %0,%2\n\tadd %0,%1", operands);
+    if (b)
+      {
+        operands[2] = GEN_INT (b);
+        return "lsh %0,%2";
+      }
+    return "";
+  }
+  [(set (attr "length")
+        (symbol_ref "reload_completed && pdp10_mul_shift_add_v1434 (operands[2], NULL, NULL)"))])
+
 ;; A wide field has a zero-extended 35-bit low payload.  Copy the
 ;; high sign into its spare bit without another accumulator or literal.
 (define_insn "pdp10_bitfield_sign"
@@ -3152,6 +3272,26 @@
   ""
   "trne %2,1\;%_tloa %0,0400000\;%_%_tlz %0,0400000"
   [(set_attr "length" "3")])
+
+;; The full MUL result is needed only for canonicalizing its low word.
+;; Preserve the original allocation and the exact modular result.  A
+;; dead high AC is the unchanged source of the shift/add alternative.
+(define_peephole2
+  [(set (match_operand:DI 0 "register_operand" "")
+        (unspec:DI [(sign_extend:DI (match_operand:SI 1 "register_operand" ""))
+                    (sign_extend:DI (match_operand:SI 2 "const_int_operand" ""))]
+                   UNSPEC_MUL71))
+   (set (match_operand:SI 3 "register_operand" "")
+        (unspec:SI [(match_operand:SI 4 "register_operand" "")
+                    (match_dup 1)] UNSPEC_MULSI_LOW))]
+  "REG_P (operands[0]) && REG_P (operands[1])
+   && REG_P (operands[3]) && REG_P (operands[4])
+   && REGNO (operands[0]) == REGNO (operands[1])
+   && REGNO (operands[0]) + 1 == REGNO (operands[4])
+   && REGNO (operands[3]) == REGNO (operands[4])
+   && peep2_reg_dead_p (2, operands[1])
+   && pdp10_mul_shift_add_v1434 (operands[2], NULL, NULL)"
+  [(set (match_dup 3) (mult:SI (match_dup 1) (match_dup 2)))])
 
 (define_insn "*imulsi3_fast_signed_low"
   [(set (match_operand:SI 0 "nonimmediate_operand" "=r,r,r,m")
@@ -3452,6 +3592,64 @@
 ;; by one, so return the identity quotient and zero remainder for +1.
 ;; MIN/-1 and division by zero are undefined in C.  Earlyclobber is
 ;; needed because the low word and high word are changed before DIV.
+;; V1412: a constant divisor needs no input register after the initial
+;; dividend copy.  The SI source may alias either result word, since
+;; the copy into the quotient AC precedes every destructive write.
+;; Describe only the actual SI input, not a read of an uninitialized
+;; second word of a DI pair.  This also permits overlap after reload.
+(define_insn "pdp10_sdivmodsi4_const_v1412"
+  [(set (subreg:SI (match_operand:DI 0 "register_operand" "=r,r") 0)
+        (div:SI (match_operand:SI 1 "register_operand" "r,r")
+                (match_operand:SI 2 "const_int_operand" "I,i")))
+   (set (subreg:SI (match_dup 0) 4)
+        (mod:SI (match_dup 1) (match_dup 2)))]
+  "TARGET_166 && !TARGET_EXTENDED"
+  {
+    int pair = true_regnum (operands[0]);
+    int input = true_regnum (operands[1]);
+    if (pair != input)
+      output_asm_insn ("move %0,%1", operands);
+    if (INTVAL (operands[2]) == 1)
+      return "setz %Z0,";
+    if (input != pair + 1)
+      output_asm_insn ("move %Z0,%0", operands);
+    return which_alternative == 0 ? "ash %0,-43\;divi %0,%2"
+                                  : "ash %0,-43\;div %0,[%2]";
+  }
+  [(set (attr "length")
+        (symbol_ref "INTVAL (operands[2]) == 1 ? (reload_completed && true_regnum (operands[0]) == true_regnum (operands[1]) ? 1 : 2) : (reload_completed && (true_regnum (operands[0]) == true_regnum (operands[1]) || true_regnum (operands[0]) + 1 == true_regnum (operands[1])) ? 3 : 4)"))])
+
+;; V1406: an existing destructive dividend is a read/write DI pair.
+;; Keep the divisor outside both ACs; avoid an SI/DI matching reload.
+(define_insn "pdp10_sdivmodsi4_tied_v1406"
+  [(set (subreg:SI (match_operand:DI 0 "register_operand" "+&r,&r,&r") 0)
+        (div:SI (subreg:SI (match_dup 0) 0)
+                (match_operand:SI 1 "general_operand" "r,I,i")))
+   (set (subreg:SI (match_dup 0) 4)
+        (mod:SI (subreg:SI (match_dup 0) 0) (match_dup 1)))]
+  "TARGET_166 && !TARGET_EXTENDED"
+  {
+    if (GET_CODE (operands[1]) == CONST_INT && INTVAL (operands[1]) == 1)
+      return "setz %Z0,";
+    switch (which_alternative)
+      {
+      case 0:
+        return "setz %Z0,\;cain %1,1\;jrst .+4\;move %Z0,%0\;ash %0,-43\;div %0,%1";
+      case 1:
+        return "move %Z0,%0\;ash %0,-43\;divi %0,%1";
+      case 2:
+        return "move %Z0,%0\;ash %0,-43\;div %0,[%1]";
+      default:
+        abort ();
+      }
+  }
+  [(set (attr "length")
+        (cond [(eq_attr "alternative" "0") (const_int 6)
+               (ne (symbol_ref "GET_CODE (operands[1]) == CONST_INT && INTVAL (operands[1]) == 1")
+                   (const_int 0)) (const_int 1)]
+              (const_int 3)))])
+
+
 (define_insn "pdp10_sdivmodsi4_166"
   [(set (subreg:SI (match_operand:DI 0 "register_operand" "=&r,&r,&r") 0)
         (div:SI (match_operand:SI 1 "register_operand" "0,0,0")
@@ -3480,6 +3678,28 @@
                    (const_int 0)) (const_int 1)]
               (const_int 3)))])
 
+;; V1318: preserve the original operands through CSE, then expose
+;; the destructive dividend copy before register allocation.  No
+;; new pseudos are needed: the existing output pair holds the input.
+(define_split
+  [(parallel [(set (subreg:SI (match_operand:DI 0 "register_operand" "") 0)
+                   (div:SI (match_operand:SI 1 "register_operand" "")
+                           (match_operand:SI 2 "general_operand" "")))
+              (set (subreg:SI (match_dup 0) 4)
+                   (mod:SI (match_dup 1) (match_dup 2)))])]
+  "TARGET_166 && !reload_in_progress && !reload_completed
+   && (TARGET_EXTENDED || GET_CODE (operands[2]) != CONST_INT)
+   && REG_P (operands[0])
+   && !reg_overlap_mentioned_p (operands[0], operands[2])
+   && !rtx_equal_p (operands[1], gen_rtx_SUBREG (SImode, operands[0], 0))"
+  [(const_int 0)]
+  "{
+     rtx dividend = gen_rtx_SUBREG (SImode, operands[0], 0);
+     emit_move_insn (dividend, operands[1]);
+     emit_insn (gen_pdp10_sdivmodsi4_166 (operands[0], dividend, operands[2]));
+     DONE;
+   }")
+
 ;; IDIVI with indexing missing.
 ;; IDIVB missing.
 
@@ -3492,16 +3712,20 @@
      rtx temp = gen_reg_rtx (DImode);
      rtx temp0 = gen_rtx_SUBREG (SImode, temp, 0);
 
-     emit_move_insn (temp0, operands[1]);
      if (TARGET_166)
        {
          if (!register_operand (operands[2], SImode)
              && GET_CODE (operands[2]) != CONST_INT)
            operands[2] = force_reg (SImode, operands[2]);
-         emit_insn (gen_pdp10_sdivmodsi4_166 (temp, temp0, operands[2]));
+         /* V1310: keep the original dividend visible to CSE.  The
+            matching constraint installs it in the pair at reload. */
+         emit_insn (gen_pdp10_sdivmodsi4_166 (temp, operands[1], operands[2]));
        }
      else
-       emit_insn (gen_IDIV (temp, temp0, operands[2]));
+       {
+         emit_move_insn (temp0, operands[1]);
+         emit_insn (gen_IDIV (temp, temp0, operands[2]));
+       }
      emit_move_insn (operands[0], temp0);
      DONE;
    }")
@@ -3516,16 +3740,20 @@
      rtx temp0 = gen_rtx_SUBREG (SImode, temp, 0);
      rtx temp1 = gen_rtx_SUBREG (SImode, temp, 4);
 
-     emit_move_insn (temp0, operands[1]);
      if (TARGET_166)
        {
          if (!register_operand (operands[2], SImode)
              && GET_CODE (operands[2]) != CONST_INT)
            operands[2] = force_reg (SImode, operands[2]);
-         emit_insn (gen_pdp10_sdivmodsi4_166 (temp, temp0, operands[2]));
+         /* V1310: keep the original dividend visible to CSE.  The
+            matching constraint installs it in the pair at reload. */
+         emit_insn (gen_pdp10_sdivmodsi4_166 (temp, operands[1], operands[2]));
        }
      else
-       emit_insn (gen_IDIV (temp, temp0, operands[2]));
+       {
+         emit_move_insn (temp0, operands[1]);
+         emit_insn (gen_IDIV (temp, temp0, operands[2]));
+       }
      emit_move_insn (operands[0], temp1);
      DONE;
    }")
@@ -3544,16 +3772,20 @@
      rtx temp0 = gen_rtx_SUBREG (SImode, temp, 0);
      rtx temp1 = gen_rtx_SUBREG (SImode, temp, 4);
 
-     emit_move_insn (temp0, operands[1]);
      if (TARGET_166)
        {
          if (!register_operand (operands[2], SImode)
              && GET_CODE (operands[2]) != CONST_INT)
            operands[2] = force_reg (SImode, operands[2]);
-         emit_insn (gen_pdp10_sdivmodsi4_166 (temp, temp0, operands[2]));
+         /* V1310: keep the original dividend visible to CSE.  The
+            matching constraint installs it in the pair at reload. */
+         emit_insn (gen_pdp10_sdivmodsi4_166 (temp, operands[1], operands[2]));
        }
      else
-       emit_insn (gen_IDIV (temp, temp0, operands[2]));
+       {
+         emit_move_insn (temp0, operands[1]);
+         emit_insn (gen_IDIV (temp, temp0, operands[2]));
+       }
      emit_move_insn (operands[0], temp0);
      emit_move_insn (operands[3], temp1);
      DONE;
@@ -3667,6 +3899,41 @@
      DONE;
    }")
 
+;; V1388: keep a constant divisor visible through CSE, then use
+;; a read/write pair, as for variable unsigned division. The two
+;; result words are fully defined, and no new pseudo is needed.
+(define_insn "pdp10_udivmodsi4_positive_tied_v1388"
+  [(set (subreg:SI (match_operand:DI 0 "register_operand" "+r,r") 0)
+        (udiv:SI (subreg:SI (match_dup 0) 0)
+                 (match_operand:SI 1 "const_int_operand" "I,i")))
+   (set (subreg:SI (match_dup 0) 4)
+        (umod:SI (subreg:SI (match_dup 0) 0) (match_dup 1)))]
+  "TARGET_166 && !TARGET_EXTENDED
+   && pdp10_positive_word_divisor_p (operands[1])"
+  "@
+   move %Z0,%0\;lsh %0,-43\;tlz %Z0,0400000\;divi %0,%1
+   move %Z0,%0\;lsh %0,-43\;tlz %Z0,0400000\;div %0,[%1]"
+  [(set_attr "length" "4,4")])
+
+(define_split
+  [(parallel [(set (subreg:SI (match_operand:DI 0 "register_operand" "") 0)
+                   (udiv:SI (match_operand:SI 1 "register_operand" "")
+                            (match_operand:SI 2 "const_int_operand" "")))
+              (set (subreg:SI (match_dup 0) 4)
+                   (umod:SI (match_dup 1) (match_dup 2)))])]
+  "TARGET_166 && !TARGET_EXTENDED && optimize
+   && !reload_in_progress && !reload_completed
+   && REG_P (operands[0])
+   && pdp10_positive_word_divisor_p (operands[2])
+   && !rtx_equal_p (operands[1], gen_rtx_SUBREG (SImode, operands[0], 0))"
+  [(const_int 0)]
+  "{
+     rtx dividend = gen_rtx_SUBREG (SImode, operands[0], 0);
+     emit_move_insn (dividend, operands[1]);
+     emit_insn (gen_pdp10_udivmodsi4_positive_tied_v1388 (operands[0], operands[2]));
+     DONE;
+   }")
+
 (define_insn "pdp10_udivmodsi4_positive"
   [(set (subreg:SI (match_operand:DI 0 "register_operand" "=&r,&r") 0)
         (udiv:SI (match_operand:SI 1 "register_operand" "r,r")
@@ -3679,16 +3946,55 @@
    move %Z0,%1\;move %0,%1\;lsh %0,-43\;tlz %Z0,0400000\;div %0,[%2]"
   [(set_attr "length" "5,5")])
 
+;; V1339: a high-bit unsigned divisor is larger than every
+;; nonnegative signed dividend. If both are negative in signed
+;; interpretation, their signed and unsigned order agree. Use
+;; that partition instead of XOR-biased copies and a scratch AC.
+;; V1362: a destructive pair has one read/write DI operand.  Do not
+;; make reload match a word input against a differently sized output.
+;; The earlyclobber prevents the divisor from overlapping either AC.
+(define_insn "pdp10_udivmodsi4_tied_v1362"
+  [(set (subreg:SI (match_operand:DI 0 "register_operand" "+&r") 0)
+        (udiv:SI (subreg:SI (match_dup 0) 0)
+                 (match_operand:SI 1 "register_operand" "r")))
+   (set (subreg:SI (match_dup 0) 4)
+        (umod:SI (subreg:SI (match_dup 0) 0) (match_dup 1)))]
+  "TARGET_166 && !TARGET_EXTENDED"
+  "cain %1,1\;jrst .+21\;jumpge %1,.+13\;jumpge %0,.+7\;camge %0,%1\;jrst .+5\;move %Z0,%0\;sub %Z0,%1\;movei %0,1\;jrst .+12\;move %Z0,%0\;setz %0,\;jrst .+7\;move %Z0,%0\;lsh %0,-43\;tlz %Z0,0400000\;div %0,%1\;jrst .+2\;setz %Z0,"
+  [(set_attr "length" "19")])
+
 (define_insn "pdp10_udivmodsi4_general"
   [(set (subreg:SI (match_operand:DI 0 "register_operand" "=&r") 0)
         (udiv:SI (match_operand:SI 1 "register_operand" "r")
                  (match_operand:SI 2 "register_operand" "r")))
    (set (subreg:SI (match_dup 0) 4)
         (umod:SI (match_dup 1) (match_dup 2)))
-   (clobber (match_scratch:SI 3 "=&r"))]
+]
   ""
-  "cain %2,1\;jrst .+25\;jumpge %2,.+16\;move %0,%1\;tlc %0,0400000\;move %3,%2\;tlc %3,0400000\;camge %0,%3\;jrst .+5\;movei %0,1\;move %Z0,%1\;sub %Z0,%2\;jrst .+11\;movei %0,0\;move %Z0,%1\;jrst .+6\;move %Z0,%1\;move %0,%1\;lsh %0,-43\;tlz %Z0,0400000\;div %0,%2\;jrst .+3\;move %0,%1\;setz %Z0,"
-  [(set_attr "length" "24")])
+  "cain %2,1\;jrst .+22\;jumpge %2,.+13\;jumpge %1,.+7\;camge %1,%2\;jrst .+5\;movei %0,1\;move %Z0,%1\;sub %Z0,%2\;jrst .+11\;movei %0,0\;move %Z0,%1\;jrst .+6\;move %Z0,%1\;move %0,%1\;lsh %0,-43\;tlz %Z0,0400000\;div %0,%2\;jrst .+3\;move %0,%1\;setz %Z0,"
+  [(set_attr "length" "21")])
+
+
+;; V1347: keep original operands through CSE, then expose the
+;; destructive input copy in the existing preallocation split pass.
+(define_split
+  [(parallel [(set (subreg:SI (match_operand:DI 0 "register_operand" "") 0)
+                   (udiv:SI (match_operand:SI 1 "register_operand" "")
+                            (match_operand:SI 2 "register_operand" "")))
+              (set (subreg:SI (match_dup 0) 4)
+                   (umod:SI (match_dup 1) (match_dup 2)))])]
+  "TARGET_166 && !TARGET_EXTENDED && optimize
+   && !reload_in_progress && !reload_completed
+   && REG_P (operands[0])
+   && !reg_overlap_mentioned_p (operands[0], operands[2])
+   && !rtx_equal_p (operands[1], gen_rtx_SUBREG (SImode, operands[0], 0))"
+  [(const_int 0)]
+  "{
+     rtx dividend = gen_rtx_SUBREG (SImode, operands[0], 0);
+     emit_move_insn (dividend, operands[1]);
+     emit_insn (gen_pdp10_udivmodsi4_tied_v1362 (operands[0], operands[2]));
+     DONE;
+   }")
 
 (define_expand "udivsi3"
   [(set (match_operand:SI 0 "nonimmediate_operand" "")
@@ -4145,6 +4451,10 @@
   ""
   {
     int extend_bits = INTVAL (operands[2]);
+    /* HRRE sign-extends the low halfword regardless of the previous
+       contents of the left half.  No zero-extension proof is needed. */
+    if (TARGET_166 && optimize && extend_bits == 18)
+      return "hrre %0,%0";
     if (extend_bits >= 18
              && zero_extended_p (operands[0], extend_bits, insn))
       {
@@ -4156,7 +4466,8 @@
     else
       return "lsh %0,%2\;ash %0,-%2";
   }
-  [(set_attr "length" "2")])
+  [(set (attr "length")
+        (symbol_ref "TARGET_166 && optimize && INTVAL (operands[2]) == 18 ? 1 : 2"))])
 
 ;; A pointer converted to a full-width integer has the same bits, but
 ;; subsequent arithmetic is integer arithmetic, not address relocation.
@@ -4436,7 +4747,7 @@
    lsh %0,0(%2)
    lsh %0,%2")
 
-(define_insn "*LSH_right_plus"
+(define_insn "pdp10_lsh_right_plus_v1171"
   [(set (match_operand:SI 0 "register_operand" "=r")
 	(lshiftrt:SI
 	 (match_operand:SI 1 "register_operand" "0")
@@ -4573,7 +4884,7 @@
    lsh %0,0(%2)
    lsh %0,%2")
 
-(define_insn "*LSH_left_plus"
+(define_insn "pdp10_lsh_left_plus_v1171"
   [(set (match_operand:SI 0 "register_operand" "=r")
 	(ashift:SI (match_operand:SI 1 "register_operand" "0")
 		   (plus:SI (match_operand:SI 2 "register_operand" "x")
@@ -4969,6 +5280,30 @@
   ""
   "")
 
+;; In size mode share the native byte literal with other accesses.
+(define_insn "*pdp10_low9_frame_extract_v955"
+  [(set (match_operand:SI 0 "register_operand" "=r")
+        (and:SI (match_operand:SI 1 "pdp10_maybe_volatile_memory_operand" "m")
+                (const_int 511)))]
+  "TARGET_166 && !TARGET_EXTENDED && optimize_size && reload_completed
+   && pdp10_low9_frame_word_v955 (operands[1])"
+  "ldb %0,[POINT 9,%W1,35]")
+
+;; A zero-extending frame-to-word copy need not materialize the
+;; full source word.  Match the complete post-reload copy and leave
+;; general arithmetic/compare consumers to their existing cost model.
+(define_peephole2
+  [(set (match_operand:SI 0 "register_operand" "")
+        (match_operand:SI 1 "pdp10_maybe_volatile_memory_operand" ""))
+   (set (match_dup 0)
+        (and:SI (match_dup 0) (const_int 511)))
+   (set (match_operand:SI 2 "pdp10_maybe_volatile_memory_operand" "")
+        (match_dup 0))]
+  "TARGET_166 && !TARGET_EXTENDED && optimize_size
+   && pdp10_low9_frame_word_v955 (operands[1])"
+  [(set (match_dup 0) (and:SI (match_dup 1) (const_int 511)))
+   (set (match_dup 2) (match_dup 0))])
+
 (define_insn "*andsi3"
   [(set (match_operand:SI 0 "nonimmediate_operand" "=r,r,r,r,r,m")
         (and:SI (match_operand:SI 1 "reg_or_mem_operand" "%0,0,0,0,0,0")
@@ -5171,6 +5506,38 @@
   [(set_attr "length" "2")])
 
 ;; IOR -- iorsi3
+
+;; Replace a complete left half with an immediate, retaining Y.
+(define_insn "*pdp10_replace_lh_v986"
+  [(set (match_operand:SI 0 "register_operand" "=r")
+        (ior:SI (and:SI (match_operand:SI 1 "register_operand" "0")
+                        (const_int RIGHT_HALF))
+                (match_operand:SI 2 "const_int_operand" "L")))]
+  "TARGET_166 && !TARGET_EXTENDED && optimize"
+  "hrli %0,%S2")
+
+;; Reload has exposed the two tied operations.  Preserve their final
+;; full-register result without carrying an intermediate zeroed LH.
+(define_peephole2
+  [(set (match_operand:SI 0 "register_operand" "")
+        (and:SI (match_dup 0) (const_int RIGHT_HALF)))
+   (set (match_dup 0)
+        (ior:SI (match_dup 0) (match_operand:SI 1 "const_int_operand" "")))]
+  "TARGET_166 && !TARGET_EXTENDED && optimize
+   && pdp10_const_ok_for_letter_p (INTVAL (operands[1]), 'L')"
+  [(set (match_dup 0)
+        (ior:SI (and:SI (match_dup 0) (const_int RIGHT_HALF))
+                (match_dup 1)))])
+
+;; Native halfword instructions take distinct input/output ACs.
+(define_peephole2
+  [(set (match_operand:SI 0 "register_operand" "")
+        (match_operand:SI 1 "register_operand" ""))
+   (set (match_dup 0)
+        (and:SI (match_dup 0) (match_operand:SI 2 "const_int_operand" "")))]
+  "TARGET_166 && !TARGET_EXTENDED && optimize
+   && (INTVAL (operands[2]) == RIGHT_HALF || INTVAL (operands[2]) == LEFT_HALF)"
+  [(set (match_dup 0) (and:SI (match_dup 1) (match_dup 2)))])
 
 (define_insn "iorsi3"
   [(set (match_operand:SI 0 "nonimmediate_operand" "=r,r,r,r,r,m")
@@ -7093,7 +7460,7 @@
 (define_insn "doloop_end"
   [(set (pc)
 	(if_then_else
-	 (ge (plus:SI (match_operand:SI 0 "register_operand" "+r")
+	 (ge (plus:SI (match_operand:SI 0 "nonimmediate_operand" "+r,m")
 		      (const_int -1))
 	     (const_int 0))
 	 (label_ref (match_operand 4 "" ""))
@@ -7104,7 +7471,16 @@
    (use (match_operand 2 "" ""))	; max iterations
    (use (match_operand 3 "" ""))]	; loop level
   ""
-  "sojge %0,%l4%; doloop_end")
+  {
+    if (which_alternative == 0)
+      return "sojge %0,%l4%; doloop_end";
+    /* A spilled count must be decremented in its home: no reload
+       may write it back after a taken branch.  SOSL skips the
+       following jump when the decremented count is negative. */
+    output_asm_insn ("sosl %@%0", operands);
+    return pdp10_output_jrst (operands[4]);
+  }
+  [(set_attr "length" "1,2")])
 
 (define_insn "decrement_and_branch_until_zero"
   [(set (pc)
@@ -7677,6 +8053,11 @@
   [(set (match_operand:SI 0 "nonimmediate_operand" "") (const_int 0))
    (set (match_operand:SI 1 "nonimmediate_operand" "") (const_int 0))]
   "(REG_P (operands[0]) || REG_P (operands[1]))
+   /* The new O1 late pass must not introduce slower core-memory
+      SETZB forms on the Type 166.  Register pairs remain eligible.
+      Preserve the existing O2/Os policy. */
+   && !(optimize == 1 && TARGET_166 && !TARGET_EXTENDED
+        && (GET_CODE (operands[0]) == MEM || GET_CODE (operands[1]) == MEM))
    && (REG_P (operands[0])
        || (GET_CODE (operands[0]) == MEM
            && !side_effects_p (XEXP (operands[0], 0))))
@@ -7846,6 +8227,176 @@
   [(set (match_dup 4) (minus:DI (match_dup 5) (match_dup 7)))]
   "operands[7] = pdp10_fold_pair_load_v11 (operands);
    if (!operands[7]) FAIL;")
+
+;; Reuse an already available complete typed pointer result, not a
+;; raw IBP: the earlier calculation also preserves the Y-wrap rule.
+(define_peephole2
+  [(set (match_operand:SI 0 "register_operand" "")
+        (and:SI (match_operand:SI 1 "register_operand" "")
+                (const_int LEFT_HALF)))
+   (set (match_dup 0)
+        (unspec:SI [(match_dup 0) (const_int 1)] UNSPEC_ADJBP))
+   (set (match_operand:SI 2 "register_operand" "") (match_dup 1))
+   (set (match_dup 2) (plus:SI (match_dup 2) (match_dup 0)))
+   (set (match_dup 2)
+        (ior:SI (and:SI (match_dup 2) (const_int RIGHT_HALF))
+                (and:SI (match_dup 0) (const_int LEFT_HALF))))]
+  "TARGET_166 && !TARGET_EXTENDED && optimize"
+  [(set (match_dup 2) (match_dup 3))]
+  "operands[3] = pdp10_reuse_pointer_v1065 (operands, 1);
+   if (!operands[3]) FAIL;")
+
+;; Reuse an already available complete typed pointer result, not a
+;; raw IBP: the earlier calculation also preserves the Y-wrap rule.
+(define_peephole2
+  [(set (match_operand:SI 0 "register_operand" "")
+        (and:SI (match_operand:SI 1 "register_operand" "")
+                (const_int LEFT_HALF)))
+   (set (match_dup 0)
+        (unspec:SI [(match_dup 0) (const_int 1)] UNSPEC_ADJBP))
+   (set (match_dup 0)
+        (unspec:SI [(match_dup 0) (const_int 1)] UNSPEC_ADJBP))
+   (set (match_operand:SI 2 "register_operand" "") (match_dup 1))
+   (set (match_dup 2) (plus:SI (match_dup 2) (match_dup 0)))
+   (set (match_dup 2)
+        (ior:SI (and:SI (match_dup 2) (const_int RIGHT_HALF))
+                (and:SI (match_dup 0) (const_int LEFT_HALF))))]
+  "TARGET_166 && !TARGET_EXTENDED && optimize"
+  [(set (match_dup 2) (match_dup 3))]
+  "operands[3] = pdp10_reuse_pointer_v1065 (operands, 2);
+   if (!operands[3]) FAIL;")
+
+;; Reuse an already available complete typed pointer result, not a
+;; raw IBP: the earlier calculation also preserves the Y-wrap rule.
+(define_peephole2
+  [(set (match_operand:SI 0 "register_operand" "")
+        (and:SI (match_operand:SI 1 "register_operand" "")
+                (const_int LEFT_HALF)))
+   (set (match_dup 0)
+        (unspec:SI [(match_dup 0) (const_int 1)] UNSPEC_ADJBP))
+   (set (match_dup 0)
+        (unspec:SI [(match_dup 0) (const_int 1)] UNSPEC_ADJBP))
+   (set (match_dup 0)
+        (unspec:SI [(match_dup 0) (const_int 1)] UNSPEC_ADJBP))
+   (set (match_operand:SI 2 "register_operand" "") (match_dup 1))
+   (set (match_dup 2) (plus:SI (match_dup 2) (match_dup 0)))
+   (set (match_dup 2)
+        (ior:SI (and:SI (match_dup 2) (const_int RIGHT_HALF))
+                (and:SI (match_dup 0) (const_int LEFT_HALF))))]
+  "TARGET_166 && !TARGET_EXTENDED && optimize"
+  [(set (match_dup 2) (match_dup 3))]
+  "operands[3] = pdp10_reuse_pointer_v1065 (operands, 3);
+   if (!operands[3]) FAIL;")
+
+;; V1119: reuse the zero-Y carrier across consecutive typed advances.
+;; The carrier holds the new LH and accumulated word displacement.
+;; The second result must add that displacement to the ORIGINAL pointer,
+;; not the first result.  Two IBPs cannot wrap the zero-based carrier Y.
+;; Both full results retain their original LH/Y semantics.  The carrier's
+;; final Y may differ, so require it dead after the complete sequence.
+(define_peephole2
+  [(set (match_operand:SI 0 "register_operand" "")
+        (and:SI (match_operand:SI 1 "register_operand" "")
+                (const_int LEFT_HALF)))
+   (set (match_dup 0)
+        (unspec:SI [(match_dup 0) (const_int 1)] UNSPEC_ADJBP))
+   (set (match_operand:SI 2 "register_operand" "") (match_dup 1))
+   (set (match_dup 2) (plus:SI (match_dup 2) (match_dup 0)))
+   (set (match_dup 2)
+        (ior:SI (and:SI (match_dup 2) (const_int RIGHT_HALF))
+                (and:SI (match_dup 0) (const_int LEFT_HALF))))
+   (set (match_dup 0) (and:SI (match_dup 2) (const_int LEFT_HALF)))
+   (set (match_dup 0)
+        (unspec:SI [(match_dup 0) (const_int 1)] UNSPEC_ADJBP))
+   (set (match_operand:SI 3 "register_operand" "") (match_dup 2))
+   (set (match_dup 3) (plus:SI (match_dup 3) (match_dup 0)))
+   (set (match_dup 3)
+        (ior:SI (and:SI (match_dup 3) (const_int RIGHT_HALF))
+                (and:SI (match_dup 0) (const_int LEFT_HALF))))]
+  "TARGET_166 && !TARGET_EXTENDED && optimize
+   && REGNO (operands[0]) > 0 && REGNO (operands[0]) < STACK_POINTER_REGNUM
+   && REGNO (operands[1]) > 0 && REGNO (operands[1]) < STACK_POINTER_REGNUM
+   && REGNO (operands[2]) > 0 && REGNO (operands[2]) < STACK_POINTER_REGNUM
+   && REGNO (operands[3]) > 0 && REGNO (operands[3]) < STACK_POINTER_REGNUM
+   && !fixed_regs[REGNO (operands[0])] && !global_regs[REGNO (operands[0])]
+   && !rtx_equal_p (operands[0], operands[1])
+   && !rtx_equal_p (operands[0], operands[2])
+   && !rtx_equal_p (operands[0], operands[3])
+   && !rtx_equal_p (operands[1], operands[2])
+   && !rtx_equal_p (operands[1], operands[3])
+   && !rtx_equal_p (operands[2], operands[3])
+   && peep2_reg_dead_p (10, operands[0])"
+  [(set (match_dup 0) (and:SI (match_dup 1) (const_int LEFT_HALF)))
+   (set (match_dup 0)
+        (unspec:SI [(match_dup 0) (const_int 1)] UNSPEC_ADJBP))
+   (set (match_dup 2) (match_dup 1))
+   (set (match_dup 2) (plus:SI (match_dup 2) (match_dup 0)))
+   (set (match_dup 2)
+        (ior:SI (and:SI (match_dup 2) (const_int RIGHT_HALF))
+                (and:SI (match_dup 0) (const_int LEFT_HALF))))
+   (set (match_dup 0)
+        (unspec:SI [(match_dup 0) (const_int 1)] UNSPEC_ADJBP))
+   (set (match_dup 3) (match_dup 1))
+   (set (match_dup 3) (plus:SI (match_dup 3) (match_dup 0)))
+   (set (match_dup 3)
+        (ior:SI (and:SI (match_dup 3) (const_int RIGHT_HALF))
+                (and:SI (match_dup 0) (const_int LEFT_HALF))))]
+  "")
+
+;; V1249: the second destination is the earlier carrier. Advance it
+;; directly, form the Y sum in the second dead scratch and copy Y
+;; back with HRR. This is V1119's bounded carrier algebra, without
+;; requiring identical allocated scratch registers.
+(define_peephole2
+  [(set (match_operand:SI 0 "register_operand" "")
+        (and:SI (match_operand:SI 1 "register_operand" "")
+                (const_int LEFT_HALF)))
+   (set (match_dup 0)
+        (unspec:SI [(match_dup 0) (const_int 1)] UNSPEC_ADJBP))
+   (set (match_operand:SI 2 "register_operand" "") (match_dup 1))
+   (set (match_dup 2) (plus:SI (match_dup 2) (match_dup 0)))
+   (set (match_dup 2)
+        (ior:SI (and:SI (match_dup 2) (const_int RIGHT_HALF))
+                (and:SI (match_dup 0) (const_int LEFT_HALF))))
+   (set (match_operand:SI 3 "register_operand" "")
+        (and:SI (match_dup 2) (const_int LEFT_HALF)))
+   (set (match_dup 3)
+        (unspec:SI [(match_dup 3) (const_int 1)] UNSPEC_ADJBP))
+   (set (match_dup 0) (match_dup 2))
+   (set (match_dup 0) (plus:SI (match_dup 0) (match_dup 3)))
+   (set (match_dup 0)
+        (ior:SI (and:SI (match_dup 0) (const_int RIGHT_HALF))
+                (and:SI (match_dup 3) (const_int LEFT_HALF))))]
+
+  "TARGET_166 && !TARGET_EXTENDED && optimize
+   && REGNO (operands[0]) > 0 && REGNO (operands[0]) < STACK_POINTER_REGNUM
+   && REGNO (operands[1]) > 0 && REGNO (operands[1]) < STACK_POINTER_REGNUM
+   && REGNO (operands[2]) > 0 && REGNO (operands[2]) < STACK_POINTER_REGNUM
+   && REGNO (operands[3]) > 0 && REGNO (operands[3]) < STACK_POINTER_REGNUM
+   && !fixed_regs[REGNO (operands[0])] && !global_regs[REGNO (operands[0])]
+   && !rtx_equal_p (operands[0], operands[1])
+   && !rtx_equal_p (operands[0], operands[2])
+   && !rtx_equal_p (operands[0], operands[3])
+   && !rtx_equal_p (operands[1], operands[2])
+   && !rtx_equal_p (operands[1], operands[3])
+   && !rtx_equal_p (operands[2], operands[3])
+   && !fixed_regs[REGNO (operands[3])] && !global_regs[REGNO (operands[3])]
+   && peep2_reg_dead_p (10, operands[3])"
+  [(set (match_dup 0) (and:SI (match_dup 1) (const_int LEFT_HALF)))
+   (set (match_dup 0)
+        (unspec:SI [(match_dup 0) (const_int 1)] UNSPEC_ADJBP))
+   (set (match_dup 2) (match_dup 1))
+   (set (match_dup 2) (plus:SI (match_dup 2) (match_dup 0)))
+   (set (match_dup 2)
+        (ior:SI (and:SI (match_dup 2) (const_int RIGHT_HALF))
+                (and:SI (match_dup 0) (const_int LEFT_HALF))))
+   (set (match_dup 0)
+        (unspec:SI [(match_dup 0) (const_int 1)] UNSPEC_ADJBP))
+   (set (match_dup 3) (match_dup 1))
+   (set (match_dup 3) (plus:SI (match_dup 3) (match_dup 0)))
+   (set (zero_extract:SI (match_dup 0) (const_int 18) (const_int 18))
+        (and:SI (match_dup 3) (const_int RIGHT_HALF))) ]
+  "")
 
 ;; AOS m
 ;; MOVE a,m			->	AOS a,m
@@ -8705,3 +9256,19 @@
         (match_operand:HI 1 "register_operand" "r"))]
   ""
   "hrl %Z0,%1")
+
+;; The signed DIV pair followed by Euclidean remainder normalization.
+;; Positive divisors greater than one: even MIN is handled by DIV.
+;; Keep the two independent SI results in the architectural pair.
+(define_insn "pdp10_floor_divmod_v1206"
+  [(set (subreg:SI (match_operand:DI 0 "register_operand" "=&r") 0)
+        (unspec:SI [(match_operand:SI 1 "register_operand" "0")
+                    (match_operand:SI 2 "const_int_operand" "I")]
+                   UNSPEC_FLOOR_QUOTIENT_V1206))
+   (set (subreg:SI (match_dup 0) 4)
+        (unspec:SI [(match_dup 1) (match_dup 2)]
+                   UNSPEC_FLOOR_REMAINDER_V1206))]
+  "TARGET_166 && INTVAL (operands[2]) > 1"
+  "move %Z0,%0\;ash %0,-43\;divi %0,%2\;jumpge %Z0,.+3\;subi %0,1\;addi %Z0,%2"
+  [(set_attr "length" "6")])
+

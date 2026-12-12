@@ -2185,6 +2185,36 @@ pdp10_pdp6_sf_ticks_v3 (enum rtx_code code, rtx operand)
   return ticks + extra;
 }
 
+/* V1434: price an exact modular word multiplication by
+   (2^a + 1) * 2^b as MOVE, LSH, ADD and optional LSH.  Keep the
+   source and earlyclobber destination independent.  This lowering
+   is selected only when the high product is dead after reload. */
+int
+pdp10_mul_shift_add_v1434 (rtx x, int *a, int *b)
+{
+  unsigned HOST_WIDE_INT n;
+  int first = 0, last = 0;
+  if (!TARGET_166 || TARGET_EXTENDED || !optimize
+      || pdp10_pdp6_speed_active_v4 () || GET_CODE (x) != CONST_INT
+      || INTVAL (x) <= 0)
+    return 0;
+  n = (unsigned HOST_WIDE_INT) INTVAL (x);
+  if (n >= ((unsigned HOST_WIDE_INT) 1 << (BITS_PER_WORD - 1)))
+    return 0;
+  while (!(n & 1))
+    { n >>= 1; ++last; }
+  if (n <= 1)
+    return 0;
+  --n;
+  if (n & (n - 1))
+    return 0;
+  while (n > 1)
+    { n >>= 1; ++first; }
+  if (a) *a = first;
+  if (b) *b = last;
+  return last ? 4 : 3;
+}
+
 /* Keep the target selection in one place.  The high-product
    legality guard must agree with the new division cost consumer.  */
 int
@@ -3063,6 +3093,18 @@ pdp10_register_move_cost_v33 (enum machine_mode mode)
   return 1;
 }
 
+/* V1132: only short pure native pointer residuals may be rematerialized
+   by forgetting expired equivalences at a basic-block boundary. */
+int
+pdp10_cse_expire_pointer_v1132 (rtx x)
+{
+  return TARGET_166 && !TARGET_EXTENDED && optimize
+    && GET_CODE (x) == UNSPEC && GET_MODE (x) == SImode
+    && XINT (x, 1) == UNSPEC_TYPED_RESIDUAL_V1134
+    /* V1263: isolate lifetime cost for each remaining residual. */
+    && XVECEXP (x, 0, 1) == GEN_INT (2);
+}
+
 int pdp10_comparison_operator PARAMS ((rtx, enum machine_mode));
 static int pdp10_pdp6_pattern_mem_v8 (rtx, enum pdp6_core_request_v7);
 
@@ -3143,6 +3185,12 @@ pdp10_pdp6_register_unspec_ticks_v34 (rtx x)
     return -1;
   if (code == UNSPEC_POINTER_INTEGER && n == 1)
     return PDP6_MOVE_AC;
+  if (code == UNSPEC_TYPED_RESIDUAL_V1134 && n == 2
+      && GET_CODE (XVECEXP (x, 0, 1)) == CONST_INT
+      && INTVAL (XVECEXP (x, 0, 1)) >= 1
+      && INTVAL (XVECEXP (x, 0, 1)) <= 3)
+    return PDP6_MOVE_AC + 2 * PDP6_HALF_LOAD_AC + PDP6_ADD_AC
+      + INTVAL (XVECEXP (x, 0, 1)) * PDP6_IBP_AC_BOUND_V15;
   if ((code == UNSPEC_MULSI_LOW || code == UNSPEC_TRNE_TLO) && n == 2
       && REG_P (XVECEXP (x, 0, 1))
       && GET_MODE (XVECEXP (x, 0, 1)) == SImode)
@@ -3349,7 +3397,8 @@ pdp10_pdp6_conversion_ticks_v28 (rtx x)
       if (n <= 0 || n >= BITS_PER_WORD)
         return -1;
       if (op == UNSPEC_SIGN_EXTEND)
-        return 2 * (4650 + 75 * n);
+        return n == 18 && TARGET_166 && optimize ? PDP6_HALF_LOAD_AC
+          : 2 * (4650 + 75 * n);
       if (n > 18)
         return PDP6_LOGIC_IMM_SAMPLE_MAX;
       if (n == 18 && op == UNSPEC_ZERO_EXTEND)
@@ -7143,6 +7192,136 @@ pdp10_register_target_pragmas (ptr)
 		       string_bytesize_callback);
 }
 
+/* A late local pointer reuse must not reserve another accumulator.
+   Accept only complete single-word register definitions and a bounded
+   straight-line region.  Use the existing peephole2 liveness for the
+   now-dead carrier; no extra pseudo or scratch may be introduced. */
+static rtx
+pdp10_pointer_set_v1065 (rtx insn)
+{
+  if (!insn || GET_CODE (insn) != INSN || INSN_DELETED_P (insn)
+      || RTX_FRAME_RELATED_P (insn) || GET_CODE (PATTERN (insn)) != SET)
+    return NULL_RTX;
+  return PATTERN (insn);
+}
+
+static int
+pdp10_pointer_ac_v1065 (rtx x)
+{
+  return REG_P (x) && GET_MODE (x) == SImode
+    && REGNO (x) > 0 && REGNO (x) < STACK_POINTER_REGNUM
+    && !fixed_regs[REGNO (x)] && !global_regs[REGNO (x)];
+}
+
+/* A note marking a basic block is a control-flow boundary, even
+   when there is no intervening label in the instruction chain. */
+static rtx
+pdp10_pointer_prev_v1065 (rtx insn)
+{
+  rtx p = PREV_INSN (insn);
+  while (p && GET_CODE (p) == NOTE)
+    {
+      if (NOTE_LINE_NUMBER (p) == NOTE_INSN_BASIC_BLOCK)
+        return NULL_RTX;
+      p = PREV_INSN (p);
+    }
+  return p;
+}
+
+/* Match an earlier carrier, N native advances, copy, add and merge.
+   The previous pointer computation and the current one have exactly
+   the same 36-bit input and count, including arbitrary I/X fields. */
+static int
+pdp10_previous_pointer_v1065 (rtx end, rtx source, int n, rtx *result)
+{
+  rtx set = pdp10_pointer_set_v1065 (end), dst, src, tmp, a, b;
+  rtx p = end;
+  int k;
+  if (!set || !pdp10_pointer_ac_v1065 (SET_DEST (set)))
+    return 0;
+  dst = SET_DEST (set); src = SET_SRC (set);
+  if (rtx_equal_p (dst, source) || GET_CODE (src) != IOR)
+    return 0;
+  a = XEXP (src, 0); b = XEXP (src, 1);
+  if (GET_CODE (a) != AND || GET_CODE (b) != AND
+      || !rtx_equal_p (XEXP (a, 0), dst)
+      || XEXP (a, 1) != GEN_INT (RIGHT_HALF)
+      || XEXP (b, 1) != GEN_INT (LEFT_HALF))
+    return 0;
+  tmp = XEXP (b, 0);
+  if (!pdp10_pointer_ac_v1065 (tmp) || rtx_equal_p (tmp, dst)
+      || rtx_equal_p (tmp, source))
+    return 0;
+  p = pdp10_pointer_prev_v1065 (p); set = pdp10_pointer_set_v1065 (p);
+  if (!set || !rtx_equal_p (SET_DEST (set), dst)
+      || GET_CODE (SET_SRC (set)) != PLUS
+      || !rtx_equal_p (XEXP (SET_SRC (set), 0), dst)
+      || !rtx_equal_p (XEXP (SET_SRC (set), 1), tmp))
+    return 0;
+  p = pdp10_pointer_prev_v1065 (p); set = pdp10_pointer_set_v1065 (p);
+  if (!set || !rtx_equal_p (SET_DEST (set), dst)
+      || !rtx_equal_p (SET_SRC (set), source))
+    return 0;
+  for (k = 0; k < n; ++k)
+    {
+      p = pdp10_pointer_prev_v1065 (p); set = pdp10_pointer_set_v1065 (p);
+      if (!set || !rtx_equal_p (SET_DEST (set), tmp))
+        return 0;
+      src = SET_SRC (set);
+      if (GET_CODE (src) != UNSPEC || XINT (src, 1) != UNSPEC_ADJBP
+          || XVECLEN (src, 0) != 2
+          || !rtx_equal_p (XVECEXP (src, 0, 0), tmp)
+          || XVECEXP (src, 0, 1) != const1_rtx)
+        return 0;
+    }
+  p = pdp10_pointer_prev_v1065 (p); set = pdp10_pointer_set_v1065 (p);
+  if (!set || !rtx_equal_p (SET_DEST (set), tmp)
+      || GET_CODE (SET_SRC (set)) != AND
+      || !rtx_equal_p (XEXP (SET_SRC (set), 0), source)
+      || XEXP (SET_SRC (set), 1) != GEN_INT (LEFT_HALF))
+    return 0;
+  *result = dst;
+  return 1;
+}
+
+rtx
+pdp10_reuse_pointer_v1065 (rtx *ops, int n)
+{
+  rtx p, source = ops[1], tmp = ops[0], dest = ops[2], result;
+  unsigned int killed = 0;
+  int budget = 64, r;
+  if (!TARGET_166 || TARGET_EXTENDED || !optimize
+      || !pdp10_pointer_ac_v1065 (source)
+      || !pdp10_pointer_ac_v1065 (tmp)
+      || !pdp10_pointer_ac_v1065 (dest)
+      || rtx_equal_p (tmp, source) || rtx_equal_p (tmp, dest)
+      || rtx_equal_p (source, dest) || !peep2_reg_dead_p (n + 4, tmp))
+    return NULL_RTX;
+  for (p = PREV_INSN (peep2_next_insn (0)); p && budget-- > 0;
+       p = PREV_INSN (p))
+    {
+      if (GET_CODE (p) == NOTE)
+        {
+          if (NOTE_LINE_NUMBER (p) == NOTE_INSN_BASIC_BLOCK)
+            break;
+          continue;
+        }
+      if (GET_CODE (p) != INSN || INSN_DELETED_P (p)
+          || RTX_FRAME_RELATED_P (p) || volatile_insn_p (PATTERN (p))
+          || asm_noperands (PATTERN (p)) >= 0)
+        break;
+      if (pdp10_previous_pointer_v1065 (p, source, n, &result)
+          && !(killed & (1U << REGNO (result))))
+        return result;
+      if (reg_set_p (source, p))
+        break;
+      for (r = 1; r < STACK_POINTER_REGNUM; ++r)
+        if (!(killed & (1U << r)) && reg_set_p (gen_rtx_REG (SImode, r), p))
+          killed |= 1U << r;
+    }
+  return NULL_RTX;
+}
+
 /* Called by the MACHINE_DEPENDENT_REORG macro.
 
    This is ran as the last optimization pass.  (If there was a delayed
@@ -9770,6 +9949,17 @@ pdp10_unsigned_range_bounds (offset, bound, low, high)
   return wrap;
 }
 
+/* V1292: an inside interval ending or starting at zero can use
+   one signed comparison skip followed by a sign-conditional jump.
+   Share this selection with the length calculation. */
+static int
+pdp10_range_sign_jump_v1292 (HOST_WIDE_INT low, HOST_WIDE_INT high,
+                              int inside)
+{
+  return TARGET_166 && !TARGET_EXTENDED && optimize && inside
+    && ((low == 0 && high > 0) || (high == 0 && low < 0));
+}
+
 /* Return the length of the Boolean or branch range sequence.  A
    distinct early-clobber Boolean destination can be initialized before
    the comparisons, avoiding TRNA for the complement case.  */
@@ -9782,7 +9972,11 @@ pdp10_unsigned_range_length (offset, bound, lt, early, branch)
   int inside = lt ^ pdp10_unsigned_range_bounds (offset, bound, &low, &high);
 
   if (branch)
-    return 3 + inside;
+    {
+      if (branch == 1 && pdp10_range_sign_jump_v1292 (low, high, inside))
+        return 2;
+      return 3 + inside;
+    }
   return 4 + (!inside && !early);
 }
 
@@ -9861,6 +10055,24 @@ pdp10_output_range_compare (insn, ops, lt)
   int inside = lt ^ pdp10_unsigned_range_bounds (ops[2], ops[3], &low, &high);
 
   memcpy (operands, ops, sizeof operands);
+  if (REG_P (operands[1])
+      && pdp10_range_sign_jump_v1292 (low, high, inside))
+    {
+      if (low == 0)
+        {
+          operands[3] = gen_int_mode (high, SImode);
+          output_asm_insn (high & ~HWINT (0777777)
+                           ? "camge %1,[%3]" : "caige %1,%3", operands);
+          output_asm_insn ("%_jumpge %1,%F4", operands);
+        }
+      else
+        {
+          operands[2] = gen_int_mode (low, SImode);
+          output_asm_insn ("caml %1,[%2]", operands);
+          output_asm_insn ("%_jumpl %1,%F4", operands);
+        }
+      return "";
+    }
   pdp10_output_unsigned_range_skips (operands, low, high,
                                      GET_CODE (operands[1]) == MEM);
   if (inside)
@@ -10898,6 +11110,7 @@ pdp10_output_maybe_bitptr_hi (operands, sign_extend)
   rtx addr;
   rtx ptrsrc;
   int ptrsrc_word = 0;
+  int direct_dispatch;
   int known_logical_bitptr = 0;
   rtx reg;
   int scratchno;
@@ -10939,6 +11152,9 @@ pdp10_output_maybe_bitptr_hi (operands, sign_extend)
   if (!REG_P (reg))
     return NULL;
 
+  /* Inspect a register-held selector before saving any scratch state.
+     Native accesses need neither the logical pointer slot nor its AC. */
+  direct_dispatch = TARGET_166 && optimize && REG_P (addr);
   scratchno = REGNO (reg) == 0 ? 1 : 0;
   scratch = gen_rtx_REG (SImode, scratchno);
   ASM_GENERATE_INTERNAL_LABEL (l_native, "BPN", n);
@@ -11034,6 +11250,15 @@ pdp10_output_maybe_bitptr_hi (operands, sign_extend)
       return "";
     }
 
+  if (direct_dispatch)
+    {
+      ops[0] = ptrsrc;
+      output_asm_insn ("tlne %0,07600", ops);
+      fprintf (asm_out_file, "\tJRST\t%s\n", l_native + 1);
+      output_asm_insn ("tlnn %0,0100", ops);
+      fprintf (asm_out_file, "\tJRST\t%s\n", l_native + 1);
+    }
+
   ops[0] = scratch;
   /* A saved scratch word changes SP-relative parameter addresses.
      Read the pointer exactly once, using its adjusted stack slot.
@@ -11060,10 +11285,11 @@ pdp10_output_maybe_bitptr_hi (operands, sign_extend)
   else
     {
       output_asm_insn ("push 017,%1", ops);
-      output_asm_insn ("move %0,%1", ops);
+      if (!direct_dispatch)
+        output_asm_insn ("move %0,%1", ops);
     }
 
-  if (!known_logical_bitptr)
+  if (!known_logical_bitptr && !direct_dispatch)
     {
       output_asm_insn ("lsh %0,-030", ops);
       output_asm_insn ("andi %0,077", ops);
@@ -11093,6 +11319,50 @@ pdp10_output_maybe_bitptr_hi (operands, sign_extend)
           output_asm_insn ("ash %0,-020", ops);
         }
     }
+  else if (TARGET_166 && optimize_size)
+    {
+      char l_loop[64], l_stored[64];
+
+      /* Rotate the sixteen value bits, followed by a sentinel, through
+         bit 35 (the DPB source bit).  Clear each emitted bit.  After
+         sixteen deposits the sentinel alone reaches the sign bit.
+         Keep the source AC and saved pointer unchanged except for the
+         original fifteen IBPs; no additional stack word is needed. */
+      ASM_GENERATE_INTERNAL_LABEL (l_loop, "BPS", n);
+      ASM_GENERATE_INTERNAL_LABEL (l_stored, "BPT", n);
+      ops[0] = scratch;
+      ops[1] = reg;
+      output_asm_insn ("move %0,%1", ops);
+      output_asm_insn ("lsh %0,024", ops);
+      output_asm_insn ("tlo %0,2", ops);
+      ASM_OUTPUT_INTERNAL_LABEL (asm_out_file, "BPS", n);
+      output_asm_insn ("rot %0,1", ops);
+      output_asm_insn ("dpb %0,0(017)", ops);
+      output_asm_insn ("trz %0,1", ops);
+      output_asm_insn ("camn %0,[0400000,,0]", ops);
+      fprintf (asm_out_file, "\tJRST\t%s\n", l_stored + 1);
+      output_asm_insn ("ibp 0(017)", ops);
+      fprintf (asm_out_file, "\tJRST\t%s\n", l_loop + 1);
+      ASM_OUTPUT_INTERNAL_LABEL (asm_out_file, "BPT", n);
+    }
+  else if (TARGET_166 && optimize)
+    {
+      /* V1143: align bit 15 with the low bit, then rotate each next
+         bit into place.  The source AC is unchanged.  As in the
+         size-mode stream, only the saved scratch AC and private
+         pointer slot are modified. */
+      ops[0] = scratch;
+      ops[1] = reg;
+      output_asm_insn ("move %0,%1", ops);
+      output_asm_insn ("rot %0,-017", ops);
+      for (i = 15; i >= 0; --i)
+        {
+          if (i != 15)
+            output_asm_insn ("rot %0,1", ops);
+          output_asm_insn (i == 15 ? "dpb %0,0(017)"
+                           : "idpb %0,0(017)", ops);
+        }
+    }
   else
     {
       for (i = 15; i >= 0; --i)
@@ -11119,9 +11389,12 @@ pdp10_output_maybe_bitptr_hi (operands, sign_extend)
 
   fprintf (asm_out_file, "\tJRST\t%s\n", l_done + 1);
   ASM_OUTPUT_INTERNAL_LABEL (asm_out_file, "BPN", n);
-  ops[0] = scratch;
-  output_asm_insn ("sub 017,[1,,1]", ops);
-  output_asm_insn ("pop 017,%0", ops);
+  if (!direct_dispatch)
+    {
+      ops[0] = scratch;
+      output_asm_insn ("sub 017,[1,,1]", ops);
+      output_asm_insn ("pop 017,%0", ops);
+    }
 
   if (store)
     output_asm_insn ("dpb %1,%0", operands);
@@ -11190,10 +11463,14 @@ pdp10_signed_storehi_length (mem, store, low_alignment)
 
   if (REG_P (addr) || GET_CODE (addr) == PLUS
       || GET_CODE (addr) == MEM)
-    return store ? 75 : 80;
+    return (store ? 75 : 80)
+      - (TARGET_166 && optimize && REG_P (addr) ? 3 : 0)
+      - (store && TARGET_166 && optimize_size ? 52
+         : store && TARGET_166 && optimize ? 29 : 0);
 
   if (CONSTANT_P (addr) && pdp10_hi_logical_address_v528 (addr))
-    return store ? 67 : 71;
+    return store ? (TARGET_166 && optimize_size ? 15
+                    : TARGET_166 && optimize ? 38 : 67) : 71;
 
   {
     pdp10_word36 word;
@@ -11585,6 +11862,17 @@ pdp10_expand_narrow_subreg_move (dest, src)
 /* Expand an unsigned bit-field load.  Called to expand the "extzv"
    pattern in some special cases.  Return zero if nothing special has
    to be done, nonzero otherwise.  */
+
+/* An aligned physical frame word needs no byte-pointer reconstruction.
+   A rightmost byte extraction occupies one instruction plus a literal;
+   the assembler shares identical literals with stores and other loads. */
+int
+pdp10_low9_frame_word_v955 (rtx mem)
+{
+  return GET_CODE (mem) == MEM && GET_MODE (mem) == SImode
+    && MEM_ALIGN (mem) >= BITS_PER_WORD
+    && pdp10_frame_address_p (XEXP (mem, 0));
+}
 
 int
 pdp10_expand_extzv (operands)
@@ -12219,11 +12507,28 @@ pdp10_extension_bits_v28 (rtx x, int sign, rtx insn, int depth)
       return BITS_PER_WORD-n-sign;
 
     case UNSPEC:
+      /* The local MOVEI pattern returns an 18-bit effective address.
+         Do not generalize UNSPEC_ADDRESS: ADDI also uses that code
+         but adds to the full accumulator.  Require the actual pattern. */
+      if (TARGET_166 && !TARGET_EXTENDED && optimize && insn
+          && XINT (x, 1) == UNSPEC_ADDRESS && XVECLEN (x, 0) == 1
+          && GET_CODE (PATTERN (insn)) == SET
+          && SET_SRC (PATTERN (insn)) == x
+          && recog_memoized (insn) == CODE_FOR_MOVEI)
+        return 18 - sign;
       if (XVECLEN (x, 0) != 2 || GET_CODE (XVECEXP (x, 0, 1)) != CONST_INT)
         return 0;
       n = INTVAL (XVECEXP (x, 0, 1));
       if (n <= 0 || n >= BITS_PER_WORD)
         return 0;
+      /* Native byte loads explicitly zero-fill the accumulator.  The
+         width is also used by the register forwarding patterns.  Do
+         not infer this from an arbitrary HI/QI memory reference. */
+      if (TARGET_166 && optimize && XINT (x, 1) == UNSPEC_NATIVE_BYTE
+          && (GET_MODE (XVECEXP (x, 0, 0)) == HImode
+              || GET_MODE (XVECEXP (x, 0, 0)) == QImode)
+          && n <= GET_MODE_BITSIZE (GET_MODE (XVECEXP (x, 0, 0))))
+        return BITS_PER_WORD - n - sign;
       if (XINT (x, 1) == UNSPEC_SIGN_EXTEND)
         return sign ? n : 0;
       if (XINT (x, 1) == UNSPEC_ZERO_EXTEND || XINT (x, 1) == UNSPEC_TRUNCATE)
@@ -12314,6 +12619,32 @@ pdp10_elide_extensions (rtx first)
       if (!REG_P (reg) || REGNO (reg) != REGNO (dst)
           || bits <= 0 || bits >= BITS_PER_WORD)
         continue;
+      /* A following same-AC unsigned halfword conversion overwrites
+         all bits changed by this extension.  Do not cross a label,
+         call, jump or intervening instruction.  Retain the successor
+         for the ordinary extension proof on the surviving definition. */
+      if (TARGET_166 && optimize && sign && bits == 18
+          && GET_CODE (src) == UNSPEC)
+        {
+          rtx p = next_nonnote_insn (insn);
+          if (p && GET_CODE (p) == INSN && !INSN_DELETED_P (p)
+              && !RTX_FRAME_RELATED_P (p)
+              && GET_CODE (PATTERN (p)) == SET)
+            {
+              rtx ps = PATTERN (p), d = SET_DEST (ps), v = SET_SRC (ps);
+              if (REG_P (d) && GET_MODE (d) == SImode
+                  && REGNO (d) == REGNO (dst)
+                  && GET_CODE (v) == ZERO_EXTEND
+                  && GET_MODE (v) == SImode
+                  && REG_P (XEXP (v, 0))
+                  && GET_MODE (XEXP (v, 0)) == HImode
+                  && REGNO (XEXP (v, 0)) == REGNO (dst))
+                {
+                  delete_insn (insn);
+                  continue;
+                }
+            }
+        }
       if (sign ? sign_extended_p (dst, bits, insn)
                : zero_extended_p (dst, bits, insn))
         delete_insn (insn);
@@ -16014,6 +16345,8 @@ avoid_reg_equal (op0, op1)
   emit_move_insn (temp, temp);
 }
 
+static int pdp10_local_pointer_lh_v613 (rtx, unsigned int *);
+
 /* Add a signed word displacement to a local byte pointer.  A full-word
    ADD may carry or borrow into the selector; copy back only Y.  Read a
    non-register source once, even when it is volatile.  */
@@ -16041,12 +16374,37 @@ pdp10_add_local_pointer_words_v142 (rtx target, rtx source, rtx words)
       && ((encoded >> 24) & 077) + (encoded >> 30) <= 36
       && !pdp10_adjbp_count_v141 (words, &displacement))
     {
+      /* Build the word-coordinate sum, not a byte-pointer ADD whose
+         output template would already install the same selector.  The
+         explicit HRLI below then restores P/S exactly once. */
+      if (optimize_size && TARGET_166)
+        source = plus_constant (base,
+            (HOST_WIDE_INT) (encoded & ADDRESS_MASK));
       emit_insn (gen_addsi3 (result, words, source));
       emit_insn (gen_HRLI (result,
           GEN_INT ((HOST_WIDE_INT) ((encoded >> 18) & ADDRESS_MASK))));
       if (result != target)
         emit_move_insn (target, result);
       return;
+    }
+
+  /* A proven selector is invariant under a word-coordinate adjustment.
+     Install it as an immediate instead of keeping the original pointer
+     live across the addition.  Use the expensive-pass/size-mode
+     scheduling, since early CSE at O1 can extend a live range. */
+  if (TARGET_166 && !TARGET_EXTENDED && REG_P (source)
+      && (optimize_size || flag_expensive_optimizations)
+      && !pdp10_adjbp_count_v141 (words, &displacement))
+    {
+      unsigned int lh;
+      if (pdp10_local_pointer_lh_v613 (source, &lh))
+        {
+          emit_insn (gen_addsi3 (result, words, source));
+          emit_insn (gen_HRLI (result, GEN_INT (lh & ADDRESS_MASK)));
+          if (result != target)
+            emit_move_insn (target, result);
+          return;
+        }
     }
 
   source = force_reg (Pmode, source);
@@ -16105,9 +16463,227 @@ pdp10_end_typed_ibp_v142 (rtx pointer, rtx carrier)
      pointer is dead here, so an intermediate sum pseudo and a final
      copy only obstruct destructive ADD allocation. */
   emit_insn (gen_addsi3 (pointer, pointer, carrier));
-  emit_insn (gen_rtx_SET (VOIDmode,
-      gen_rtx_ZERO_EXTRACT (SImode, pointer, GEN_INT (18), const0_rtx),
-      gen_rtx_LSHIFTRT (SImode, carrier, GEN_INT (18))));
+  if (TARGET_166 && optimize)
+    emit_insn (gen_pdp10_merge_lh_v754 (pointer, pointer, carrier));
+  else
+    emit_insn (gen_rtx_SET (VOIDmode,
+        gen_rtx_ZERO_EXTRACT (SImode, pointer, GEN_INT (18), const0_rtx),
+        gen_rtx_LSHIFTRT (SImode, carrier, GEN_INT (18))));
+}
+
+/* Recover the known left half of a local pointer from its straight-line
+   construction.  MOVEI supplies only Y; copies and constant ORs preserve
+   the known selector.  Stop at control-flow boundaries, partial writes,
+   hard registers and unknown definitions.  Bound the scan independently
+   of function size; this is a proof, not a speculative optimization.  */
+static int
+pdp10_local_pointer_proof_v923 (rtx value, unsigned int *lh, rtx *symbol,
+                                 pdp10_word36 *encoded, rtx *frame)
+{
+  rtx insn = get_last_insn ();
+  unsigned int mask = 0;
+  int low_or = 0;
+  int masked = 0;
+  int budget = 128;
+
+  while (budget-- > 0)
+    {
+      rtx base;
+      int found = 0;
+      pdp10_word36 word;
+      if (pdp10_decompose_symbolic_word36 (value, &base, &word)
+          && (!base || pdp10_const_word36_byte_pointer_p (value)))
+        {
+          if (frame)
+            return 0;
+          *lh = mask | (unsigned int) (word >> 18);
+          if (symbol && encoded && !low_or && base)
+            {
+              *symbol = base;
+              *encoded = word | ((pdp10_word36) mask << 18);
+            }
+          return 1;
+        }
+      if (GET_CODE (value) == UNSPEC && XINT (value, 1) == UNSPEC_ADDRESS)
+        {
+          *lh = mask;
+          if (frame)
+            {
+              rtx addr = XVECEXP (value, 0, 0);
+              rtx origin = addr;
+              if (GET_CODE (addr) == PLUS
+                  && GET_CODE (XEXP (addr, 1)) == CONST_INT)
+                origin = XEXP (addr, 0);
+              /* These virtual frame bases are invariant until elimination.
+                 Do not reconstruct an arbitrary earlier register value. */
+              if (low_or || (origin != virtual_stack_vars_rtx
+                             && origin != virtual_incoming_args_rtx))
+                return 0;
+              *frame = addr;
+              return 1;
+            }
+          /* MOVEI of a relocatable word origin, followed only by
+             selector ORs, also has an exact symbolic representation. */
+          if (symbol && encoded && !low_or
+              && pdp10_decompose_symbolic_word36
+                 (XVECEXP (value, 0, 0), &base, &word)
+              && base && !(word >> 18))
+            {
+              *symbol = base;
+              *encoded = word | ((pdp10_word36) mask << 18);
+            }
+          return 1;
+        }
+      if (GET_CODE (value) == IOR
+          && pdp10_extract_word36_constant (XEXP (value, 1), &word))
+        {
+          if (!masked)
+            mask |= (unsigned int) (word >> 18);
+          if (word & ADDRESS_MASK)
+            low_or = 1;
+          value = XEXP (value, 0);
+          continue;
+        }
+      /* A low-half mask establishes zero in every selector bit,
+         regardless of the previous value.  Later constant ORs have
+         already been accumulated in mask. */
+      if (GET_CODE (value) == AND
+          && pdp10_extract_word36_constant (XEXP (value, 1), &word)
+          && (word >> 18) == 0)
+        {
+          if (frame)
+            {
+              /* Only a full Y mask preserves the word coordinate. */
+              if (word != ADDRESS_MASK)
+                return 0;
+              masked = 1;
+              value = XEXP (value, 0);
+              continue;
+            }
+          *lh = mask;
+          return 1;
+        }
+      if (!REG_P (value) || GET_MODE (value) != Pmode
+          || REGNO (value) < FIRST_PSEUDO_REGISTER)
+        return 0;
+      while (insn && budget-- > 0)
+        {
+          rtx def = insn;
+          insn = PREV_INSN (insn);
+          if (GET_CODE (def) == CODE_LABEL || GET_CODE (def) == JUMP_INSN
+              || GET_CODE (def) == CALL_INSN || GET_CODE (def) == BARRIER)
+            return 0;
+          if (INSN_P (def) && reg_set_p (value, def))
+            {
+              rtx set = PATTERN (def);
+              if (GET_CODE (set) != SET
+                  || !rtx_equal_p (SET_DEST (set), value)
+                  || FIND_REG_INC_NOTE (def, value))
+                return 0;
+              value = SET_SRC (set);
+              found = 1;
+              break;
+            }
+        }
+      if (!found)
+        return 0;
+    }
+  return 0;
+}
+
+static int
+pdp10_local_pointer_lh_v613 (rtx value, unsigned int *lh)
+{
+  return pdp10_local_pointer_proof_v923 (value, lh, NULL, NULL, NULL);
+}
+
+/* Recover a fixed physical origin from a proven local native byte
+   pointer.  A pointer type alone cannot establish the selector. */
+int
+pdp10_known_byte_origin_v833 (rtx ptr)
+{
+  unsigned int lh, pos;
+  if (!TARGET_166 || TARGET_EXTENDED || !optimize
+      || !pdp10_local_pointer_lh_v613 (ptr, &lh))
+    return -1;
+  pos = lh >> 12;
+  if ((lh & 077) != 0 || ((lh >> 6) & 077) != BITS_PER_UNIT
+      || pos > BITS_PER_WORD - BITS_PER_UNIT
+      || pos % BITS_PER_UNIT)
+    return -1;
+  return BITS_PER_WORD - BITS_PER_UNIT - pos;
+}
+
+/* A native narrow store needs no logical S=1 dispatch if the
+   address construction proves its architectural selector.  Preserve
+   volatility and use a conservative alias set for the containing word. */
+int
+pdp10_expand_known_narrow_store_v954 (rtx dest, rtx src)
+{
+  unsigned int lh, size, pos;
+  rtx value, frame = NULL_RTX;
+  unsigned int frame_lh;
+  if (!TARGET_166 || TARGET_EXTENDED || !optimize || no_new_pseudos
+      || GET_CODE (dest) != MEM
+      || (GET_MODE (dest) != HImode && GET_MODE (dest) != QImode)
+      || !REG_P (XEXP (dest, 0))
+      /* Do not evaluate a memory source after proving the destination:
+         an auto-update or another side effect could change its address. */
+      || !(REG_P (src) || GET_CODE (src) == CONST_INT
+           || (GET_CODE (src) == SUBREG && REG_P (SUBREG_REG (src))
+               && subreg_lowpart_p (src)))
+      || !pdp10_local_pointer_lh_v613 (XEXP (dest, 0), &lh))
+    return 0;
+  size = (lh >> 6) & 077;
+  pos = lh >> 12;
+  if ((lh & 077) != 0
+      || (GET_MODE (dest) == HImode ? (size != 16 && size != 18) : size != 9)
+      || pos > 36 - size)
+    return 0;
+  if (pdp10_local_pointer_proof_v923 (XEXP (dest, 0), &frame_lh,
+                                      NULL, NULL, &frame)
+      && frame_lh != lh)
+    frame = NULL_RTX;
+  if (GET_MODE (dest) == QImode && !frame)
+    return 0;
+  value = force_reg (SImode, convert_to_mode (SImode, src, 1));
+  /* The proven local pointer has no I or X bits.  Its low half is
+     the physical word address, and P/S determines the constant slice.
+     A fresh word MEM avoids attaching narrow scalar attributes to the
+     containing word.  The mask exposes redundant selector construction
+     to combine without relying on an untracked earlier register value. */
+  {
+    rtx addr = frame;
+    rtx word;
+    if (!addr)
+      {
+        addr = gen_reg_rtx (Pmode);
+        emit_insn (gen_andsi3 (addr, XEXP (dest, 0), GEN_INT (ADDRESS_MASK)));
+      }
+    word = gen_rtx_MEM (SImode, memory_address (SImode, addr));
+    MEM_VOLATILE_P (word) = MEM_VOLATILE_P (dest);
+    set_mem_align (word, BITS_PER_WORD);
+    emit_insn (gen_insv (word, GEN_INT (size),
+                         GEN_INT (36 - size - pos), value));
+  }
+  return 1;
+}
+
+/* A residual advance cannot carry out of Y if its entire bounded run
+   fits in the original word.  This holds even at Y=0777777.  Never drop
+   the carrier merely because a pointer's source-language type is known. */
+static int
+pdp10_typed_ibp_no_carry_v613 (rtx pointer, int size, int max_steps)
+{
+  unsigned int lh, pos;
+  if (!optimize || !TARGET_166 || TARGET_EXTENDED
+      || size <= 0 || max_steps < 0
+      || !pdp10_local_pointer_lh_v613 (pointer, &lh))
+    return 0;
+  pos = lh >> 12;
+  return (lh & 077) == 0 && ((lh >> 6) & 077) == (unsigned int) size
+    && pos <= (unsigned int) (36 - size)
+    && pos >= (unsigned int) (max_steps * size);
 }
 
 /* Adjust a local typed byte pointer without ADJBP.  Compute floor
@@ -16122,6 +16698,35 @@ expand_adjust_byte_pointer_size (int byte_size, rtx target, rtx op0, rtx op1)
   int shift = slots == 2 ? 1 : slots == 4 ? 2 : 0;
   rtx words = gen_reg_rtx (Pmode), rem = gen_reg_rtx (Pmode);
   rtx loop = gen_label_rtx (), done = gen_label_rtx (), saved;
+  /* V1189: for native narrow bytes, a proven initial slot with
+     enough remaining positions admits the same bounded no-carry
+     run at speed optimization levels as at -Os.  Do not infer the
+     slot from the source-language type. */
+  int no_carry = (optimize_size || (byte_size >= 6 && byte_size <= 8))
+    && pdp10_typed_ibp_no_carry_v613 (op0, byte_size, slots - 1);
+
+  unsigned int lh;
+  /* V1200: a canonical native slot with I/X zero can use the
+     bounded IBP residual directly.  It crosses at most one word;
+     any Y rollover carries only into X's low bit.  Reuse the V1002
+     repair rather than keeping a separate zero-Y carrier live. */
+  int repair_carry = !no_carry && TARGET_166 && !TARGET_EXTENDED
+    && optimize && byte_size >= 6 && byte_size <= 8
+    && pdp10_local_pointer_lh_v613 (op0, &lh)
+    && (lh & 077) == 0 && ((lh >> 6) & 077) == (unsigned int) byte_size
+    && (lh >> 12) <= (unsigned int) (36 - byte_size)
+    && (36 - byte_size - (lh >> 12)) % byte_size == 0;
+
+  rtx coordinate = NULL_RTX;
+  /* V1304: preserve the proven narrow selector before DIV expansion
+     introduces control-flow boundaries.  Only Y participates in the
+     word-coordinate sum.  Restore the original LH after that sum. */
+  if ((no_carry || repair_carry) && byte_size >= 6 && byte_size <= 8
+      && pdp10_local_pointer_lh_v613 (op0, &lh))
+    {
+      coordinate = gen_reg_rtx (Pmode);
+      emit_insn (gen_andsi3 (coordinate, op0, GEN_INT (ADDRESS_MASK)));
+    }
 
   if (!target || !register_operand (target, Pmode)
       || reg_overlap_mentioned_p (target, op1))
@@ -16138,26 +16743,69 @@ expand_adjust_byte_pointer_size (int byte_size, rtx target, rtx op0, rtx op1)
       rtx q = gen_rtx_SUBREG (SImode, pair, 0);
       rtx r = gen_rtx_SUBREG (SImode, pair, UNITS_PER_WORD);
       rtx normalized = gen_label_rtx ();
-      emit_move_insn (q, op1);
-      if (TARGET_166)
-        emit_insn (gen_pdp10_sdivmodsi4_166 (pair, q, GEN_INT (slots)));
+      /* V1211: compact floor correction for size.  Speed expansion
+         keeps explicit RTL control flow so scheduling and allocation
+         can optimize hot and cold paths independently. */
+      if (TARGET_166 && !TARGET_EXTENDED && optimize_size
+          && byte_size >= 6 && byte_size <= 8
+          && (no_carry || repair_carry))
+        {
+          emit_move_insn (q, op1);
+          emit_insn (gen_pdp10_floor_divmod_v1206 (pair, q, GEN_INT (slots)));
+          /* V1207: keep the normalized pair live until consumed. */
+          words = q;
+          rem = r;
+        }
       else
-        emit_insn (gen_IDIV (pair, q, GEN_INT (slots)));
-      emit_move_insn (words, q);
-      emit_move_insn (rem, r);
-      emit_cmp_and_jump_insn_1 (rem, const0_rtx, Pmode, GE, 0, normalized);
-      emit_insn (gen_addsi3 (words, words, constm1_rtx));
-      emit_insn (gen_addsi3 (rem, rem, GEN_INT (slots)));
-      emit_label (normalized);
+        {
+          /* V1418: a constant divisor on the local Type166 path reads
+             the original SI dividend, not a preinitialized DI pair.
+             Preserve that operand through CSE and register allocation. */
+          if (TARGET_166 && !TARGET_EXTENDED)
+            emit_insn (gen_pdp10_sdivmodsi4_const_v1412
+                       (pair, op1, GEN_INT (slots)));
+          else
+            {
+              emit_move_insn (q, op1);
+              if (TARGET_166)
+                emit_insn (gen_pdp10_sdivmodsi4_166 (pair, q, GEN_INT (slots)));
+              else
+                emit_insn (gen_IDIV (pair, q, GEN_INT (slots)));
+            }
+          emit_move_insn (words, q);
+          emit_move_insn (rem, r);
+          emit_cmp_and_jump_insn_1 (rem, const0_rtx, Pmode, GE, 0, normalized);
+          emit_insn (gen_addsi3 (words, words, constm1_rtx));
+          emit_insn (gen_addsi3 (rem, rem, GEN_INT (slots)));
+          emit_label (normalized);
+        }
     }
-  pdp10_add_local_pointer_words_v142 (target, op0, words);
+  if (coordinate)
+    {
+      emit_insn (gen_addsi3 (target, words, coordinate));
+      emit_insn (gen_HRLI (target, GEN_INT (lh & ADDRESS_MASK)));
+    }
+  else
+    pdp10_add_local_pointer_words_v142 (target, op0, words);
   emit_cmp_and_jump_insn_1 (rem, const0_rtx, Pmode, EQ, 0, done);
-  saved = pdp10_begin_typed_ibp_v142 (target);
-  emit_label (loop);
-  pdp10_emit_ibp1 (saved, saved);
-  emit_insn (gen_addsi3 (rem, rem, constm1_rtx));
-  emit_cmp_and_jump_insn_1 (rem, const0_rtx, Pmode, NE, 0, loop);
-  pdp10_end_typed_ibp_v142 (target, saved);
+  saved = no_carry || repair_carry ? target
+    : pdp10_begin_typed_ibp_v142 (target);
+  /* Two slots imply a remainder of zero or one.  The preceding zero
+     test already establishes that exactly one increment is needed.
+     Do not allocate a countdown or execute a redundant loop branch. */
+  if (optimize && TARGET_166 && slots == 2)
+    pdp10_emit_ibp1 (saved, saved);
+  else
+    {
+      emit_label (loop);
+      pdp10_emit_ibp1 (saved, saved);
+      emit_insn (gen_addsi3 (rem, rem, constm1_rtx));
+      emit_cmp_and_jump_insn_1 (rem, const0_rtx, Pmode, NE, 0, loop);
+    }
+  if (repair_carry)
+    emit_insn (gen_andsi3 (target, target, GEN_INT (-262145)));
+  else
+    pdp10_end_typed_ibp_v142 (target, saved);
   emit_label (done);
   return target;
 }
@@ -16211,7 +16859,7 @@ static int
 maybe_expand_ibp (int byte_size, rtx op0, rtx op1, long long increment)
 {
   long long words = increment;
-  int rest, i;
+  int rest, i, no_carry;
   rtx base, saved, out = op0;
   pdp10_word36 offset;
 
@@ -16228,7 +16876,34 @@ maybe_expand_ibp (int byte_size, rtx op0, rtx op1, long long increment)
     }
   if (!register_operand (op0, Pmode))
     op0 = gen_reg_rtx (Pmode);
+  /* A relocatable native byte pointer with known P/S and displacement
+     can be reconstructed as a literal, without an additional live
+     address register.  Keep the existing typed advance for computed
+     bases; materializing those bases can increase register pressure. */
+  if (byte_size == BITS_PER_UNIT && REG_P (op1))
+    {
+      rtx symbol = NULL_RTX;
+      pdp10_word36 encoded, selector;
+      unsigned int lh;
+      int origin = pdp10_known_byte_origin_v833 (op1);
+      if (origin >= 0
+          && pdp10_local_pointer_proof_v923 (op1, &lh, &symbol, &encoded, NULL)
+          && symbol)
+        {
+          rest = pdp10_adjbp_slots_v141 (&words, UNITS_PER_WORD,
+                                         origin / BITS_PER_UNIT);
+          selector = ((pdp10_word36) (BITS_PER_WORD - (rest + 1) * BITS_PER_UNIT) << 30)
+                     | ((pdp10_word36) BITS_PER_UNIT << 24);
+          emit_move_insn (op0, pdp10_plus_constant_word36
+              (symbol, selector | ((encoded + (pdp10_word36) words)
+                                   & ADDRESS_MASK)));
+          if (out != op0)
+            emit_move_insn (out, op0);
+          return 1;
+        }
+    }
   rest = pdp10_adjbp_slots_v141 (&words, BITS_PER_WORD / byte_size, 0);
+  no_carry = rest && pdp10_typed_ibp_no_carry_v613 (op1, byte_size, rest);
   if (words && pdp10_decompose_symbolic_word36 (op1, &base, &offset)
       && (!base || pdp10_const_word36_byte_pointer_p (op1)))
     {
@@ -16244,7 +16919,7 @@ maybe_expand_ibp (int byte_size, rtx op0, rtx op1, long long increment)
     emit_move_insn (op0, op1);
   if (rest)
     {
-      saved = pdp10_begin_typed_ibp_v142 (op0);
+      saved = no_carry ? op0 : pdp10_begin_typed_ibp_v142 (op0);
       /* A short unrolled sequence is cheapest.  Longer residuals use
          one counter and one loop, particularly packed S=1 offsets. */
       if (rest <= 3)
@@ -16262,6 +16937,16 @@ maybe_expand_ibp (int byte_size, rtx op0, rtx op1, long long increment)
                                     NE, 0, loop);
         }
       pdp10_end_typed_ibp_v142 (op0, saved);
+      /* Expose the complete pure operation to CSE without changing
+         the original sequence or its scratch constraints.  OP1 must
+         still denote the unmodified input when the final SET executes. */
+      if (TARGET_166 && !TARGET_EXTENDED && optimize && !no_carry
+          && byte_size == BITS_PER_UNIT && words == 0 && rest <= 3
+          && REG_P (op1) && REG_P (op0)
+          && !reg_overlap_mentioned_p (op0, op1))
+        set_unique_reg_note (get_last_insn (), REG_EQUAL,
+          gen_rtx_UNSPEC (Pmode, gen_rtvec (2, op1, GEN_INT (rest)),
+                          UNSPEC_TYPED_RESIDUAL_V1134));
     }
   if (out != op0)
     emit_move_insn (out, op0);
@@ -20083,6 +20768,7 @@ pdp10_dynamic_addr_expr_byte_pointer (exp, bytesize)
   pdp10_word36 word_offset;
   int ps;
   int logical_bitptr = 0;
+  int deferred_selector = -1;
 
   if (exp == NULL_TREE)
     return NULL_RTX;
@@ -20383,9 +21069,19 @@ pdp10_dynamic_addr_expr_byte_pointer (exp, bytesize)
          bits before installing this object's P,S selector; ORing the new
          selector into an 18-bit record pointer leaves a corrupt byte
          pointer for dynamic char array accesses.  */
-      emit_insn (gen_HRRZ (reg, reg));
-      if (word_offset != 0)
-        emit_insn (gen_addsi3 (reg, reg, GEN_INT ((HOST_WIDE_INT) word_offset)));
+      /* V1193: the existing indexed MOVEI pattern explicitly masks
+         the sum to Y.  Its operands are ordinary registers, not a
+         generic address expression that reload may materialize. */
+      if (!TARGET_EXTENDED && word_offset != 0)
+        emit_insn (gen_pdp10_local_movei_v1193 (reg, reg,
+                     GEN_INT ((HOST_WIDE_INT) (word_offset & ADDRESS_MASK))));
+      else
+        {
+          emit_insn (gen_HRRZ (reg, reg));
+          if (word_offset != 0)
+            emit_insn (gen_addsi3 (reg, reg,
+                                  GEN_INT ((HOST_WIDE_INT) word_offset)));
+        }
     }
   else if (GET_CODE (base_addr) == MEM)
     {
@@ -20396,9 +21092,19 @@ pdp10_dynamic_addr_expr_byte_pointer (exp, bytesize)
          any old P,S byte-pointer selector, then add the word offset before
          installing the selected field/element P,S.  */
       emit_move_insn (reg, base_addr);
-      emit_insn (gen_HRRZ (reg, reg));
-      if (word_offset != 0)
-        emit_insn (gen_addsi3 (reg, reg, GEN_INT ((HOST_WIDE_INT) word_offset)));
+      /* V1193: the existing indexed MOVEI pattern explicitly masks
+         the sum to Y.  Its operands are ordinary registers, not a
+         generic address expression that reload may materialize. */
+      if (!TARGET_EXTENDED && word_offset != 0)
+        emit_insn (gen_pdp10_local_movei_v1193 (reg, reg,
+                     GEN_INT ((HOST_WIDE_INT) (word_offset & ADDRESS_MASK))));
+      else
+        {
+          emit_insn (gen_HRRZ (reg, reg));
+          if (word_offset != 0)
+            emit_insn (gen_addsi3 (reg, reg,
+                                  GEN_INT ((HOST_WIDE_INT) word_offset)));
+        }
     }
   else
     {
@@ -20413,7 +21119,16 @@ pdp10_dynamic_addr_expr_byte_pointer (exp, bytesize)
      directly generates e.g. TLO ...,1210 instead of TLO ...,121000,
      which leaves IDPB/ILDB pointing at nonsense and misses packed struct
      fields. */
-  emit_TLO (reg, reg, ps << 6);
+  /* V1231: this path has already produced a word coordinate.
+     If the remaining index is a whole-word displacement, install
+     the new selector once, after the addition.  HRLI discards carry
+     out of Y instead of propagating it into the new P/S/I/X. */
+  if (TARGET_166 && !TARGET_EXTENDED && optimize && dyn_index != NULL_TREE
+      && dyn_index_scale != 1
+      && (dyn_index_scale * bytesize) % BITS_PER_WORD == 0)
+    deferred_selector = ps << 6;
+  else
+    emit_TLO (reg, reg, ps << 6);
 
  adjust_index:
   /* A constant member base is not a constant element address when
@@ -20441,7 +21156,13 @@ pdp10_dynamic_addr_expr_byte_pointer (exp, bytesize)
           if (words != 1)
             index_rtx = expand_mult (Pmode, index_rtx, GEN_INT (words),
                                      NULL_RTX, 0);
-          emit_insn (gen_addsi3 (result, force_reg (Pmode, reg), index_rtx));
+          if (deferred_selector >= 0)
+            {
+              emit_insn (gen_addsi3 (result, reg, index_rtx));
+              emit_insn (gen_HRLI (result, GEN_INT (deferred_selector)));
+            }
+          else
+            emit_insn (gen_addsi3 (result, force_reg (Pmode, reg), index_rtx));
           return result;
         }
       if (dyn_index_scale != 1)
@@ -21653,13 +22374,21 @@ pdp10_native_ref_address (object)
   tree t = object, type = TREE_TYPE (object), count = NULL_TREE, words = NULL_TREE;
   HOST_WIDE_INT pos = 0;
   int width, from, record = 0, indexed_record = 0;
+  int continuous;
   rtx ptr;
+
+  /* A continuous packed aggregate has the native 9-bit pointer ABI.
+     Its dynamic address must refer to the original storage, not to an
+     aggregate value materialized by generic EXPAND_CONST_ADDRESS. */
+  while (TREE_CODE (type) == ARRAY_TYPE)
+    type = TREE_TYPE (type);
+  continuous = !TARGET_EXTENDED && pdp10_continuous_record_p (type);
 
   /* Local native member arrays use their declared storage coordinates.
      A named record with a dynamic member subscript needs the same
      initial selector as a pointer-derived record.  Keep the existing
      indirect and constant single-index paths outside this change. */
-  if (!TARGET_EXTENDED
+  if (!TARGET_EXTENDED && !continuous
       && (TREE_CODE (object) != ARRAY_REF
           || TREE_CODE (TREE_OPERAND (object, 0)) != COMPONENT_REF))
     return NULL_RTX;
@@ -21668,7 +22397,8 @@ pdp10_native_ref_address (object)
     return NULL_RTX;
   while (TREE_CODE (type) == ARRAY_TYPE)
     type = TREE_TYPE (type);
-  if (!INTEGRAL_TYPE_P (type) || TYPE_PRECISION (type) != width)
+  if (continuous ? width != BITS_PER_UNIT
+      : (!INTEGRAL_TYPE_P (type) || TYPE_PRECISION (type) != width))
     return NULL_RTX;
 
   while (TREE_CODE (t) == COMPONENT_REF || TREE_CODE (t) == ARRAY_REF)
@@ -21679,7 +22409,9 @@ pdp10_native_ref_address (object)
           tree field = TREE_OPERAND (t, 1);
           HOST_WIDE_INT bit;
           if (TREE_CODE (TREE_TYPE (parent)) != RECORD_TYPE
-              || TYPE_PACKED (TREE_TYPE (parent)) || DECL_PACKED (field)
+              || ((TYPE_PACKED (TREE_TYPE (parent)) || DECL_PACKED (field))
+                  && !(continuous
+                       && pdp10_continuous_record_p (TREE_TYPE (parent))))
               || DECL_BIT_FIELD (field) || !DECL_FIELD_OFFSET (field)
               || !host_integerp (DECL_FIELD_OFFSET (field), 1)
               || !host_integerp (DECL_FIELD_BIT_OFFSET (field), 1))
@@ -21711,7 +22443,8 @@ pdp10_native_ref_address (object)
                                         convert (sizetype, low));
               delta = size_binop (MULT_EXPR, delta,
                          convert (TREE_TYPE (delta), size_int (stride / width)));
-              if (!TARGET_EXTENDED && TREE_CODE (TREE_TYPE (t)) == RECORD_TYPE)
+              if (!TARGET_EXTENDED && !continuous
+                  && TREE_CODE (TREE_TYPE (t)) == RECORD_TYPE)
                 {
                   if (stride % BITS_PER_WORD || TYPE_PACKED (TREE_TYPE (t)))
                     return NULL_RTX;
@@ -21729,7 +22462,8 @@ pdp10_native_ref_address (object)
         }
       t = parent;
     }
-  if ((!TARGET_EXTENDED && !indexed_record
+  if ((continuous && (count == NULL_TREE || integer_zerop (count)))
+      || (!TARGET_EXTENDED && !continuous && !indexed_record
        && (count == NULL_TREE || integer_zerop (count)
            || (TREE_CODE (t) != VAR_DECL && TREE_CODE (t) != PARM_DECL)
            || pdp10_bytesize (TREE_TYPE (t)) != BITS_PER_WORD))

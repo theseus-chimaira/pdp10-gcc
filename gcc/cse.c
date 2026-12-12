@@ -1524,6 +1524,101 @@ lookup_as_function (x, code)
   return 0;
 }
 
+#ifdef TARGET_CSE_TRUNC_COMPARE_V1401
+/* V1258: prove the low BITS of X equal those of FULL.  Track the
+   required width through zero extensions and narrowing lowparts.  A
+   shared budget bounds cyclic and branching equivalence searches. */
+static int
+cse_lowpart_of_v1258 (rtx x, rtx full, int bits, int *budget)
+{
+  struct table_elt *p;
+  enum machine_mode mode = GET_MODE (x);
+  if (*budget <= 0 || GET_MODE_CLASS (mode) != MODE_INT
+      || GET_MODE_BITSIZE (mode) < bits)
+    return 0;
+  --*budget;
+  if (rtx_equal_p (x, full))
+    return 1;
+  if (GET_CODE (x) == SUBREG && subreg_lowpart_p (x)
+      && GET_MODE_BITSIZE (mode) <= GET_MODE_BITSIZE (GET_MODE (SUBREG_REG (x))))
+    {
+      if (cse_lowpart_of_v1258 (SUBREG_REG (x), full, bits, budget))
+        return 1;
+    }
+  else if (GET_CODE (x) == ZERO_EXTEND)
+    return cse_lowpart_of_v1258 (XEXP (x, 0), full, bits, budget);
+  else if (!REG_P (x))
+    return 0;
+  p = lookup (x, safe_hash (x, mode) & HASH_MASK, mode);
+  if (!p)
+    return 0;
+  for (p = p->first_same_value; p && *budget > 0; p = p->next_same_value)
+    if (!rtx_equal_p (p->exp, x)
+        && exp_equiv_p (p->exp, p->exp, 1, 0))
+      {
+        if (rtx_equal_p (p->exp, full))
+          return 1;
+        if (!REG_P (p->exp)
+            && cse_lowpart_of_v1258 (p->exp, full, bits, budget))
+          return 1;
+      }
+  return 0;
+}
+
+/* EQ/NE of FULL with its unsigned truncation tests the upper bits.
+   Require an explicit zero extension in a valid equivalence class.
+   The target already recognizes AND/zero tests in conditional jumps. */
+static rtx
+cse_trunc_compare_v1258 (enum rtx_code code, enum machine_mode mode,
+                         rtx full, rtx narrow)
+{
+  rtx ext, arg;
+  int bits, budget = 32;
+  HOST_WIDE_INT mask;
+  if (!REG_P (full) || !REG_P (narrow) || GET_MODE (full) != SImode
+      || GET_MODE (narrow) != SImode)
+    return NULL_RTX;
+  ext = lookup_as_function (narrow, ZERO_EXTEND);
+  if (!ext)
+    return NULL_RTX;
+  arg = XEXP (ext, 0);
+  bits = GET_MODE_BITSIZE (GET_MODE (arg));
+  if (bits <= 0 || bits >= GET_MODE_BITSIZE (SImode)
+      || bits >= HOST_BITS_PER_WIDE_INT
+      || !cse_lowpart_of_v1258 (arg, full, bits, &budget))
+    return NULL_RTX;
+  /* V1268: if FULL is a positive increment of an already proved
+     unsigned lowpart, its upper-bit test can use the original value.
+     Require the base to fit the same width, and keep the sum within
+     the positive signed range.  No signed or modular overflow case
+     is inferred from a comparison alone. */
+  if (bits < GET_MODE_BITSIZE (SImode) - 1)
+    {
+      rtx sum = lookup_as_function (full, PLUS);
+      if (sum && REG_P (XEXP (sum, 0))
+          && GET_MODE (XEXP (sum, 0)) == SImode
+          && GET_CODE (XEXP (sum, 1)) == CONST_INT)
+        {
+          rtx base = XEXP (sum, 0);
+          rtx zext = lookup_as_function (base, ZERO_EXTEND);
+          HOST_WIDE_INT limit = ((HOST_WIDE_INT) 1 << bits) - 1;
+          HOST_WIDE_INT delta = INTVAL (XEXP (sum, 1));
+          if (zext && GET_MODE (zext) == SImode
+              && GET_MODE_CLASS (GET_MODE (XEXP (zext, 0))) == MODE_INT
+              && GET_MODE_BITSIZE (GET_MODE (XEXP (zext, 0))) <= bits
+              && delta > 0 && delta <= limit)
+            return gen_rtx_fmt_ee (code == EQ ? LE : GT, mode, base,
+                                   GEN_INT (limit - delta));
+        }
+    }
+  mask = -((HOST_WIDE_INT) 1 << bits);
+  return gen_rtx_fmt_ee (code, mode,
+                        gen_rtx_AND (SImode, full, GEN_INT (mask)),
+                        const0_rtx);
+}
+
+#endif
+
 /* Insert X in the hash table, assuming HASH is its hash code
    and CLASSP is an element of the class it should go in
    (or 0 if a new class should be made).
@@ -1819,6 +1914,43 @@ flush_hash_table ()
       }
 }
 
+#ifdef TARGET_CSE_EXPIRE_EXPR_V1132
+/* Retain ordinary CSE, but do not lengthen an originally expired pseudo
+   across a basic-block boundary solely to reuse a target-selected pure
+   expression.  Dropping a fact is conservative; the original computation
+   remains available.  Collect candidates before invalidating because
+   invalidate may unlink hash and equivalence entries. */
+static void
+expire_rematerializable_v1132 (rtx insn)
+{
+  regset_head expired;
+  struct table_elt *p, *q;
+  unsigned int r;
+  int i, uid, cuid;
+
+  if (INSN_UID (insn) > max_uid)
+    return;
+  cuid = INSN_CUID (insn);
+  INIT_REG_SET (&expired);
+  for (i = 0; i < HASH_SIZE; ++i)
+    for (p = table[i]; p; p = p->next_same_hash)
+      if (TARGET_CSE_EXPIRE_EXPR_V1132 (p->exp)
+          && exp_equiv_p (p->exp, p->exp, 1, 0))
+        for (q = p->first_same_value; q; q = q->next_same_value)
+          if (GET_CODE (q->exp) == REG
+              && (r = REGNO (q->exp)) >= FIRST_PSEUDO_REGISTER
+              && r < (unsigned int) max_reg)
+            {
+              uid = REGNO_LAST_UID (r);
+              if (uid > 0 && uid <= max_uid && uid_cuid[uid] < cuid)
+                SET_REGNO_REG_SET (&expired, r);
+            }
+  EXECUTE_IF_SET_IN_REG_SET (&expired, FIRST_PSEUDO_REGISTER, i,
+                           { invalidate (regno_reg_rtx[i], VOIDmode); });
+  CLEAR_REG_SET (&expired);
+}
+#endif
+
 /* Function called for each rtx to check whether true dependence exist.  */
 struct check_dependence_data
 {
@@ -4203,6 +4335,21 @@ fold_rtx (x, insn)
 		}
 	    }
 	}
+
+#ifdef TARGET_CSE_TRUNC_COMPARE_V1401
+      if (TARGET_CSE_TRUNC_COMPARE_V1401 ()
+          && insn && GET_CODE (insn) == JUMP_INSN
+          && (code == EQ || code == NE))
+        {
+          rtx cmp = cse_trunc_compare_v1258 (code, mode, folded_arg0,
+                                            folded_arg1);
+          if (!cmp)
+            cmp = cse_trunc_compare_v1258 (code, mode, folded_arg1,
+                                          folded_arg0);
+          if (cmp)
+            return cmp;
+        }
+#endif
 
       /* If we are comparing against zero, see if the first operand is
 	 equivalent to an IOR with a constant.  If so, we may be able to
@@ -7424,6 +7571,11 @@ cse_basic_block (from, to, next_branch, around_loop)
   for (insn = from; insn != to; insn = NEXT_INSN (insn))
     {
       enum rtx_code code = GET_CODE (insn);
+
+#ifdef TARGET_CSE_EXPIRE_EXPR_V1132
+      if (code == NOTE && NOTE_LINE_NUMBER (insn) == NOTE_INSN_BASIC_BLOCK)
+        expire_rematerializable_v1132 (insn);
+#endif
 
       /* If we have processed 1,000 insns, flush the hash table to
 	 avoid extreme quadratic behavior.  We must not include NOTEs

@@ -462,6 +462,8 @@ extern char *pdp10_char_bytesize_arg;
 #define OPTIMIZATION_OPTIONS(LEVEL, SIZE) \
   do \
     { \
+      if ((LEVEL) == 1) \
+        flag_peephole2 = 1; \
       if (SIZE) \
 	{ \
 	  flag_expensive_optimizations = 0; \
@@ -1522,6 +1524,28 @@ do {								\
   case CONST_DOUBLE:							\
     return pdp10_const_double_costs ((RTX), (CODE), (OUTER_CODE));
 
+/* Arithmetic expansion synthesizes register operations, rather than
+   pricing an arbitrary RTL expression with independently materialized
+   operands.  A Type 166 word ADD needs one instruction and at most one
+   destination copy.  Use this conservative size price for expansion
+   without changing the costs used by loop and combine heuristics.  */
+#define TARGET_EXPMED_ADD_COST_V598(COST) \
+  ((optimize_size && TARGET_166 && !TARGET_EXTENDED) \
+   ? COSTS_N_INSNS (2) : (COST))
+
+/* A native word subtraction is tied to its first operand.  When
+   that operand is invariant and a distinct basic IV is subtracted,
+   the original loop must copy the invariant before the subtraction. */
+#define TARGET_LOOP_GIV_COPY_COST_V942(SET, BIV) \
+  (pdp10_pdp6_speed_active_v4 () \
+   && GET_CODE (SET_SRC (SET)) == MINUS \
+   && GET_MODE (SET_SRC (SET)) == SImode \
+   && REG_P (SET_DEST (SET)) \
+   && REG_P (XEXP (SET_SRC (SET), 0)) \
+   && rtx_equal_p (XEXP (SET_SRC (SET), 1), (BIV)) \
+   && !rtx_equal_p (SET_DEST (SET), XEXP (SET_SRC (SET), 0)) \
+   ? COSTS_N_INSNS (1) : 0)
+
 /* Like CONST_COSTS but applies to nonconstant RTL expressions.  This
    can be used, for example, to indicate how costly a multiply
    instruction is.  In writing this macro, you can use the construct
@@ -1672,6 +1696,13 @@ do {								\
 
 /* Complete recognized patterns, in a common target-specific unit.
    Unknown costs leave the original combine decision unchanged.  */
+/* Limit CSE lifetime extension of rematerializable target expressions. */
+#define TARGET_CSE_EXPIRE_EXPR_V1132(X) pdp10_cse_expire_pointer_v1132 (X)
+
+/* The proved narrow-compare fold is independent of pointer expiry. */
+#define TARGET_CSE_TRUNC_COMPARE_V1401() \
+  (TARGET_166 && !TARGET_EXTENDED && optimize)
+
 #define TARGET_COMBINE_PATTERN_COST(PATTERN, MEMORY_RESULT_ONLY) \
   pdp10_combine_pattern_ticks_v8 ((PATTERN), (MEMORY_RESULT_ONLY))
 
