@@ -444,12 +444,66 @@ compute_luids (start, end, prev_luid)
    here allows the ordinary GIV pass to analyze it. The recognized
    replacement is pure, and ordinary dead-code removal discards
    any now-unused pair operations. */
+/* V2224: repeated exact scalar products outside natural loops can also
+   benefit from a single-word representation.  In particular, keeping a
+   product in one pseudo rather than a pair avoids extending the lifetime
+   of the high-word canonicalizer across a call.  Reuse the short modular
+   shift/add recognizer and REG_EQUAL proof of V2153.  Repetition is only
+   a profitability test; the expression is re-evaluated at each use. */
+static int
+pdp10_repeated_scalar_product_v2224 (rtx first, rtx insn, rtx expr)
+{
+  rtx p, note;
+  for (p = first; p; p = NEXT_INSN (p))
+    if (p != insn && GET_CODE (p) == INSN
+        && (note = find_reg_note (p, REG_EQUAL, NULL_RTX))
+        && rtx_equal_p (XEXP (note, 0), expr))
+      return 1;
+  return 0;
+}
+
+/* V2227: in size mode, avoid carrying a partial product across a
+   call-free loop.  In a straight-line function the partial product can
+   instead save a shift; nested loops may extend multiple live ranges. */
+static int
+pdp10_size_affine_leaf_v2227 (rtx first)
+{
+  rtx p;
+  int loops = 0;
+  for (p = first; p; p = NEXT_INSN (p))
+    {
+      if (GET_CODE (p) == CALL_INSN)
+        return 0;
+      if (GET_CODE (p) == NOTE && NOTE_LINE_NUMBER (p) == NOTE_INSN_LOOP_BEG)
+        if (++loops > 1)
+          return 0;
+    }
+  return loops == 1;
+}
+
+/* V2241: a single short product can reduce saved AC pressure in a
+   non-leaf function. Leaf functions retain the repeated-use threshold
+   because coalescing a partial product can avoid a register copy. */
+static int
+pdp10_affine_has_call_v2241 (rtx first)
+{
+  rtx p;
+  for (p = first; p; p = NEXT_INSN (p))
+    if (GET_CODE (p) == CALL_INSN)
+      return 1;
+  return 0;
+}
+
 static void
 pdp10_loop_affine_product_v2153 (rtx first)
 {
   rtx p, set, note, expr, source;
   int depth = 0, changed = 0, a, b;
-  if (!TARGET_166 || TARGET_EXTENDED || optimize < 2 || optimize_size)
+  int nonleaf = pdp10_affine_has_call_v2241 (first);
+  int native_leaf = !optimize_size && pdp10_pdp6_speed_active_v4 ()
+    && pdp10_size_affine_leaf_v2227 (first);
+  if (!TARGET_166 || TARGET_EXTENDED || optimize < 2
+      || (optimize_size && !pdp10_size_affine_leaf_v2227 (first)))
     return;
   for (p = first; p; p = NEXT_INSN (p))
     {
@@ -461,7 +515,7 @@ pdp10_loop_affine_product_v2153 (rtx first)
             --depth;
           continue;
         }
-      if (!depth || GET_CODE (p) != INSN
+      if (GET_CODE (p) != INSN
           || GET_CODE (PATTERN (p)) != SET)
         continue;
       set = PATTERN (p);
@@ -469,10 +523,12 @@ pdp10_loop_affine_product_v2153 (rtx first)
       if (!REG_P (SET_DEST (set))
           || GET_MODE (SET_DEST (set)) != SImode
           || REGNO (SET_DEST (set)) < FIRST_PSEUDO_REGISTER
-          || GET_CODE (source) != SUBREG
           || GET_MODE (source) != SImode
-          || GET_MODE (SUBREG_REG (source)) != DImode
-          || SUBREG_BYTE (source) != UNITS_PER_WORD)
+          || (!optimize_size && !(native_leaf && GET_CODE (source) == ASHIFT)
+              && (GET_CODE (source) != SUBREG
+              || GET_MODE (SUBREG_REG (source)) != DImode
+              || SUBREG_BYTE (source) != UNITS_PER_WORD))
+          || (optimize_size && GET_CODE (source) != ASHIFT))
         continue;
       note = find_reg_note (p, REG_EQUAL, NULL_RTX);
       if (!note)
@@ -482,7 +538,9 @@ pdp10_loop_affine_product_v2153 (rtx first)
           || !REG_P (XEXP (expr, 0))
           || GET_CODE (XEXP (expr, 1)) != CONST_INT
           || !pdp10_mul_shift_add_v1434 (XEXP (expr, 1), &a, &b)
-          || b == 0 || a + b > 2)
+          || b == 0 || a + b > 2
+          || (((!depth && !nonleaf) || optimize_size || native_leaf)
+              && !pdp10_repeated_scalar_product_v2224 (first, p, expr)))
         continue;
       if (validate_change (p, &SET_SRC (set), copy_rtx (expr), 0))
         {
@@ -1266,7 +1324,9 @@ scan_loop (loop, flags)
      Generally this increases code size, so do not move moveables when
      optimizing for code size.  */
 
-  if (! optimize_size)
+  if (! optimize_size
+      || (TARGET_166 && !TARGET_EXTENDED && flag_strength_reduce
+          && !loop_info->has_call))
     {
       move_movables (loop, movables, threshold, insn_count);
 
@@ -1932,6 +1992,65 @@ add_label_notes (x, insns)
    If two matching movables are combined, replace one reg with the
    other throughout.  */
 
+/* V2219: expose affine address GIVs without admitting general size-mode
+   invariant motion.  Require an existing invariant pointer coordinate
+   and a directly dependent addition of a single-definition power-of-two
+   scaled index.  Ordinary movable analysis still proves motion safe. */
+static int
+pdp10_size_frame_movable_v2219 (struct loop *loop, struct movable *m)
+{
+  struct loop_regs *regs = LOOP_REGS (loop);
+  rtx x = m->set_src, p, q, set, sum, index, scale;
+  if (m->partial || m->consec || m->cond || m->dependencies
+      || m->global || m->forces || !REG_P (m->set_dest)
+      || !REG_POINTER (m->set_dest) || GET_MODE (m->set_dest) != Pmode
+      || LOOP_INFO (loop)->has_call)
+    return 0;
+  if (GET_CODE (x) == PLUS && GET_CODE (XEXP (x, 1)) == CONST_INT)
+    x = XEXP (x, 0);
+  if (!REG_P (x) || !REG_POINTER (x)
+      || !(x == frame_pointer_rtx || x == arg_pointer_rtx
+           || REGNO (x) >= FIRST_PSEUDO_REGISTER)
+      || loop_invariant_p (loop, m->set_src) != 1)
+    return 0;
+  /* A nested loop can already have acquired a reduced IV.  Extending
+     its lifetime through the outer loop may increase register pressure. */
+  for (p = NEXT_INSN (loop->start); p && p != loop->end; p = NEXT_INSN (p))
+    if (GET_CODE (p) == NOTE && NOTE_LINE_NUMBER (p) == NOTE_INSN_LOOP_BEG)
+      return 0;
+  for (p = NEXT_INSN (m->insn); p && p != loop->end; p = NEXT_INSN (p))
+    {
+      if (GET_CODE (p) != INSN || !(set = single_set (p)))
+        continue;
+      sum = SET_SRC (set);
+      if (GET_CODE (sum) != PLUS || GET_MODE (sum) != Pmode)
+        continue;
+      if (rtx_equal_p (XEXP (sum, 0), m->set_dest))
+        index = XEXP (sum, 1);
+      else if (rtx_equal_p (XEXP (sum, 1), m->set_dest))
+        index = XEXP (sum, 0);
+      else
+        continue;
+      if (!REG_P (index) || REGNO (index) >= (unsigned) regs->num
+          || regs->array[REGNO (index)].n_times_set != 1)
+        continue;
+      for (q = PREV_INSN (p); q && q != loop->start; q = PREV_INSN (q))
+        if (GET_CODE (q) == INSN && (set = single_set (q))
+            && rtx_equal_p (SET_DEST (set), index))
+          {
+            scale = SET_SRC (set);
+            if (GET_CODE (scale) == ASHIFT && GET_MODE (scale) == SImode
+                && REG_P (XEXP (scale, 0))
+                && GET_CODE (XEXP (scale, 1)) == CONST_INT
+                && INTVAL (XEXP (scale, 1)) > 0
+                && INTVAL (XEXP (scale, 1)) < BITS_PER_WORD)
+              return 1;
+            break;
+          }
+    }
+  return 0;
+}
+
 static void
 move_movables (loop, movables, threshold, insn_count)
      struct loop *loop;
@@ -1954,6 +2073,9 @@ move_movables (loop, movables, threshold, insn_count)
 
   for (m = movables->head; m; m = m->next)
     {
+      if (optimize_size && !pdp10_size_frame_movable_v2219 (loop, m))
+        continue;
+
       /* Describe this movable insn.  */
 
       if (loop_dump_stream)
@@ -2023,7 +2145,7 @@ move_movables (loop, movables, threshold, insn_count)
 	  /* It is also desirable to move if it can be moved at no
 	     extra cost because something else was already moved.  */
 
-	  if (already_moved[regno]
+	  if (optimize_size || already_moved[regno]
 	      || flag_move_all_movables
 	      || (threshold * savings * m->lifetime) >=
 		 (regs->array[regno].moved_once ? insn_count * 2 : insn_count)

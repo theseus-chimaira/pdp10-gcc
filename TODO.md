@@ -1,3 +1,25 @@
+## Consolidated Phase H compiler (2026-12-13)
+
+- [x] Reconstruct the accepted V2274 sources on the V2214 installed
+  baseline, including the complete V2271 patch and the final target
+  and GCSE source overlays. Clean normal out-of-tree build succeeds.
+- [x] Both H1024 modes reproduce V2274 object hashes, linked resident
+  words, logical ticks and measured peak stack exactly; G462 assembly
+  exact to V2273. New canonical DAS assembles 1024 exact nofold objects.
+  Frame-address reload 8/8; V373 eight corrected and eight expected
+  negative controls pass with the staged compiler and assembler.
+- [x] Compared to installed V2214, nofold: 140 changed objects,
+  -2176 resident words/-902772392 ticks/-68 summed peak stack,
+  zero absolute per-profile losses. O2 rank52/256, positive timing
+  gap12177676 nofold/12534291 legacy; O1 zero deficits. Os relative
+  size deficits40/38 respectively, diagnostic only by V2264 policy.
+- [ ] Continue O2 optimization before a separate Os campaign. Fresh
+  independent KCC comparison, broader scalar physical observation and
+  final cross-CPU/system qualification remain open. No universal claim.
+  Retain existing qualified runtime archives; new clean-build archives
+  are not promoted. Evidence HOME/tmp/repository-consolidation.qsKWposZ;
+  pdp10-testkit/manifests/GCC-CONSOLIDATION.json records source and results.
+
 ## V2213 - consolidated V2212 source baseline (2026-12-12)
 
 - [x] Reconstruct the complete tracked source from V2212 root and all

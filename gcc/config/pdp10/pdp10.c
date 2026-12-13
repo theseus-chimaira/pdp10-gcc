@@ -2217,10 +2217,19 @@ pdp10_mul_shift_add_decompose_v1715 (rtx x, int *a, int *b)
 int
 pdp10_mul_shift_add_v1434 (rtx x, int *a, int *b)
 {
-  if (!TARGET_166 || TARGET_EXTENDED || !optimize
-      || pdp10_pdp6_speed_active_v4 ())
+  int first, last, length;
+  if (!TARGET_166 || TARGET_EXTENDED || !optimize)
     return 0;
-  return pdp10_mul_shift_add_decompose_v1715 (x, a, b);
+  length = pdp10_mul_shift_add_decompose_v1715 (x, &first, &last);
+  /* V2230: admit only the shortest compound modular product in
+     native O2.  Keep the original decomposed expansion for other
+     coefficients and optimization levels. */
+  if (!length || (pdp10_pdp6_speed_active_v4 ()
+                  && (optimize < 2 || !last || first + last > 2)))
+    return 0;
+  if (a) *a = first;
+  if (b) *b = last;
+  return length;
 }
 
 static int pdp10_pdp6_raw_shift_ticks_v24 (enum machine_mode, rtx);
@@ -16567,8 +16576,11 @@ pdp10_add_local_pointer_words_v142 (rtx target, rtx source, rtx words)
          eligible for the word-coordinate sum at O2.  Retain the
          original bounded residual/rollover path independently. */
       if (TARGET_166 && (optimize_size
-                         || (optimize >= 2 && (encoded >> 30) == 27
-                             && ((encoded >> 24) & 077) == BITS_PER_UNIT)))
+                         || (optimize >= 2
+                             && (((encoded >> 30) == 27
+                                  && ((encoded >> 24) & 077) == BITS_PER_UNIT)
+                                 || ((encoded >> 30) == 18
+                                     && ((encoded >> 24) & 077) == 18)))))
         source = plus_constant (base,
             (HOST_WIDE_INT) (encoded & ADDRESS_MASK));
       emit_insn (gen_addsi3 (result, words, source));
@@ -16912,7 +16924,11 @@ expand_adjust_byte_pointer_size_v1587 (int byte_size, rtx target, rtx op0,
      enough remaining positions admits the same bounded no-carry
      run at speed optimization levels as at -Os.  Do not infer the
      slot from the source-language type. */
-  int no_carry = (optimize_size || (byte_size >= 6 && byte_size <= 8))
+  /* Native halfword pointers also have a bounded one-slot residual.
+     Require the same actual selector proof as the size path. */
+  int no_carry = (optimize_size || (byte_size >= 6 && byte_size <= 8)
+                  || (TARGET_166 && !TARGET_EXTENDED && optimize >= 2
+                      && byte_size == 18))
     && pdp10_typed_ibp_no_carry_v613 (op0, byte_size, slots - 1);
 
   unsigned int lh;

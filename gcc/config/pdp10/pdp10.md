@@ -1689,7 +1689,7 @@
                           (const_int 18))
                 (lshiftrt:SI (match_operand:SI 2 "memory_operand" "m")
                              (const_int 18))))]
-  "TARGET_166 && !TARGET_EXTENDED && optimize_size
+  "TARGET_166 && !TARGET_EXTENDED && optimize >= 2
    && CONSTANT_ADDRESS_P (XEXP (operands[1], 0))
    && CONSTANT_ADDRESS_P (XEXP (operands[2], 0))
    && !side_effects_p (operands[1]) && !side_effects_p (operands[2])"
@@ -2198,7 +2198,7 @@
           (const_int 18)
           (match_operand:SI 1 "const_int_operand" "i"))
         (const_int 0))]
-  "TARGET_166 && !TARGET_EXTENDED && optimize_size
+  "TARGET_166 && !TARGET_EXTENDED && optimize >= 2
    && (INTVAL (operands[1]) == 0 || INTVAL (operands[1]) == 18)"
   {
     return INTVAL (operands[1]) == 0 ? "hrrzs %@%W0" : "hllzs %@%W0";
@@ -3503,7 +3503,7 @@
   [(set (match_operand:SI 0 "register_operand" "=&r")
         (mult:SI (match_operand:SI 1 "register_operand" "r")
                  (match_operand:SI 2 "const_int_operand" "i")))]
-  "(reload_completed || (optimize >= 2 && !optimize_size)) && pdp10_mul_shift_add_v1434 (operands[2], NULL, NULL)"
+  "(reload_completed || optimize >= 2) && pdp10_mul_shift_add_v1434 (operands[2], NULL, NULL)"
   {
     int a, b;
     if (!pdp10_mul_shift_add_v1434 (operands[2], &a, &b))
@@ -3518,7 +3518,7 @@
     return "";
   }
   [(set (attr "length")
-        (symbol_ref "(reload_completed || (optimize >= 2 && !optimize_size)) && pdp10_mul_shift_add_v1434 (operands[2], NULL, NULL)"))])
+        (symbol_ref "(reload_completed || optimize >= 2) && pdp10_mul_shift_add_v1434 (operands[2], NULL, NULL)"))])
 
 ;; A wide field has a zero-extended 35-bit low payload.  Copy the
 ;; high sign into its spare bit without another accumulator or literal.

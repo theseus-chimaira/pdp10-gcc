@@ -154,6 +154,7 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 #include "flags.h"
 #include "real.h"
 #include "insn-config.h"
+#include "insn-codes.h"
 #include "recog.h"
 #include "basic-block.h"
 #include "output.h"
@@ -656,6 +657,8 @@ static int def_reaches_here_p	PARAMS ((rtx, rtx));
 static int can_disregard_other_sets PARAMS ((struct reg_set **, rtx, int));
 static int handle_avail_expr	PARAMS ((rtx, struct expr *));
 static int classic_gcse		PARAMS ((void));
+static int preserve_loop_step_v2222 PARAMS ((rtx));
+extern int flag_loop_optimize;
 static int one_classic_gcse_pass PARAMS ((int));
 static void invalidate_nonnull_info PARAMS ((rtx, rtx, void *));
 static void delete_null_pointer_checks_1 PARAMS ((unsigned int *,
@@ -702,6 +705,104 @@ static void free_modify_mem_tables	PARAMS ((void));
 
 /* Entry point for global common subexpression elimination.
    F is the first instruction in the function.  */
+
+/* V2228: in call-free, loop-free functions, retain a repeated complete
+   short modular product before classic GCSE computes availability.
+   This lets the existing redundancy analysis share the result, rather
+   than retaining one constituent shift across unrelated operations. */
+static void
+pdp10_complete_product_v2255 (rtx first)
+{
+  rtx p, q, set, note, expr, other, source;
+  int generic = !optimize_size && !pdp10_pdp6_speed_active_v4 ();
+  int a, b, loops = 0, depth = 0, calls = 0;
+  int local_only;
+  rtx begin = NULL_RTX, end = NULL_RTX;
+  if (!TARGET_166 || TARGET_EXTENDED || optimize < 2)
+    return;
+  for (p = first; p; p = NEXT_INSN (p))
+    {
+      if (GET_CODE (p) == CALL_INSN)
+        calls = 1;
+      if (GET_CODE (p) == NOTE
+          && NOTE_LINE_NUMBER (p) == NOTE_INSN_LOOP_BEG)
+        ++loops;
+    }
+  if ((optimize_size || generic) && (calls || loops))
+    return;
+  if (!calls && loops > 1)
+    return;
+  /* A straight-line nonleaf function may share an exact repeated
+     product through ordinary GCSE; calls still participate in its
+     availability and register-clobber analysis. Keep the existing
+     innermost-loop restriction in functions containing loops. */
+  local_only = calls && loops;
+  for (p = first; p; p = NEXT_INSN (p))
+    {
+      if (GET_CODE (p) == NOTE)
+        {
+          if (NOTE_LINE_NUMBER (p) == NOTE_INSN_LOOP_BEG)
+            {
+              ++depth;
+              begin = end = NULL_RTX;
+              if (local_only)
+                {
+                  /* V2255: consider a nonvolatile call-free innermost loop
+                     in a nonleaf function.
+                     Do not lengthen live ranges across calls or loops. */
+                  for (q = NEXT_INSN (p); q; q = NEXT_INSN (q))
+                    {
+                      if (GET_CODE (q) == CALL_INSN
+                          || (GET_CODE (q) == INSN
+                              && volatile_refs_p (PATTERN (q)))
+                          || (GET_CODE (q) == NOTE
+                              && NOTE_LINE_NUMBER (q) == NOTE_INSN_LOOP_BEG))
+                        break;
+                      if (GET_CODE (q) == NOTE
+                          && NOTE_LINE_NUMBER (q) == NOTE_INSN_LOOP_END)
+                        { begin = p; end = q; break; }
+                    }
+                }
+            }
+          else if (NOTE_LINE_NUMBER (p) == NOTE_INSN_LOOP_END)
+            { --depth; begin = end = NULL_RTX; }
+          continue;
+        }
+      /* Do not keep a compound product live across a whole loop. */
+      if ((loops && !depth) || (local_only && !begin)
+          || GET_CODE (p) != INSN
+          || GET_CODE (PATTERN (p)) != SET)
+        continue;
+      set = PATTERN (p);
+      source = SET_SRC (set);
+      if (!REG_P (SET_DEST (set)) || GET_MODE (SET_DEST (set)) != SImode
+          || REGNO (SET_DEST (set)) < FIRST_PSEUDO_REGISTER
+          || (generic ? (GET_CODE (source) != SUBREG
+                         || GET_MODE (source) != SImode
+                         || GET_MODE (SUBREG_REG (source)) != DImode
+                         || SUBREG_BYTE (source) != UNITS_PER_WORD)
+                       : GET_CODE (source) != ASHIFT))
+        continue;
+      note = find_reg_note (p, REG_EQUAL, NULL_RTX);
+      if (!note)
+        continue;
+      expr = XEXP (note, 0);
+      if (GET_CODE (expr) != MULT || GET_MODE (expr) != SImode
+          || !REG_P (XEXP (expr, 0))
+          || GET_CODE (XEXP (expr, 1)) != CONST_INT
+          || !pdp10_mul_shift_add_v1434 (XEXP (expr, 1), &a, &b)
+          || b == 0 || a + b > 2)
+        continue;
+      for (q = local_only ? NEXT_INSN (begin) : first;
+           q && (!local_only || q != end); q = NEXT_INSN (q))
+        if (q != p && GET_CODE (q) == INSN
+            && (other = find_reg_note (q, REG_EQUAL, NULL_RTX))
+            && rtx_equal_p (XEXP (other, 0), expr))
+          break;
+      if (q && (!local_only || q != end))
+        validate_change (p, &SET_SRC (set), copy_rtx (expr), 0);
+    }
+}
 
 int
 gcse_main (f, file)
@@ -772,6 +873,8 @@ gcse_main (f, file)
 
       return 0;
     }
+
+  pdp10_complete_product_v2255 (f);
 
   /* See what modes support reg/reg copy operations.  */
   if (! can_copy_init_p)
@@ -3641,7 +3744,18 @@ classic_gcse ()
 		  /* Are the operands unchanged since the start of the
 		     block?  */
 		  && oprs_not_set_p (src, insn))
-		changed |= handle_avail_expr (insn, expr);
+                {
+                  if (TARGET_166 && !TARGET_EXTENDED && optimize_size
+                      && flag_strength_reduce && flag_loop_optimize
+                      && preserve_loop_step_v2222 (insn))
+                    {
+                      if (gcse_file)
+                        fprintf (gcse_file, "V2222: retain size loop step %d\n",
+                                 INSN_UID (insn));
+                    }
+                  else
+                    changed |= handle_avail_expr (insn, expr);
+                }
 	    }
 
 	  /* Keep track of everything modified by this insn.  */
@@ -5197,6 +5311,172 @@ pre_size_filter_v1854 (struct edge_list *edges)
   sbitmap_free (excluded);
 }
 
+/* A scaled induction use supplies the reason to keep the explicit BIV.
+   In the native cost model, non-power-of-two products are expanded to
+   multiple arithmetic RTLs before PRE; retaining them can create several
+   loop-carried pseudos.  Admit only a single-shift product there.  Generic
+   O2 retains the modular product as one affine candidate (V2153).
+   This is a profitability condition, not a legality proof. */
+static int
+pre_scaled_loop_use_v2222 (rtx begin, rtx reg)
+{
+  rtx p;
+  int depth = 1, found = 0, repeated = 0, volatile_read = 0;
+  int native = pdp10_pdp6_speed_active_v4 ();
+  HOST_WIDE_INT compound = 0;
+  for (p = NEXT_INSN (begin); p; p = NEXT_INSN (p))
+    {
+      rtx set, x, note;
+      HOST_WIDE_INT scale;
+      if (GET_CODE (p) == NOTE)
+        {
+          if (NOTE_LINE_NUMBER (p) == NOTE_INSN_LOOP_BEG)
+            depth++;
+          else if (NOTE_LINE_NUMBER (p) == NOTE_INSN_LOOP_END && --depth == 0)
+            break;
+        }
+      if (depth != 1 || GET_CODE (p) != INSN || !(set = single_set (p)))
+        continue;
+      x = SET_SRC (set);
+      /* V2256: an explicit volatile load extends a value's live range.
+         A two-position field store's matched memory operand is instead
+         part of its indivisible read-modify-write operation.  This is
+         a cost distinction only; retain the normal GCSE legality tests. */
+      if (native && volatile_refs_p (x)
+          && recog_memoized (p) != CODE_FOR_pdp10_even_field_store_v793)
+        volatile_read = 1;
+      if (GET_CODE (x) != MULT)
+        {
+          note = find_reg_note (p, REG_EQUAL, NULL_RTX);
+          if (!note)
+            continue;
+          x = XEXP (note, 0);
+        }
+      if (GET_CODE (x) != MULT || GET_MODE (x) != SImode
+          || !rtx_equal_p (XEXP (x, 0), reg)
+          || GET_CODE (XEXP (x, 1)) != CONST_INT)
+        continue;
+      scale = INTVAL (XEXP (x, 1));
+      /* In size mode a repeated compound product can save more static
+         instructions than preserving the existing increment copy. */
+      if (optimize_size)
+        {
+          if (scale > 1 && (scale & (scale - 1)) != 0)
+            {
+              if (scale == compound)
+                return 1;
+              if (scale > compound)
+                compound = scale;
+            }
+          continue;
+        }
+      if (scale > 1 && (!native || (scale & (scale - 1)) == 0))
+        {
+          /* Do not mistake a constituent shift of a non-power-of-two
+             product for the complete address computation.  Continue
+             scanning native loops to reject those compound products. */
+          if (!native)
+            return 1;
+          found = 1;
+        }
+      else if (native && scale > 1)
+        {
+          if (scale == compound)
+            repeated = 1;
+          if (scale > compound)
+            {
+              compound = scale;
+              repeated = 0;
+            }
+        }
+    }
+  /* Compound products can carry more than one intermediate GIV.
+     Volatile reads constrain memory sharing and increase live pressure.
+     Retain native compound steps only for a repeated largest scale
+     without that additional constraint. */
+  return compound ? repeated && !volatile_read : found;
+}
+
+/* Find an explicit self-update inside its innermost lexical loop.
+   Both GCSE algorithms use this profitability predicate; neither
+   changes the ordinary legality of expression elimination. */
+static int
+preserve_loop_step_v2222 (rtx insn)
+{
+  rtx set = single_set (insn), dst, src, p;
+  int depth = 0;
+  if (!set)
+    return 0;
+  dst = SET_DEST (set);
+  src = SET_SRC (set);
+  if (!REG_P (dst) || GET_MODE (dst) != SImode
+      || REGNO (dst) < FIRST_PSEUDO_REGISTER || GET_CODE (src) != PLUS
+      || !rtx_equal_p (dst, XEXP (src, 0))
+      || GET_CODE (XEXP (src, 1)) != CONST_INT
+      || INTVAL (XEXP (src, 1)) == 0)
+    return 0;
+  for (p = PREV_INSN (insn); p; p = PREV_INSN (p))
+    if (GET_CODE (p) == NOTE)
+      {
+        if (NOTE_LINE_NUMBER (p) == NOTE_INSN_LOOP_END)
+          depth++;
+        else if (NOTE_LINE_NUMBER (p) == NOTE_INSN_LOOP_BEG)
+          {
+            if (depth == 0)
+              break;
+            depth--;
+          }
+      }
+  return p && pre_scaled_loop_use_v2222 (p, dst);
+}
+
+/* V2216: partial redundancy elimination of a loop-carried step can
+   obscure a basic induction variable as a copy from a reaching pseudo.
+   Preserve the explicit self-update when PRE would insert computations
+   on edges.  The subsequent strength reduction can then price and
+   share all scaled uses of the induction variable.  Fully redundant
+   expressions and unrelated PRE opportunities remain eligible.  */
+static void
+pre_loop_step_filter_v2216 (struct edge_list *edges)
+{
+  unsigned int i;
+  int e, bb;
+  struct expr *expr;
+  sbitmap inserted = sbitmap_alloc (n_exprs);
+  sbitmap excluded = sbitmap_alloc (n_exprs);
+  sbitmap_zero (inserted);
+  sbitmap_zero (excluded);
+  for (e = 0; e < NUM_EDGES (edges); e++)
+    sbitmap_a_or_b (inserted, inserted, pre_insert_map[e]);
+
+  for (i = 0; i < expr_hash_table_size; i++)
+    for (expr = expr_hash_table[i]; expr; expr = expr->next_same_hash)
+      {
+        struct occr *o;
+        int index = expr->bitmap_index;
+        if (!TEST_BIT (inserted, index))
+          continue;
+        for (o = expr->antic_occr; o; o = o->next)
+          {
+            if (!TEST_BIT (pre_delete_map[BLOCK_FOR_INSN (o->insn)->index],
+                           index))
+              continue;
+            if (preserve_loop_step_v2222 (o->insn))
+              {
+                SET_BIT (excluded, index);
+                if (gcse_file)
+                  fprintf (gcse_file, "V2216: retain loop step %d\n",
+                           INSN_UID (o->insn));
+                break;
+              }
+          }
+      }
+  for (bb = 0; bb < n_basic_blocks; bb++)
+    sbitmap_difference (pre_delete_map[bb], pre_delete_map[bb], excluded);
+  sbitmap_free (excluded);
+  sbitmap_free (inserted);
+}
+
 static int
 pre_gcse ()
 {
@@ -5224,6 +5504,9 @@ pre_gcse ()
 
   if (optimize_size && TARGET_166 && !TARGET_EXTENDED)
     pre_size_filter_v1854 (edge_list);
+  else if (TARGET_166 && !TARGET_EXTENDED && optimize >= 2
+           && flag_strength_reduce && flag_loop_optimize)
+    pre_loop_step_filter_v2216 (edge_list);
 
   changed = pre_delete ();
 
