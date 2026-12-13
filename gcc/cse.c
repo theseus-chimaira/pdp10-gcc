@@ -1921,7 +1921,7 @@ flush_hash_table ()
    remains available.  Collect candidates before invalidating because
    invalidate may unlink hash and equivalence entries. */
 static void
-expire_rematerializable_v1132 (rtx insn)
+expire_rematerializable_v1132 (rtx insn, int call)
 {
   regset_head expired;
   struct table_elt *p, *q;
@@ -1934,7 +1934,11 @@ expire_rematerializable_v1132 (rtx insn)
   INIT_REG_SET (&expired);
   for (i = 0; i < HASH_SIZE; ++i)
     for (p = table[i]; p; p = p->next_same_hash)
-      if (TARGET_CSE_EXPIRE_EXPR_V1132 (p->exp)
+      if ((call ? (GET_CODE (p->exp) == MEM
+                   && GET_MODE (p->exp) == SImode
+                   && !MEM_VOLATILE_P (p->exp)
+                   && GET_CODE (XEXP (p->exp, 0)) == SYMBOL_REF)
+                : TARGET_CSE_EXPIRE_EXPR_V1132 (p->exp))
           && exp_equiv_p (p->exp, p->exp, 1, 0))
         for (q = p->first_same_value; q; q = q->next_same_value)
           if (GET_CODE (q->exp) == REG
@@ -7678,7 +7682,7 @@ cse_basic_block (from, to, next_branch, around_loop)
 
 #ifdef TARGET_CSE_EXPIRE_EXPR_V1132
       if (code == NOTE && NOTE_LINE_NUMBER (insn) == NOTE_INSN_BASIC_BLOCK)
-        expire_rematerializable_v1132 (insn);
+        expire_rematerializable_v1132 (insn, 0);
 #endif
 
       /* If we have processed 1,000 insns, flush the hash table to
@@ -7747,6 +7751,16 @@ cse_basic_block (from, to, next_branch, around_loop)
 	    }
 
 	  cse_insn (insn, libcall_insn);
+
+#ifdef TARGET_CSE_EXPIRE_EXPR_V1132
+          /* A direct word reload costs no more instructions than a
+             register copy.  Avoid extending an otherwise expired
+             pseudo across a memory-preserving call solely for CSE. */
+          if (GET_CODE (insn) == CALL_INSN && CONST_OR_PURE_CALL_P (insn)
+              && TARGET_166 && !TARGET_EXTENDED
+              && optimize >= 2 && !optimize_size)
+            expire_rematerializable_v1132 (insn, 1);
+#endif
 
 	  /* If we haven't already found an insn where we added a LABEL_REF,
 	     check this one.  */

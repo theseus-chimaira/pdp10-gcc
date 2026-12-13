@@ -7497,6 +7497,438 @@ pdp10_fold_shift_difference_v2141 (rtx insn)
   INSN_DELETED_P (insn) = 1;
 }
 
+/* Find an exact, full-word definition within the current straight-line
+   block.  Stop at any intervening implicit or partial modification. */
+static rtx
+pdp10_residual_definition (rtx before, rtx reg)
+{
+  rtx p, set;
+  int budget = 32;
+  for (p = pdp10_pointer_prev_v1065 (before); p && budget-- > 0;
+       p = pdp10_pointer_prev_v1065 (p))
+    {
+      if (GET_CODE (p) != INSN || INSN_DELETED_P (p)
+          || volatile_insn_p (PATTERN (p))
+          || asm_noperands (PATTERN (p)) >= 0)
+        return NULL_RTX;
+      if (!reg_set_p (reg, p))
+        continue;
+      set = pdp10_pointer_set_v1065 (p);
+      if (set && rtx_equal_p (SET_DEST (set), reg))
+        return p;
+      return NULL_RTX;
+    }
+  return NULL_RTX;
+}
+
+/* A word product with an even constant or a positive left shift is
+   even, independently of its sign and modular overflow. */
+static int
+pdp10_even_residual_value (rtx before, rtx value, int depth)
+{
+  rtx def, src;
+  if (!depth)
+    return 0;
+  if (GET_CODE (value) == CONST_INT)
+    return !(INTVAL (value) & 1);
+  if (!pdp10_pointer_ac_v1065 (value))
+    return 0;
+  def = pdp10_residual_definition (before, value);
+  if (!def)
+    return 0;
+  src = SET_SRC (PATTERN (def));
+  if (GET_CODE (src) == ASHIFT && GET_CODE (XEXP (src, 1)) == CONST_INT)
+    return INTVAL (XEXP (src, 1)) > 0
+      && INTVAL (XEXP (src, 1)) < BITS_PER_WORD;
+  if (GET_CODE (src) == MULT && GET_CODE (XEXP (src, 1)) == CONST_INT)
+    return !(INTVAL (XEXP (src, 1)) & 1);
+  return pdp10_even_residual_value (def, src, depth - 1);
+}
+
+/* The counter must be overwritten before any use on the common exit.
+   Admit the zero-test target as the only intervening label.  Calls
+   may kill non-argument volatile ACs, provided no explicit usage
+   reads the old value.  Reject all other transfers of control. */
+static int
+pdp10_residual_dead_after (rtx branch, rtx done, rtx count)
+{
+  rtx p, set, usage;
+  int budget = 24, joined = 0;
+  for (p = NEXT_INSN (branch); p && budget-- > 0; p = NEXT_INSN (p))
+    {
+      if (GET_CODE (p) == NOTE)
+        continue;
+      if (p == done && !joined)
+        {
+          joined = 1;
+          continue;
+        }
+      if (GET_CODE (p) == CALL_INSN)
+        {
+          if (!joined || !call_used_regs[REGNO (count)]
+              || FUNCTION_ARG_REGNO_P (REGNO (count))
+              || reg_overlap_mentioned_p (count, PATTERN (p)))
+            return 0;
+          for (usage = CALL_INSN_FUNCTION_USAGE (p); usage;
+               usage = XEXP (usage, 1))
+            if (GET_CODE (XEXP (usage, 0)) == USE
+                && reg_overlap_mentioned_p (count, XEXP (usage, 0)))
+              return 0;
+          return 1;
+        }
+      if (GET_CODE (p) != INSN || INSN_DELETED_P (p)
+          || asm_noperands (PATTERN (p)) >= 0)
+        return 0;
+      set = pdp10_pointer_set_v1065 (p);
+      if (set && rtx_equal_p (SET_DEST (set), count)
+          && !reg_overlap_mentioned_p (count, SET_SRC (set)))
+        return joined;
+      if (reg_overlap_mentioned_p (count, PATTERN (p)))
+        return 0;
+    }
+  return 0;
+}
+
+/* Replace the two-step residual loop only after allocation.  The
+   dominating zero test and the mask prove exactly two advances on
+   the nonzero edge; the old loop counter is dead on its common exit.
+   Keep the same pointer carrier and all existing address semantics. */
+static void
+pdp10_unroll_even_byte_residual (rtx guard)
+{
+  rtx pat, test, count, done, carrier, label, ibp, branch, def, set, src;
+  rtx cond, update;
+  if (GET_CODE (guard) != JUMP_INSN || INSN_DELETED_P (guard))
+    return;
+  pat = PATTERN (guard);
+  if (GET_CODE (pat) != SET || SET_DEST (pat) != pc_rtx
+      || GET_CODE (SET_SRC (pat)) != IF_THEN_ELSE)
+    return;
+  test = SET_SRC (pat);
+  cond = XEXP (test, 0);
+  if (GET_CODE (cond) != EQ || XEXP (cond, 1) != const0_rtx
+      || GET_CODE (XEXP (test, 1)) != LABEL_REF || XEXP (test, 2) != pc_rtx)
+    return;
+  count = XEXP (cond, 0);
+  done = XEXP (XEXP (test, 1), 0);
+  if (!pdp10_pointer_ac_v1065 (count) || GET_CODE (done) != CODE_LABEL
+      || LABEL_NUSES (done) != 1 || LABEL_PRESERVE_P (done) || LABEL_NAME (done))
+    return;
+  carrier = next_nonnote_insn (guard);
+  set = pdp10_pointer_set_v1065 (carrier);
+  if (!set || !pdp10_pointer_ac_v1065 (SET_DEST (set))
+      || reg_overlap_mentioned_p (count, set))
+    return;
+  src = SET_SRC (set);
+  if (GET_CODE (src) != AND || XEXP (src, 1) != GEN_INT (LEFT_HALF)
+      || !pdp10_pointer_ac_v1065 (XEXP (src, 0)))
+    return;
+  label = next_nonnote_insn (carrier);
+  if (!label || GET_CODE (label) != CODE_LABEL || LABEL_NUSES (label) != 1
+      || LABEL_PRESERVE_P (label) || LABEL_NAME (label))
+    return;
+  ibp = next_nonnote_insn (label);
+  set = pdp10_pointer_set_v1065 (ibp);
+  if (!set || !rtx_equal_p (SET_DEST (set), SET_DEST (PATTERN (carrier)))
+      || recog_memoized (ibp) != CODE_FOR_IBP)
+    return;
+  branch = next_nonnote_insn (ibp);
+  if (!branch || GET_CODE (branch) != JUMP_INSN
+      || recog_memoized (branch) != CODE_FOR_decrement_and_branch_until_zero
+      || JUMP_LABEL (branch) != label)
+    return;
+  pat = PATTERN (branch);
+  test = SET_SRC (XVECEXP (pat, 0, 0));
+  cond = XEXP (test, 0);
+  update = XVECEXP (pat, 0, 1);
+  if (GET_CODE (cond) != NE || XEXP (cond, 1) != const0_rtx
+      || GET_CODE (XEXP (test, 1)) != LABEL_REF
+      || XEXP (XEXP (test, 1), 0) != label || XEXP (test, 2) != pc_rtx
+      || !rtx_equal_p (SET_DEST (update), count)
+      || !rtx_equal_p (SET_SRC (update), XEXP (cond, 0))
+      || GET_CODE (SET_SRC (update)) != PLUS
+      || !rtx_equal_p (XEXP (SET_SRC (update), 0), count)
+      || XEXP (SET_SRC (update), 1) != constm1_rtx)
+    return;
+  def = pdp10_residual_definition (guard, count);
+  if (!def)
+    return;
+  src = SET_SRC (PATTERN (def));
+  if (GET_CODE (src) != AND || XEXP (src, 1) != GEN_INT (3)
+      || !pdp10_even_residual_value (def, XEXP (src, 0), 5)
+      || !pdp10_residual_dead_after (branch, done, count))
+    return;
+  emit_insn_before (copy_rtx (PATTERN (ibp)), branch);
+  delete_insn (branch);
+}
+
+/* Match a complete native pointer advance using the existing
+   zero-Y carrier arithmetic.  Both register values are full words. */
+static int
+pdp10_byte_advance_tail (rtx add, rtx merge, rtx dst, rtx carrier)
+{
+  rtx a = pdp10_pointer_set_v1065 (add);
+  rtx m = pdp10_pointer_set_v1065 (merge);
+  return a && m && rtx_equal_p (SET_DEST (a), dst)
+    && rtx_equal_p (SET_DEST (m), dst)
+    && rtx_equal_p (SET_SRC (a), gen_rtx_PLUS (SImode, dst, carrier))
+    && rtx_equal_p (SET_SRC (m), gen_rtx_IOR (SImode,
+                   gen_rtx_AND (SImode, dst, GEN_INT (RIGHT_HALF)),
+                   gen_rtx_AND (SImode, carrier, GEN_INT (LEFT_HALF))));
+}
+
+/* The deposit is an ordinary C byte-object access, not an explicit
+   volatile access to device or accumulator-mapped memory. */
+static int
+pdp10_plain_byte_deposit (rtx p, rtx pointer)
+{
+  rtx set = pdp10_pointer_set_v1065 (p), mem;
+  if (!set) return 0;
+  mem = SET_DEST (set);
+  return GET_CODE (mem) == MEM && GET_MODE (mem) == QImode
+    && !MEM_VOLATILE_P (mem) && rtx_equal_p (XEXP (mem, 0), pointer)
+    && REG_P (SET_SRC (set));
+}
+
+/* Optionally skip a single immediate materialization for the deposit,
+   provided it cannot change the preserved pointer or original base. */
+static rtx
+pdp10_before_byte_constant (rtx p, rtx pointer, rtx base)
+{
+  rtx set = pdp10_pointer_set_v1065 (p);
+  if (set && pdp10_pointer_ac_v1065 (SET_DEST (set))
+      && GET_CODE (SET_SRC (set)) == CONST_INT
+      && !reg_set_p (pointer, p) && !reg_set_p (base, p))
+    return pdp10_pointer_prev_v1065 (p);
+  return p;
+}
+
+/* Replace a repeated word adjustment plus two byte advances with a
+   single typed advance from the already computed adjacent pointer.
+   The same native zero-Y/merge sequence implements the Y-wrap rule.
+   Restrict to a local symbolic 9-bit object and ordinary deposits;
+   the complete second carrier must be dead after its final merge. */
+static void
+pdp10_reuse_byte_successor (rtx insn)
+{
+  rtx set = pdp10_pointer_set_v1065 (insn), carrier, dst, base, olddst, oldcarrier;
+  rtx h2, c2, store, merge, add, ibp, h1, a1, c1, step, step2, add2, merge2;
+  rtx origin, prev, src, dead;
+  if (!set || GET_CODE (SET_SRC (set)) != AND
+      || XEXP (SET_SRC (set), 1) != GEN_INT (LEFT_HALF)) return;
+  carrier = SET_DEST (set); dst = XEXP (SET_SRC (set), 0);
+  if (!pdp10_pointer_ac_v1065 (carrier) || !pdp10_pointer_ac_v1065 (dst)
+      || rtx_equal_p (carrier, dst)) return;
+  h2 = pdp10_pointer_prev_v1065 (insn);
+  set = pdp10_pointer_set_v1065 (h2);
+  if (!set || recog_memoized (h2) != CODE_FOR_pdp10_local_hrri_v142
+      || !rtx_equal_p (XEXP (SET_DEST (set), 0), dst)) return;
+  c2 = pdp10_pointer_prev_v1065 (h2);
+  set = pdp10_pointer_set_v1065 (c2);
+  if (!set || !rtx_equal_p (SET_DEST (set), dst)) return;
+  base = SET_SRC (set);
+  if (!pdp10_pointer_ac_v1065 (base) || rtx_equal_p (base, dst)
+      || rtx_equal_p (base, carrier)) return;
+  store = pdp10_pointer_prev_v1065 (c2);
+  set = pdp10_pointer_set_v1065 (store);
+  if (!set || GET_CODE (SET_DEST (set)) != MEM) return;
+  olddst = XEXP (SET_DEST (set), 0);
+  if (!pdp10_pointer_ac_v1065 (olddst) || rtx_equal_p (olddst, base)
+      || !pdp10_plain_byte_deposit (store, olddst)) return;
+  merge = pdp10_before_byte_constant (pdp10_pointer_prev_v1065 (store), olddst, base);
+  set = pdp10_pointer_set_v1065 (merge);
+  if (!set || !rtx_equal_p (SET_DEST (set), olddst)) return;
+  src = SET_SRC (set);
+  if (GET_CODE (src) != IOR || GET_CODE (XEXP (src, 1)) != AND) return;
+  oldcarrier = XEXP (XEXP (src, 1), 0);
+  if (!pdp10_pointer_ac_v1065 (oldcarrier) || rtx_equal_p (oldcarrier, base)
+      || rtx_equal_p (oldcarrier, olddst)) return;
+  add = pdp10_pointer_prev_v1065 (merge);
+  if (!pdp10_byte_advance_tail (add, merge, olddst, oldcarrier)) return;
+  ibp = pdp10_pointer_prev_v1065 (add);
+  set = pdp10_pointer_set_v1065 (ibp);
+  if (!set || recog_memoized (ibp) != CODE_FOR_IBP
+      || !rtx_equal_p (SET_DEST (set), oldcarrier)
+      || !rtx_equal_p (XVECEXP (SET_SRC (set), 0, 0), oldcarrier)) return;
+  h1 = pdp10_pointer_prev_v1065 (ibp);
+  set = pdp10_pointer_set_v1065 (h1);
+  if (!set || !rtx_equal_p (SET_DEST (set), oldcarrier)
+      || !rtx_equal_p (SET_SRC (set), gen_rtx_AND (SImode, olddst, GEN_INT (LEFT_HALF)))) return;
+  a1 = pdp10_pointer_prev_v1065 (h1);
+  set = pdp10_pointer_set_v1065 (a1);
+  if (!set || recog_memoized (a1) != CODE_FOR_pdp10_local_hrri_v142
+      || !rtx_equal_p (XEXP (SET_DEST (set), 0), olddst)
+      || !rtx_equal_p (SET_SRC (set), SET_SRC (PATTERN (h2)))) return;
+  c1 = pdp10_pointer_prev_v1065 (a1);
+  set = pdp10_pointer_set_v1065 (c1);
+  if (!set || !rtx_equal_p (SET_DEST (set), olddst)
+      || !rtx_equal_p (SET_SRC (set), base)) return;
+  prev = pdp10_pointer_prev_v1065 (c1);
+  if (!pdp10_plain_byte_deposit (prev, base)) return;
+  origin = pdp10_before_byte_constant (pdp10_pointer_prev_v1065 (prev), base, base);
+  if (!origin || GET_CODE (origin) != INSN
+      || recog_memoized (origin) != CODE_FOR_pdp10_symbolic_native9_v1622
+      || !(set = single_set (origin)) || !rtx_equal_p (SET_DEST (set), base)) return;
+  step = next_nonnote_insn (insn);
+  step2 = step ? next_nonnote_insn (step) : NULL_RTX;
+  add2 = step2 ? next_nonnote_insn (step2) : NULL_RTX;
+  merge2 = add2 ? next_nonnote_insn (add2) : NULL_RTX;
+  set = pdp10_pointer_set_v1065 (step);
+  if (!set || recog_memoized (step) != CODE_FOR_IBP
+      || !rtx_equal_p (SET_DEST (set), carrier)
+      || !rtx_equal_p (XVECEXP (SET_SRC (set), 0, 0), carrier)
+      || !pdp10_pointer_set_v1065 (step2)
+      || !rtx_equal_p (PATTERN (step2), set)
+      || !pdp10_byte_advance_tail (add2, merge2, dst, carrier)
+      || pdp10_pointer_prev_v1065 (step) != insn
+      || pdp10_pointer_prev_v1065 (step2) != step
+      || pdp10_pointer_prev_v1065 (add2) != step2
+      || pdp10_pointer_prev_v1065 (merge2) != add2
+      || !find_reg_note (merge2, REG_DEAD, carrier)) return;
+  if (!rtx_equal_p (dst, olddst))
+    emit_insn_before (gen_movsi (dst, olddst), c2);
+  dead = find_reg_note (store, REG_DEAD, olddst);
+  if (dead) remove_note (store, dead);
+  delete_insn (c2);
+  delete_insn (h2);
+  delete_insn (step);
+}
+
+/* Match a single physical byte load feeding a shared scalar return.
+   Keep the memory reference, including its volatility, unchanged. */
+static int
+pdp10_return_byte_load (rtx insn, rtx src, rtx dst)
+{
+  rtx set = pdp10_pointer_set_v1065 (insn), x;
+  if (!set || !rtx_equal_p (SET_DEST (set), src)) return 0;
+  x = SET_SRC (set);
+  if (GET_CODE (x) != ZERO_EXTRACT || GET_MODE (x) != SImode
+      || GET_CODE (XEXP (x, 0)) != MEM
+      || XEXP (x, 1) != GEN_INT (BITS_PER_UNIT)
+      || GET_CODE (XEXP (x, 2)) != CONST_INT
+      || !CONSTANT_ADDRESS_P (XEXP (XEXP (x, 0), 0))
+      || recog_memoized (insn) < 0 || insn_default_length (insn) != 1)
+    return 0;
+  return validate_change (insn, &SET_DEST (set), dst, 1);
+}
+
+/* Cross-jumping can create a shared copy even when every predecessor
+   could load the result directly into the ABI return accumulator.
+   Match all incoming edges, a fallthrough load and a bare return.
+   Validate the replacement group together; no code or memory access
+   is moved and no extra scratch register is needed. */
+static void
+pdp10_fold_byte_return (rtx first, rtx copy)
+{
+  rtx set = pdp10_pointer_set_v1065 (copy), src, dst, label, p, load;
+  int count = 0, pending;
+  if (!set) return;
+  src = SET_SRC (set); dst = SET_DEST (set);
+  if (!pdp10_pointer_ac_v1065 (src) || !pdp10_pointer_ac_v1065 (dst)
+      || !FUNCTION_VALUE_REGNO_P (REGNO (dst))
+      || rtx_equal_p (src, dst) || !call_used_regs[REGNO (src)]
+      || !find_reg_note (copy, REG_DEAD, src)) return;
+  label = prev_nonnote_insn (copy);
+  if (!label || GET_CODE (label) != CODE_LABEL || LABEL_NUSES (label) < 1
+      || LABEL_NUSES (label) > 4 || LABEL_PRESERVE_P (label)
+      || LABEL_NAME (label)) return;
+  for (p = next_nonnote_insn (copy); p; p = next_nonnote_insn (p))
+    {
+      if (GET_CODE (p) == JUMP_INSN && GET_CODE (PATTERN (p)) == RETURN)
+        break;
+      if (GET_CODE (p) != INSN || GET_CODE (PATTERN (p)) != USE
+          || !rtx_equal_p (XEXP (PATTERN (p), 0), dst)) return;
+    }
+  if (!p || !NEXT_INSN (p) || GET_CODE (NEXT_INSN (p)) != BARRIER)
+    return;
+  pending = num_validated_changes ();
+  load = prev_nonnote_insn (label);
+  if (!pdp10_return_byte_load (load, src, dst)) goto reject;
+  for (p = first; p; p = NEXT_INSN (p))
+    if (GET_CODE (p) == JUMP_INSN && !INSN_DELETED_P (p)
+        && JUMP_LABEL (p) == label)
+      {
+        if (!simplejump_p (p) || ++count > LABEL_NUSES (label)) goto reject;
+        load = pdp10_pointer_prev_v1065 (p);
+        if (!pdp10_return_byte_load (load, src, dst)) goto reject;
+      }
+  if (count != LABEL_NUSES (label)) goto reject;
+  if (apply_change_group ()) INSN_DELETED_P (copy) = 1;
+  return;
+ reject:
+  cancel_changes (pending);
+}
+
+/* A sign extension only changes bits above the retained payload.
+   When the immediately following instruction zero-extends the same
+   (or a narrower) payload in the same AC, the sign extension is dead.
+   Require the recognized in-place operations in one basic block. */
+static void
+pdp10_cancel_sign_extension (rtx insn)
+{
+  rtx set = pdp10_pointer_set_v1065 (insn), dst, src, prev, old, x;
+  int bits, code;
+  if (!set) return;
+  dst = SET_DEST (set); src = SET_SRC (set);
+  if (!pdp10_pointer_ac_v1065 (dst) || GET_CODE (src) != ZERO_EXTEND)
+    return;
+  code = recog_memoized (insn);
+  if (code != CODE_FOR_zero_extendqisi2 && code != CODE_FOR_zero_extendhisi2)
+    return;
+  x = XEXP (src, 0);
+  if (!REG_P (x) || REGNO (x) != REGNO (dst)) return;
+  bits = GET_MODE_BITSIZE (GET_MODE (x));
+  prev = pdp10_pointer_prev_v1065 (insn);
+  old = pdp10_pointer_set_v1065 (prev);
+  if (!old || !rtx_equal_p (SET_DEST (old), dst)
+      || recog_memoized (prev) != CODE_FOR_sign_extendsi) return;
+  x = SET_SRC (old);
+  if (GET_CODE (x) != UNSPEC || XINT (x, 1) != UNSPEC_SIGN_EXTEND
+      || !rtx_equal_p (XVECEXP (x, 0, 0), dst)
+      || GET_CODE (XVECEXP (x, 0, 1)) != CONST_INT
+      || INTVAL (XVECEXP (x, 0, 1)) < 0
+      || INTVAL (XVECEXP (x, 0, 1)) > BITS_PER_WORD - bits) return;
+  delete_insn (prev);
+}
+
+/* Coalesce a private destructive selector index after allocation.
+   The original AC must die at the adjacent copy, and the copied AC
+   must be unused after the selector.  Neither may be the result AC.
+   Reuse the existing destructive selector pattern and constraints. */
+static void
+pdp10_fold_dead_index_copy (rtx insn)
+{
+  rtx set, expr, index, dst, copy, move, source, dead, unused;
+  if (GET_CODE (insn) != INSN || INSN_DELETED_P (insn)
+      || RTX_FRAME_RELATED_P (insn)
+      || recog_memoized (insn) != CODE_FOR_pdp10_symbolic_native9_v1744)
+    return;
+  set = single_set (insn);
+  if (!set) return;
+  dst = SET_DEST (set); expr = SET_SRC (set);
+  index = XVECEXP (expr, 0, 0);
+  if (!pdp10_pointer_ac_v1065 (dst) || !pdp10_pointer_ac_v1065 (index)
+      || rtx_equal_p (dst, index)) return;
+  dead = find_reg_note (insn, REG_DEAD, index);
+  unused = find_reg_note (insn, REG_UNUSED, index);
+  if (!dead || !unused) return;
+  copy = pdp10_pointer_prev_v1065 (insn);
+  move = pdp10_pointer_set_v1065 (copy);
+  if (!move || !rtx_equal_p (SET_DEST (move), index)) return;
+  source = SET_SRC (move);
+  if (!pdp10_pointer_ac_v1065 (source) || rtx_equal_p (source, dst)
+      || rtx_equal_p (source, index)
+      || !find_reg_note (copy, REG_DEAD, source)) return;
+  if (!validate_change (insn, &PATTERN (insn),
+                        gen_pdp10_symbolic_native9_v1744
+                          (dst, source, XVECEXP (expr, 0, 1),
+                           XVECEXP (expr, 0, 2)), 0)) return;
+  XEXP (dead, 0) = source;
+  XEXP (unused, 0) = source;
+  LOG_LINKS (insn) = NULL_RTX;
+  delete_insn (copy);
+}
+
 /* Called by the MACHINE_DEPENDENT_REORG macro.
 
    This is ran as the last optimization pass.  (If there was a delayed
@@ -7513,7 +7945,18 @@ pdp10_machine_dependent_reorg (first)
 
   if (TARGET_166 && !TARGET_EXTENDED && optimize >= 2 && !optimize_size)
     for (insn = first; insn; insn = NEXT_INSN (insn))
-      pdp10_fold_shift_difference_v2141 (insn);
+      {
+        pdp10_fold_shift_difference_v2141 (insn);
+        pdp10_unroll_even_byte_residual (insn);
+        if (!INSN_DELETED_P (insn))
+          pdp10_reuse_byte_successor (insn);
+        if (!INSN_DELETED_P (insn))
+          pdp10_fold_byte_return (first, insn);
+        if (!INSN_DELETED_P (insn))
+          pdp10_cancel_sign_extension (insn);
+        if (!INSN_DELETED_P (insn))
+          pdp10_fold_dead_index_copy (insn);
+      }
 
   for (insn = first; insn; insn = NEXT_INSN (insn))
     {
@@ -16574,12 +17017,15 @@ pdp10_add_local_pointer_words_v142 (rtx target, rtx source, rtx words)
          explicit HRLI below then restores P/S exactly once. */
       /* V1609: an exact first native9 symbolic slot is equally
          eligible for the word-coordinate sum at O2.  Retain the
-         original bounded residual/rollover path independently. */
+         original bounded residual/rollover path independently.
+         Both native halfword slots likewise have a constant LH;
+         install it once after the word-coordinate adjustment. */
       if (TARGET_166 && (optimize_size
                          || (optimize >= 2
                              && (((encoded >> 30) == 27
                                   && ((encoded >> 24) & 077) == BITS_PER_UNIT)
-                                 || ((encoded >> 30) == 18
+                                 || (((encoded >> 30) == 18
+                                      || (encoded >> 30) == 0)
                                      && ((encoded >> 24) & 077) == 18)))))
         source = plus_constant (base,
             (HOST_WIDE_INT) (encoded & ADDRESS_MASK));

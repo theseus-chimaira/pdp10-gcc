@@ -4971,6 +4971,16 @@ pdp10_physical_scalar (mem, bit, width, unsignedp, value)
                                       value, NULL_RTX, 0, 0);
 }
 
+/* Shift both physical words, without native71 sign normalization. */
+static void
+pdp10_raw_pair_left_shift (rtx pair, rtx count)
+{
+  if (TARGET_71BIT)
+    emit_insn (gen_LSHC_left (pair, pair, count));
+  else
+    emit_insn (gen_ashldi3 (pair, pair, count));
+}
+
 /* Transfer two raw words at a physical bit coordinate.  For a
    crossing field the middle word is completely owned by the pair:
    read it once, or construct it without reading its old contents.
@@ -5001,6 +5011,30 @@ pdp10_packed_pair_words_v2265 (mem, pos, bit, limbs, store, negative)
   if (!store)
     {
       rtx tail;
+      /* A physical pair shift uses all 72 bits, including the low
+         word's sign bit.  Use the existing raw LSHC pattern in the
+         native 71-bit ABI rather than an arithmetic DI shift.
+         Read the third word only on the crossing path. */
+      if (indexed_v1938 && !optimize_size)
+        {
+          rtx raw = gen_reg_rtx (DImode);
+          emit_insn (gen_rtx_CLOBBER (VOIDmode, raw));
+          limbs[0] = gen_rtx_SUBREG (SImode, raw, 0);
+          limbs[1] = gen_rtx_SUBREG (SImode, raw, UNITS_PER_WORD);
+          emit_move_insn (limbs[0], first);
+          emit_move_insn (limbs[1], middle);
+          done = gen_label_rtx ();
+          emit_cmp_and_jump_insns (bit, const0_rtx, EQ, NULL_RTX,
+                                   SImode, 0, done);
+          c = gen_reg_rtx (SImode);
+          emit_move_insn (c, last);
+          pdp10_raw_pair_left_shift (raw, bit);
+          emit_insn (gen_pdp10_lsh_right_plus_v1171
+                     (c, c, bit, GEN_INT (-BITS_PER_WORD)));
+          emit_insn (gen_iorsi3 (limbs[1], limbs[1], c));
+          emit_label (done);
+          return;
+        }
       /* Read the first two words on both paths.  Only a crossing
          field needs the third word.  Keep the original middle word
          until both result limbs have been assembled. */
@@ -5373,17 +5407,36 @@ pdp10_packed_wide_field_access_v2047 (mem, pos, bit, width, unsignedp, value, ne
   if (!value)
     {
       rtx tail, done = NULL_RTX;
-      a = gen_reg_rtx (SImode);
-      b = gen_reg_rtx (SImode);
+      rtx raw = NULL_RTX;
+      if (indexed_v2014 && !optimize_size)
+        {
+          raw = gen_reg_rtx (DImode);
+          emit_insn (gen_rtx_CLOBBER (VOIDmode, raw));
+          a = gen_rtx_SUBREG (SImode, raw, 0);
+          b = gen_rtx_SUBREG (SImode, raw, UNITS_PER_WORD);
+        }
+      else
+        {
+          a = gen_reg_rtx (SImode);
+          b = gen_reg_rtx (SImode);
+        }
       emit_move_insn (a, first);
       emit_move_insn (b, middle);
       if (dynamic || offset)
         {
-          a = pdp10_packed_word_or
-            (pdp10_packed_word_shift (a, bit, ASHIFT),
-             (indexed_v2014 ? pdp10_packed_indexed_shift_v2014
-               (b, bit, -BITS_PER_WORD, LSHIFTRT) : pdp10_packed_word_shift (b, right, LSHIFTRT)));
-          b = pdp10_packed_word_shift (b, bit, ASHIFT);
+          /* Both physical words are always read.  A raw pair shift
+             aligns them before the existing third-word guard. */
+          if (raw)
+            pdp10_raw_pair_left_shift (raw, bit);
+          else
+            {
+              a = pdp10_packed_word_or
+                (pdp10_packed_word_shift (a, bit, ASHIFT),
+                 (indexed_v2014 ? pdp10_packed_indexed_shift_v2014
+                   (b, bit, -BITS_PER_WORD, LSHIFTRT)
+                  : pdp10_packed_word_shift (b, right, LSHIFTRT)));
+              b = pdp10_packed_word_shift (b, bit, ASHIFT);
+            }
           if (dynamic)
             {
               done = gen_label_rtx ();
@@ -5747,7 +5800,11 @@ pdp10_indirect_packed_scalar (root, dynamic, byte_stride, pos, width, unsignedp,
              record allocations. Retain the original Os rule. */
           if ((optimize_size
                || (!TARGET_EXTENDED && optimize >= 2 && value
-                   && TREE_CODE (root) == VAR_DECL && TREE_CODE (TREE_TYPE (root)) == RECORD_TYPE && width == BITS_PER_UNIT && pos % BITS_PER_UNIT == 0)
+                   && TREE_CODE (root) == VAR_DECL
+                   && (TREE_CODE (TREE_TYPE (root)) == RECORD_TYPE
+                       || (TREE_CODE (TREE_TYPE (root)) == ARRAY_TYPE
+                           && volatilep))
+                   && width == BITS_PER_UNIT && pos % BITS_PER_UNIT == 0)
                || (!TARGET_EXTENDED && optimize >= 2 && !value
                    && ((TREE_CODE (root) == VAR_DECL
                         && ((width == BITS_PER_UNIT && pos % BITS_PER_UNIT == 0)
@@ -5788,10 +5845,15 @@ pdp10_indirect_packed_scalar (root, dynamic, byte_stride, pos, width, unsignedp,
              Share the reads before selecting the two shift counts.
              Never use this for a position that reads only one word
              or crosses into a different word pair. */
-          if ((optimize_size || (optimize >= 2 && pdp10_pdp6_speed_active_v4 ()))
-              && !TARGET_EXTENDED && TARGET_166
+          if (!TARGET_EXTENDED && TARGET_166
               && !value && mode == SImode && width == BITS_PER_WORD
-              && TREE_CODE (root) == PARM_DECL
+              && ((TREE_CODE (root) == PARM_DECL
+                   && (optimize_size
+                       || (optimize >= 2 && pdp10_pdp6_speed_active_v4 ())))
+                  || (optimize >= 2 && !optimize_size
+                      && TREE_CODE (root) == VAR_DECL
+                      && TREE_CODE (TREE_TYPE (root)) == ARRAY_TYPE
+                      && volatilep))
               && low % BITS_PER_WORD > 0
               && low % BITS_PER_WORD < BITS_PER_WORD / 2)
             {
@@ -5844,6 +5906,19 @@ pdp10_indirect_packed_scalar (root, dynamic, byte_stride, pos, width, unsignedp,
       set_mem_align (mem, BITS_PER_WORD);
       emit_insn (gen_andsi3 (rem, delta, GEN_INT (3)));
       bit = gen_reg_rtx (SImode);
+      /* Form -9 * residual directly for byte-aligned pair stores.
+         This is the signed count used by the existing indexed shifts.
+         Avoid a separate negation on the crossing path; the zero
+         residual and physical transaction order remain unchanged. */
+      if (!TARGET_EXTENDED && optimize >= 2 && !optimize_size && value
+          && width == 2 * BITS_PER_WORD && pos % BITS_PER_UNIT == 0)
+        {
+          emit_insn (gen_negsi2 (bit, rem));
+          emit_insn (gen_ashlsi3 (bit, bit, GEN_INT (3)));
+          emit_insn (gen_subsi3 (bit, bit, rem));
+          return pdp10_packed_pair_access_v2265 (mem, 0, bit,
+                                                 value, mode, 1);
+        }
       /* The residual is 0..3.  A full signed multiply and its
          two-word canonicalization are unnecessary for 9 * residual. */
       emit_insn (gen_ashlsi3 (bit, rem, GEN_INT (3)));
@@ -6013,7 +6088,8 @@ pdp10_indirect_packed_scalar (root, dynamic, byte_stride, pos, width, unsignedp,
   /* A native partial store avoids a separate read/mask/write sequence.
      For loads the alternate word/shift sequence can be smaller and
      does not need a byte-pointer literal on the crossing path. */
-  if (TARGET_166 && optimize && (value || (optimize_size && !((TREE_CODE (root) == PARM_DECL || TREE_CODE (root) == VAR_DECL))))
+  if (TARGET_166 && optimize && (value || ((optimize_size || (!TARGET_EXTENDED && optimize >= 2))
+          && TREE_CODE (root) != PARM_DECL && TREE_CODE (root) != VAR_DECL))
       && volatilep && width == 18 && pos % BITS_PER_UNIT == 0)
     return pdp10_volatile_halfword_v898 (ptr, unsignedp, value);
   addr = gen_reg_rtx (Pmode);

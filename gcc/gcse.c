@@ -804,6 +804,446 @@ pdp10_complete_product_v2255 (rtx first)
     }
 }
 
+/* Expose a bounded selector product before register allocation.  The
+   existing REG_EQUAL describes the exact modular low word.  Use the
+   recognized scalar multiply pattern rather than carrying a DI pair
+   through allocation.  Limit this to small masked inputs and a local
+   definition, without changing the general multiplication cost. */
+static void
+pdp10_small_residual_product (rtx first)
+{
+  rtx p, q, set, note, expr, input, value, def;
+  int budget, a, b;
+  if (!TARGET_166 || TARGET_EXTENDED || optimize < 2 || optimize_size
+      || pdp10_pdp6_speed_active_v4 ()) return;
+  for (p = first; p; p = NEXT_INSN (p))
+    {
+      if (GET_CODE (p) != INSN || GET_CODE (PATTERN (p)) != SET
+          || !(note = find_reg_note (p, REG_EQUAL, NULL_RTX))
+          || REG_NOTES (p) != note || XEXP (note, 1)) continue;
+      set = PATTERN (p); value = SET_SRC (set); expr = XEXP (note, 0);
+      if (!REG_P (SET_DEST (set)) || GET_MODE (SET_DEST (set)) != SImode
+          || REGNO (SET_DEST (set)) < FIRST_PSEUDO_REGISTER
+          || GET_CODE (value) != SUBREG || GET_MODE (value) != SImode
+          || GET_MODE (SUBREG_REG (value)) != DImode
+          || SUBREG_BYTE (value) != UNITS_PER_WORD
+          || GET_CODE (expr) != MULT || GET_MODE (expr) != SImode
+          || !pdp10_mul_shift_add_v1434 (XEXP (expr, 1), &a, &b)
+          || b == 0) continue;
+      input = XEXP (expr, 0);
+      if (!REG_P (input) || GET_MODE (input) != SImode
+          || REGNO (input) < FIRST_PSEUDO_REGISTER
+          || rtx_equal_p (input, SET_DEST (set))) continue;
+      budget = 12;
+      for (q = PREV_INSN (p); q && budget-- > 0; q = PREV_INSN (q))
+        {
+          if (GET_CODE (q) == CODE_LABEL || GET_CODE (q) == JUMP_INSN
+              || GET_CODE (q) == CALL_INSN || GET_CODE (q) == BARRIER
+              || (GET_CODE (q) == NOTE
+                  && NOTE_LINE_NUMBER (q) == NOTE_INSN_BASIC_BLOCK)) break;
+          if (!INSN_P (q) || !reg_set_p (input, q)) continue;
+          def = PATTERN (q);
+          if (GET_CODE (def) == SET && rtx_equal_p (SET_DEST (def), input)
+              && GET_CODE (SET_SRC (def)) == AND
+              && XEXP (SET_SRC (def), 1) == GEN_INT (3))
+            validate_change (p, &SET_SRC (set), copy_rtx (expr), 0);
+          break;
+        }
+    }
+}
+
+/* Return the exact modular scalar product recorded for an existing
+   decomposed shift/add calculation.  No new multiplication pattern
+   or arithmetic operation is introduced by this optimization. */
+static rtx
+pdp10_affine_product_note (rtx insn)
+{
+  rtx set, note, expr, input;
+  if (GET_CODE (insn) != INSN || GET_CODE (PATTERN (insn)) != SET
+      || !(note = find_reg_note (insn, REG_EQUAL, NULL_RTX))
+      || XEXP (note, 1) || REG_NOTES (insn) != note)
+    return NULL_RTX;
+  set = PATTERN (insn);
+  if (!REG_P (SET_DEST (set)) || GET_MODE (SET_DEST (set)) != SImode
+      || REGNO (SET_DEST (set)) < FIRST_PSEUDO_REGISTER
+      || GET_CODE (SET_SRC (set)) != ASHIFT
+      || GET_CODE (XEXP (SET_SRC (set), 1)) != CONST_INT)
+    return NULL_RTX;
+  expr = XEXP (note, 0);
+  if (GET_CODE (expr) != MULT || GET_MODE (expr) != SImode
+      || GET_CODE (XEXP (expr, 1)) != CONST_INT
+      || INTVAL (XEXP (expr, 1)) <= 2
+      || (INTVAL (XEXP (expr, 1)) & 1))
+    return NULL_RTX;
+  input = XEXP (expr, 0);
+  if (!REG_P (input) || GET_MODE (input) != SImode
+      || REGNO (input) < FIRST_PSEUDO_REGISTER
+      || rtx_equal_p (input, SET_DEST (set)))
+    return NULL_RTX;
+  return expr;
+}
+
+/* Check availability of an already computed product on every incoming
+   path, using the existing CFG and register set predicates.  The first
+   scan covers the prefix of the use block; a back edge must scan its
+   entire block, including the suffix.  Stop a path at the definition.
+   Calls and complex edges are deliberately excluded to avoid extending
+   live ranges across calls.  The bounded search limits compiler work. */
+static int
+pdp10_affine_available (rtx def, rtx use, rtx input, rtx result,
+                       sbitmap visited, basic_block *work)
+{
+  basic_block bb = BLOCK_FOR_INSN (use);
+  rtx p;
+  edge e;
+  int count = 0, reached = 0, budget = 128;
+  if (!bb || !BLOCK_FOR_INSN (def))
+    return 0;
+  sbitmap_zero (visited);
+  p = PREV_INSN (use);
+  for (;;)
+    {
+      if (p && use != bb->head)
+        for (;; p = PREV_INSN (p))
+          {
+            if (p == def)
+              {
+                reached = 1;
+                goto next_block;
+              }
+            if (INSN_P (p)
+                && (--budget < 0 || GET_CODE (p) == CALL_INSN
+                    || reg_set_p (input, p) || reg_set_p (result, p)))
+              return 0;
+            if (p == bb->head)
+              break;
+          }
+      for (e = bb->pred; e; e = e->pred_next)
+        {
+          basic_block pred = e->src;
+          if (pred == ENTRY_BLOCK_PTR || pred == EXIT_BLOCK_PTR
+              || (e->flags & EDGE_COMPLEX))
+            return 0;
+          if (!TEST_BIT (visited, pred->index))
+            {
+              SET_BIT (visited, pred->index);
+              work[count++] = pred;
+            }
+        }
+    next_block:
+      if (!count)
+        return reached;
+      bb = work[--count];
+      p = bb->end;
+      use = NULL_RTX;
+    }
+}
+
+/* Prefer an available complete outer-loop coordinate to a repeated
+   computation in its nested loop.  This avoids keeping partial
+   products live and lets ordinary strength reduction share the
+   existing coordinate.  Restrict the search to nested loop regions. */
+static void
+pdp10_reuse_nested_affine (rtx first)
+{
+  rtx p, q, expr, other, result, use;
+  sbitmap visited = NULL;
+  basic_block *work = NULL;
+  int depth = 0, inner;
+  if (!TARGET_166 || TARGET_EXTENDED || optimize < 2 || optimize_size
+      || !pdp10_pdp6_speed_active_v4 ())
+    return;
+  for (p = first; p; p = NEXT_INSN (p))
+    {
+      if (GET_CODE (p) == NOTE)
+        {
+          if (NOTE_LINE_NUMBER (p) == NOTE_INSN_LOOP_BEG)
+            ++depth;
+          else if (NOTE_LINE_NUMBER (p) == NOTE_INSN_LOOP_END)
+            --depth;
+          continue;
+        }
+      if (depth < 1 || !(expr = pdp10_affine_product_note (p)))
+        continue;
+      result = SET_DEST (PATTERN (p));
+      inner = depth;
+      use = NULL_RTX;
+      for (q = NEXT_INSN (p); q; q = NEXT_INSN (q))
+        {
+          if (GET_CODE (q) == NOTE)
+            {
+              if (NOTE_LINE_NUMBER (q) == NOTE_INSN_LOOP_BEG)
+                ++inner;
+              else if (NOTE_LINE_NUMBER (q) == NOTE_INSN_LOOP_END
+                       && --inner < depth)
+                break;
+              continue;
+            }
+          if (inner <= depth || !(other = pdp10_affine_product_note (q))
+              || !rtx_equal_p (expr, other)
+              || rtx_equal_p (result, SET_DEST (PATTERN (q))))
+            continue;
+          /* Multiple inner occurrences already offer strength reduction
+             a shared calculation.  Avoid changing the recurrence and
+             extending the outer value across these uses. */
+          if (use)
+            {
+              use = NULL_RTX;
+              break;
+            }
+          use = q;
+        }
+      if (!use)
+        continue;
+      if (!visited)
+        {
+          visited = sbitmap_alloc (n_basic_blocks);
+          work = (basic_block *) xmalloc (n_basic_blocks * sizeof (*work));
+        }
+      if (pdp10_affine_available (p, use, XEXP (expr, 0), result,
+                                  visited, work)
+          && validate_change (use, &SET_SRC (PATTERN (use)), result, 0)
+          && gcse_file)
+        fprintf (gcse_file, "Reuse nested affine product %d at %d\n",
+                 INSN_UID (p), INSN_UID (use));
+    }
+  if (visited)
+    {
+      sbitmap_free (visited);
+      free (work);
+    }
+}
+
+/* A scalar byte-store region has no loaded data competing with the
+   address carrier.  Inspect the actual RTL, not source types. */
+static int
+pdp10_has_memory_reference (rtx *x, void *data ATTRIBUTE_UNUSED)
+{
+  return *x && GET_CODE (*x) == MEM;
+}
+
+int
+pdp10_byte_store_region (rtx first, rtx last)
+{
+  rtx p, set;
+  int stores = 0, selectors = 0;
+  for (p = first; p && p != last; p = NEXT_INSN (p))
+    {
+      if (GET_CODE (p) == CALL_INSN
+          || (GET_CODE (p) == NOTE
+              && NOTE_LINE_NUMBER (p) == NOTE_INSN_LOOP_BEG))
+        return 0;
+      if (!INSN_P (p))
+        continue;
+      if (GET_CODE (p) == INSN
+          && (recog_memoized (p) == CODE_FOR_pdp10_symbolic_native9_v1744
+              || recog_memoized (p) == CODE_FOR_pdp10_symbolic_native9_v1622))
+        ++selectors;
+      set = single_set (p);
+      if (set && GET_CODE (PATTERN (p)) == SET
+          && GET_CODE (SET_DEST (set)) == MEM
+          && GET_MODE (SET_DEST (set)) == QImode
+          && !for_each_rtx (&XEXP (SET_DEST (set), 0),
+                            pdp10_has_memory_reference, NULL)
+          && !for_each_rtx (&SET_SRC (set), pdp10_has_memory_reference, NULL))
+        ++stores;
+      else if (for_each_rtx (&PATTERN (p), pdp10_has_memory_reference, NULL))
+        return 0;
+    }
+  return stores > 1 && selectors > 0;
+}
+
+/* Recover the input of a destructive native9 selector from its private
+   index copy.  The caller confines the search to one basic block. */
+static rtx
+pdp10_native9_copy_source (rtx insn, rtx head, rtx *copy)
+{
+  rtx set, index, prev, move;
+  if (GET_CODE (insn) != INSN
+      || recog_memoized (insn) != CODE_FOR_pdp10_symbolic_native9_v1744)
+    return NULL_RTX;
+  set = single_set (insn);
+  if (!set)
+    return NULL_RTX;
+  index = XVECEXP (SET_SRC (set), 0, 0);
+  prev = PREV_INSN (insn);
+  while (prev && prev != head && GET_CODE (prev) == NOTE)
+    prev = PREV_INSN (prev);
+  if (!prev || prev == head || GET_CODE (prev) != INSN
+      || !(move = single_set (prev))
+      || GET_CODE (PATTERN (prev)) != SET
+      || !rtx_equal_p (SET_DEST (move), index)
+      || !REG_P (SET_SRC (move)) || !REG_P (index)
+      || REGNO (index) < FIRST_PSEUDO_REGISTER
+      || REGNO (SET_SRC (move)) < FIRST_PSEUDO_REGISTER
+      || rtx_equal_p (index, SET_SRC (move)))
+    return NULL_RTX;
+  *copy = prev;
+  return SET_SRC (move);
+}
+
+/* The destructive selector computes a pure pointer from the original
+   index and two immutable symbolic operands.  Reuse an available
+   earlier result instead of reconstructing it.  Keep the original
+   destructive expansion for single uses and leave the dead private
+   copy to ordinary dead-code elimination.  Never cross a call or a
+   control-flow boundary, or reuse a modified index or result. */
+static void
+pdp10_reuse_native9_pointer (void)
+{
+  int i;
+  if (!TARGET_166 || TARGET_EXTENDED || optimize < 2 || optimize_size
+      || !pdp10_pdp6_speed_active_v4 ())
+    return;
+  for (i = 0; i < n_basic_blocks; ++i)
+    {
+      basic_block bb = BASIC_BLOCK (i);
+      rtx insn, last = NEXT_INSN (bb->end);
+      edge e;
+      for (e = bb->succ; e && e->dest != bb; e = e->succ_next)
+        ;
+      if (!e || !pdp10_byte_store_region (bb->head, last))
+        continue;
+      for (insn = bb->head; insn != last; insn = NEXT_INSN (insn))
+        {
+          rtx copy, source, prev, oldcopy, oldsource, set, oldset;
+          rtx result, expr, oldexpr;
+          int distance = 0;
+          if (GET_CODE (insn) != INSN || REG_NOTES (insn)
+              || !(source = pdp10_native9_copy_source (insn, bb->head, &copy))
+              || copy == bb->head)
+            continue;
+          set = single_set (insn);
+          expr = SET_SRC (set);
+          for (prev = PREV_INSN (copy); prev && prev != bb->head;
+               prev = PREV_INSN (prev))
+            {
+              if (GET_CODE (prev) == CALL_INSN
+                  || GET_CODE (prev) == JUMP_INSN
+                  || GET_CODE (prev) == CODE_LABEL
+                  || GET_CODE (prev) == BARRIER || ++distance > 40)
+                break;
+              if (INSN_P (prev) && reg_set_p (source, prev))
+                break;
+              oldsource = pdp10_native9_copy_source (prev, bb->head, &oldcopy);
+              if (!oldsource || oldcopy == bb->head
+                  || !rtx_equal_p (source, oldsource))
+                continue;
+              oldset = single_set (prev);
+              oldexpr = SET_SRC (oldset);
+              result = SET_DEST (oldset);
+              if (!REG_P (result) || REGNO (result) < FIRST_PSEUDO_REGISTER
+                  || !rtx_equal_p (XVECEXP (expr, 0, 1),
+                                   XVECEXP (oldexpr, 0, 1))
+                  || !rtx_equal_p (XVECEXP (expr, 0, 2),
+                                   XVECEXP (oldexpr, 0, 2))
+                  || reg_set_between_p (source, oldcopy, copy)
+                  || reg_set_between_p (result, prev, insn))
+                continue;
+              if (validate_change (insn, &PATTERN (insn),
+                                   gen_rtx_SET (VOIDmode, SET_DEST (set),
+                                                result), 0))
+                break;
+            }
+        }
+    }
+}
+
+/* A read-only check block can use a pointer computed by its unique
+   fallthrough predecessor.  Do not extend the optimization across
+   calls, stores, volatile accesses or unrelated memory operands. */
+static int
+pdp10_byte_read_check (basic_block bb)
+{
+  rtx p, set, mem;
+  int loads = 0;
+  if (!any_condjump_p (bb->end) || !bb->succ || !bb->succ->succ_next
+      || bb->succ->succ_next->succ_next) return 0;
+  for (p = bb->head; ; p = NEXT_INSN (p))
+    {
+      if (GET_CODE (p) == CALL_INSN) return 0;
+      if (INSN_P (p)
+          && for_each_rtx (&PATTERN (p), pdp10_has_memory_reference, NULL))
+        {
+          set = single_set (p);
+          if (!set || GET_CODE (PATTERN (p)) != SET
+              || !REG_P (SET_DEST (set))) return 0;
+          mem = SET_SRC (set);
+          if (GET_CODE (mem) != MEM || GET_MODE (mem) != QImode
+              || MEM_VOLATILE_P (mem) || !REG_P (XEXP (mem, 0))) return 0;
+          ++loads;
+        }
+      if (p == bb->end) break;
+    }
+  return loads == 1;
+}
+
+/* The original index and the previously computed pure pointer must
+   remain unchanged along the only incoming path.  A common failure
+   edge bounds the lifetime extension to a short straight check chain.
+   Reuse the existing destructive-selector recognition and DCE. */
+static void
+pdp10_reuse_read_selector (void)
+{
+  int i;
+  if (!TARGET_166 || TARGET_EXTENDED || optimize < 2 || optimize_size
+      || !pdp10_pdp6_speed_active_v4 ()) return;
+  for (i = 0; i < n_basic_blocks; ++i)
+    {
+      basic_block bb = BASIC_BLOCK (i), cur, pred, failure;
+      rtx insn, copy, source, prev, oldcopy, oldsource, set, oldset;
+      rtx expr, oldexpr, result;
+      edge e, f;
+      int depth, distance;
+      if (!pdp10_byte_read_check (bb)) continue;
+      for (insn = bb->head; ; insn = NEXT_INSN (insn))
+        {
+          if (GET_CODE (insn) == INSN && !REG_NOTES (insn)
+              && (source = pdp10_native9_copy_source (insn, bb->head, &copy)))
+            {
+              set = single_set (insn); expr = SET_SRC (set);
+              cur = bb; distance = 0; failure = NULL;
+              for (depth = 0; depth < 2; ++depth)
+                {
+                  e = cur->pred;
+                  if (!e || e->pred_next || !(e->flags & EDGE_FALLTHRU)
+                      || (e->flags & EDGE_COMPLEX)) break;
+                  pred = e->src;
+                  if (pred == ENTRY_BLOCK_PTR || pred->index + 1 != cur->index
+                      || !pdp10_byte_read_check (pred)) break;
+                  f = pred->succ == e ? pred->succ->succ_next : pred->succ;
+                  if (!f || f == e || (f->flags & EDGE_COMPLEX)) break;
+                  if (failure && f->dest != failure) break;
+                  failure = f->dest;
+                  for (f = cur->succ; f && f->dest != failure; f = f->succ_next)
+                    ;
+                  if (!f || (f->flags & EDGE_COMPLEX)) break;
+                  for (prev = pred->end; prev != pred->head; prev = PREV_INSN (prev))
+                    {
+                      if (++distance > 64 || (INSN_P (prev) && reg_set_p (source, prev)))
+                        goto next;
+                      oldsource = pdp10_native9_copy_source (prev, pred->head, &oldcopy);
+                      if (!oldsource || !rtx_equal_p (source, oldsource)) continue;
+                      oldset = single_set (prev); oldexpr = SET_SRC (oldset);
+                      result = SET_DEST (oldset);
+                      if (!REG_P (result) || REGNO (result) < FIRST_PSEUDO_REGISTER
+                          || !rtx_equal_p (XVECEXP (expr, 0, 1), XVECEXP (oldexpr, 0, 1))
+                          || !rtx_equal_p (XVECEXP (expr, 0, 2), XVECEXP (oldexpr, 0, 2))
+                          || reg_set_between_p (source, oldcopy, copy)
+                          || reg_set_between_p (result, prev, insn)) continue;
+                      if (validate_change (insn, &PATTERN (insn),
+                            gen_rtx_SET (VOIDmode, SET_DEST (set), result), 0))
+                        goto next;
+                    }
+                  cur = pred;
+                }
+            }
+        next:
+          if (insn == bb->end) break;
+        }
+    }
+}
+
 int
 gcse_main (f, file)
      rtx f;
@@ -875,6 +1315,10 @@ gcse_main (f, file)
     }
 
   pdp10_complete_product_v2255 (f);
+  pdp10_small_residual_product (f);
+  pdp10_reuse_nested_affine (f);
+  pdp10_reuse_native9_pointer ();
+  pdp10_reuse_read_selector ();
 
   /* See what modes support reg/reg copy operations.  */
   if (! can_copy_init_p)
@@ -5269,6 +5713,76 @@ pre_size_profitable_v1854 (struct expr *expr, const int *first_call,
   return deletes > 1 || joined;
 }
 
+/* Keep a single direct reload when PRE would carry its value across
+   a call.  Both the original and the replacement occupy one word;
+   a longer pseudo lifetime can require another saved accumulator.
+   Use the existing PRE availability map and original instruction
+   intervals.  Restrict to one reaching computation and one deletion,
+   with no edge insertion.  This is a profitability filter only. */
+static int
+pdp10_pre_call_load (struct expr *expr)
+{
+  struct occr *o, *use = NULL;
+  basic_block bb, pred;
+  int index = expr->bitmap_index, calls, budget = 8;
+  rtx x = expr->expr;
+  if (GET_CODE (x) != MEM || GET_MODE (x) != SImode
+      || MEM_VOLATILE_P (x) || GET_CODE (XEXP (x, 0)) != SYMBOL_REF)
+    return 0;
+  for (o = expr->antic_occr; o; o = o->next)
+    if (TEST_BIT (pre_delete_map[BLOCK_FOR_INSN (o->insn)->index], index))
+      {
+        if (use) return 0;
+        use = o;
+      }
+  if (!use) return 0;
+  bb = BLOCK_FOR_INSN (use->insn);
+  calls = pre_size_calls_v1887 (INSN_CUID (bb->head),
+                               INSN_CUID (use->insn) - 1);
+  while (budget-- > 0 && bb->pred && !bb->pred->pred_next
+         && !(bb->pred->flags & EDGE_COMPLEX))
+    {
+      pred = bb->pred->src;
+      if (pred == ENTRY_BLOCK_PTR || pred->index >= bb->index)
+        return 0;
+      bb = pred;
+      if (TEST_BIT (comp[bb->index], index))
+        {
+          for (o = expr->avail_occr; o; o = o->next)
+            if (BLOCK_FOR_INSN (o->insn) == bb)
+              return calls + pre_size_calls_v1887 (INSN_CUID (o->insn) + 1,
+                                                    INSN_CUID (bb->end)) != 0;
+          return 0;
+        }
+      if (!TEST_BIT (transp[bb->index], index)) return 0;
+      calls += pre_size_calls_v1887 (INSN_CUID (bb->head), INSN_CUID (bb->end));
+    }
+  return 0;
+}
+
+static void
+pdp10_filter_call_loads (struct edge_list *edges)
+{
+  sbitmap inserted = sbitmap_alloc (n_exprs);
+  sbitmap excluded = sbitmap_alloc (n_exprs);
+  struct expr *expr;
+  unsigned int i;
+  int e, bb;
+  sbitmap_zero (inserted);
+  sbitmap_zero (excluded);
+  for (e = 0; e < NUM_EDGES (edges); ++e)
+    sbitmap_a_or_b (inserted, inserted, pre_insert_map[e]);
+  for (i = 0; i < expr_hash_table_size; ++i)
+    for (expr = expr_hash_table[i]; expr; expr = expr->next_same_hash)
+      if (!TEST_BIT (inserted, expr->bitmap_index)
+          && pdp10_pre_call_load (expr))
+        SET_BIT (excluded, expr->bitmap_index);
+  for (bb = 0; bb < n_basic_blocks; ++bb)
+    sbitmap_difference (pre_delete_map[bb], pre_delete_map[bb], excluded);
+  sbitmap_free (excluded);
+  sbitmap_free (inserted);
+}
+
 static void
 pre_size_filter_v1854 (struct edge_list *edges)
 {
@@ -5507,6 +6021,9 @@ pre_gcse ()
   else if (TARGET_166 && !TARGET_EXTENDED && optimize >= 2
            && flag_strength_reduce && flag_loop_optimize)
     pre_loop_step_filter_v2216 (edge_list);
+
+  if (TARGET_166 && !TARGET_EXTENDED && optimize >= 2 && !optimize_size)
+    pdp10_filter_call_loads (edge_list);
 
   changed = pre_delete ();
 

@@ -306,6 +306,177 @@ pdp10_shared_terminal_checks_v2058 (basic_block bb, basic_block join)
 }
 #endif
 
+#ifdef TARGET_SIZE_TERMINAL_CHAIN_V1486
+/* Preserve a forward check chain ending in a one-word Boolean result
+   assignment.  The last condition can skip this assignment directly
+   into the common return, avoiding a compensating branch.  Unlike the
+   generic guessed hot-edge layout, this uses the actual target length.
+   Do not change a layout selected using measured probabilities. */
+static int
+pdp10_terminal_result_chain (basic_block bb, basic_block join)
+{
+  basic_block cur, ret;
+  edge e, fall, taken;
+  rtx p, set, real = NULL_RTX;
+  int first = bb->index, preds = 0, probability = -1;
+
+  if (join == EXIT_BLOCK_PTR || join->index <= bb->index + 1
+      || RBI (join)->visited || !join->succ || join->succ->succ_next
+      || !(join->succ->flags & EDGE_FALLTHRU)
+      || (join->succ->flags & EDGE_COMPLEX))
+    return 0;
+  ret = join->succ->dest;
+  if (ret == EXIT_BLOCK_PTR || ret->index != join->index + 1
+      || RBI (ret)->visited || !returnjump_p (ret->end)
+      || !ret->succ || ret->succ->succ_next
+      || ret->succ->dest != EXIT_BLOCK_PTR)
+    return 0;
+  for (p = join->head; ; p = NEXT_INSN (p))
+    {
+      if (INSN_P (p))
+        {
+          if (GET_CODE (p) != INSN || real || recog_memoized (p) < 0
+              || insn_default_length (p) != 1)
+            return 0;
+          set = single_set (p);
+          if (!set || GET_CODE (PATTERN (p)) != SET
+              || !REG_P (SET_DEST (set))
+              || (SET_SRC (set) != const0_rtx && SET_SRC (set) != const1_rtx))
+            return 0;
+          real = p;
+        }
+      if (p == join->end)
+        break;
+    }
+  if (!real)
+    return 0;
+  for (e = join->pred; e; e = e->pred_next)
+    {
+      if ((e->flags & EDGE_COMPLEX) || e->src == ENTRY_BLOCK_PTR
+          || e->src->index >= join->index)
+        return 0;
+      /* Do not override a distinct branch estimate.  Only preserve
+         the chain when every edge to the result has the same weight. */
+      if (probability < 0)
+        probability = e->probability;
+      else if (e->probability != probability)
+        return 0;
+      if (e->src->index < first)
+        first = e->src->index;
+      ++preds;
+    }
+  if (preds < 3 || join->index - first != preds)
+    return 0;
+  for (cur = bb; cur != join; cur = fall->dest)
+    {
+      fall = taken = NULL;
+      if (!any_condjump_p (cur->end))
+        return 0;
+      for (e = cur->succ; e; e = e->succ_next)
+        {
+          if (e->flags & EDGE_COMPLEX)
+            return 0;
+          if (e->flags & EDGE_FALLTHRU)
+            {
+              if (fall) return 0;
+              fall = e;
+            }
+          else
+            {
+              if (taken) return 0;
+              taken = e;
+            }
+        }
+      if (!fall || !taken || fall->dest == EXIT_BLOCK_PTR
+          || fall->dest->index != cur->index + 1
+          || RBI (fall->dest)->visited
+          || taken->dest != (fall->dest == join ? ret : join))
+        return 0;
+    }
+  return 1;
+}
+#endif
+
+#ifdef TARGET_SIZE_TERMINAL_CHAIN_V1486
+/* Preserve the compact forward checks of a shared constant result
+   which jumps to a common epilogue.  Require a uniform chain of
+   guessed failure edges, ending in the adjacent result block. */
+static int
+pdp10_forward_error_chain (basic_block bb, basic_block join)
+{
+  basic_block cur, ret;
+  edge e, fall, taken;
+  rtx p, set;
+  int first = bb->index, preds = 0, real = 0, probability = -1;
+  if (join == EXIT_BLOCK_PTR || join->index <= bb->index
+      || RBI (join)->visited || !join->succ || join->succ->succ_next
+      || (join->succ->flags & (EDGE_FALLTHRU | EDGE_COMPLEX))
+      || !simplejump_p (join->end))
+    return 0;
+  ret = join->succ->dest;
+  if (ret == EXIT_BLOCK_PTR || ret->index <= join->index + 1
+      || !returnjump_p (ret->end) || !ret->succ
+      || ret->succ->succ_next || ret->succ->dest != EXIT_BLOCK_PTR)
+    return 0;
+  for (p = join->head; p != join->end; p = NEXT_INSN (p))
+    if (INSN_P (p))
+      {
+        if (++real != 1 || GET_CODE (p) != INSN
+            || recog_memoized (p) < 0 || insn_default_length (p) != 1
+            || !(set = single_set (p)) || GET_CODE (PATTERN (p)) != SET
+            || !REG_P (SET_DEST (set))
+            || GET_CODE (SET_SRC (set)) != CONST_INT
+            || INTVAL (SET_SRC (set)) <= 0)
+          return 0;
+      }
+  if (real != 1)
+    return 0;
+  for (e = join->pred; e; e = e->pred_next)
+    {
+      if ((e->flags & EDGE_COMPLEX) || e->src == ENTRY_BLOCK_PTR
+          || e->src->index >= join->index)
+        return 0;
+      if (probability < 0) probability = e->probability;
+      else if (e->probability != probability) return 0;
+      if (e->src->index < first) first = e->src->index;
+      ++preds;
+    }
+  if (preds < 3 || join->index - first != preds)
+    return 0;
+  /* Keep the established call-containing check layout.  Only the
+     first block may evaluate a call before the contiguous checks. */
+  for (cur = BASIC_BLOCK (first + 1); cur->index < join->index;
+       cur = BASIC_BLOCK (cur->index + 1))
+    for (p = cur->head; ; p = NEXT_INSN (p))
+      {
+        if (GET_CODE (p) == CALL_INSN)
+          return 0;
+        if (p == cur->end)
+          break;
+      }
+  for (cur = bb; cur != join; cur = fall->dest)
+    {
+      if (!any_condjump_p (cur->end)) return 0;
+      fall = taken = NULL;
+      for (e = cur->succ; e; e = e->succ_next)
+        {
+          if (e->flags & EDGE_COMPLEX) return 0;
+          if (e->flags & EDGE_FALLTHRU)
+            { if (fall) return 0; fall = e; }
+          else
+            { if (taken) return 0; taken = e; }
+        }
+      if (!fall || !taken || fall->dest == EXIT_BLOCK_PTR
+          || fall->dest->index != cur->index + 1
+          || RBI (fall->dest)->visited
+          || taken->dest != (fall->dest == join
+                              ? BASIC_BLOCK (join->index + 1) : join))
+        return 0;
+    }
+  return 1;
+}
+#endif
+
 /* A helper function for make_reorder_chain.
 
    We do not follow EH edges, or non-fallthru edges to noreturn blocks.
@@ -385,13 +556,24 @@ make_reorder_chain_1 (bb, prev)
           && TARGET_166 && !TARGET_EXTENDED
           && optimize >= 2 && !optimize_size && !flag_branch_probabilities
           && (pdp10_short_skip_chain_v1971 (bb, e_taken->dest)
-              || pdp10_shared_terminal_checks_v2058 (bb, e_taken->dest)))
+              || pdp10_shared_terminal_checks_v2058 (bb, e_taken->dest)
+              || pdp10_terminal_result_chain (bb, e_taken->dest)
+              || pdp10_forward_error_chain (bb, e_taken->dest)))
         {
           taken = 0;
           if (rtl_dump_file)
             fprintf (rtl_dump_file, "V1971: retain short skip chain at %d\n",
                      bb->index);
         }
+      /* The final comparison falls into the constant error result in
+         the original chain.  Follow its success edge instead so that
+         the suffix reaches the shared epilogue without a jump. */
+      if (!taken && e_taken && e_fall
+          && TARGET_166 && !TARGET_EXTENDED
+          && optimize >= 2 && !optimize_size && !flag_branch_probabilities
+          && e_fall->dest->index == bb->index + 1
+          && pdp10_forward_error_chain (bb, e_fall->dest))
+        taken = 1;
 #endif
       next = ((taken && e_taken) ? e_taken : e_fall)->dest;
     }

@@ -2051,6 +2051,109 @@ pdp10_size_frame_movable_v2219 (struct loop *loop, struct movable *m)
   return 0;
 }
 
+/* Retain cheap byte-store immediates next to their single use in a
+   scalar store loop.  Hoisting them all increases simultaneous AC
+   demand when a common address carrier is live across the stores. */
+extern int pdp10_byte_store_region (rtx, rtx);
+static int
+pdp10_local_byte_store_constant (struct loop *loop, struct movable *m)
+{
+  struct loop_regs *regs = LOOP_REGS (loop);
+  rtx use, set, dst;
+  if (!TARGET_166 || TARGET_EXTENDED || optimize < 2 || optimize_size
+      || LOOP_INFO (loop)->has_call
+      || m->global || m->partial || m->consec || m->dependencies
+      || m->forces || m->force || m->cond
+      || GET_CODE (m->set_src) != CONST_INT
+      || INTVAL (m->set_src) < -256 || INTVAL (m->set_src) > 511
+      || GET_MODE (m->set_dest) != SImode
+      || regs->array[m->regno].n_times_set != 1)
+    return 0;
+  use = regs->array[m->regno].single_usage;
+  if (!use || use == const0_rtx || !(set = single_set (use)))
+    return 0;
+  dst = SET_DEST (set);
+  if (REG_P (dst) && GET_MODE (dst) == QImode
+      && GET_CODE (SET_SRC (set)) == SUBREG
+      && rtx_equal_p (SUBREG_REG (SET_SRC (set)), m->set_dest)
+      && REGNO (dst) < (unsigned) regs->num)
+    {
+      use = regs->array[REGNO (dst)].single_usage;
+      if (!use || use == const0_rtx || !(set = single_set (use)))
+        return 0;
+    }
+  else
+    dst = m->set_dest;
+  return GET_CODE (SET_DEST (set)) == MEM
+    && GET_MODE (SET_DEST (set)) == QImode
+    && reg_mentioned_p (dst, SET_SRC (set))
+    && pdp10_byte_store_region (NEXT_INSN (loop->start), loop->end);
+}
+
+/* A one-word immediate used only by local constant-slice deposits
+   need not occupy a saved AC across calls.  Check actual uses, rather
+   than source declarations; leave the ordinary invariant proof intact. */
+static int
+pdp10_local_deposit_constant (struct loop *loop, struct movable *m,
+                             int conditional)
+{
+  rtx p, set, dst;
+  int uses = 0, called = 0, branch = 0;
+  if (m->global || m->partial || m->consec || m->dependencies
+      || m->forces || m->force || m->cond
+      || GET_CODE (m->set_src) != CONST_INT
+      || INTVAL (m->set_src) < -256 || INTVAL (m->set_src) > 511
+      || !REG_P (m->set_dest) || GET_MODE (m->set_dest) != SImode
+      || LOOP_REGS (loop)->array[m->regno].n_times_set != 1)
+    return 0;
+  for (p = NEXT_INSN (m->insn); p && p != loop->end; p = NEXT_INSN (p))
+    {
+      if (GET_CODE (p) == CALL_INSN)
+        called = 1;
+      if (!called && GET_CODE (p) == JUMP_INSN && any_condjump_p (p))
+        branch = 1;
+      if (!INSN_P (p) || !reg_mentioned_p (m->set_dest, PATTERN (p)))
+        continue;
+      if (called || GET_CODE (p) != INSN || !(set = single_set (p))
+          || GET_CODE (PATTERN (p)) != SET
+          || !rtx_equal_p (SET_SRC (set), m->set_dest))
+        return 0;
+      dst = SET_DEST (set);
+      if (GET_CODE (dst) != ZERO_EXTRACT
+          || GET_CODE (XEXP (dst, 0)) != MEM
+          || reg_mentioned_p (m->set_dest, dst))
+        return 0;
+      ++uses;
+    }
+  /* The static count of uses in alternative deposit arms overstates
+     the dynamic benefit of keeping the value across outer-loop calls.
+     Leave straight-line deposit groups to the original cost model. */
+  return conditional ? uses >= 4 && branch : uses >= 2;
+}
+
+/* Do not combine independent local deposit constants across a calling
+   outer loop merely because they have equal values.  Such hoisting
+   can trade a cheap MOVEI for a saved accumulator and a longer frame. */
+static int
+pdp10_keep_deposit_constants (struct loop *loop, struct loop_movables *movables,
+                             struct movable *m)
+{
+  struct movable *other;
+  int matched = 0;
+  if (!TARGET_166 || TARGET_EXTENDED || optimize < 2 || optimize_size
+      || !LOOP_INFO (loop)->has_call || !LOOP_INFO (loop)->has_volatile
+      || m->match || m->done || !pdp10_local_deposit_constant (loop, m, 1))
+    return 0;
+  for (other = movables->head; other; other = other->next)
+    if (other->match == m)
+      {
+        if (!pdp10_local_deposit_constant (loop, other, 0))
+          return 0;
+        matched = 1;
+      }
+  return matched;
+}
+
 static void
 move_movables (loop, movables, threshold, insn_count)
      struct loop *loop;
@@ -2074,6 +2177,11 @@ move_movables (loop, movables, threshold, insn_count)
   for (m = movables->head; m; m = m->next)
     {
       if (optimize_size && !pdp10_size_frame_movable_v2219 (loop, m))
+        continue;
+      if (pdp10_local_byte_store_constant (loop, m))
+        continue;
+      if (!already_moved[m->regno]
+          && pdp10_keep_deposit_constants (loop, movables, m))
         continue;
 
       /* Describe this movable insn.  */
