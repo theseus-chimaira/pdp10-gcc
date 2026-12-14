@@ -728,7 +728,7 @@ pdp10_complete_product_v2255 (rtx first)
           && NOTE_LINE_NUMBER (p) == NOTE_INSN_LOOP_BEG)
         ++loops;
     }
-  if ((optimize_size || generic) && (calls || loops))
+  if ((optimize_size && loops) || (generic && (calls || loops)))
     return;
   if (!calls && loops > 1)
     return;
@@ -1178,6 +1178,25 @@ pdp10_byte_read_check (basic_block bb)
   return loads == 1;
 }
 
+/* The nondestructive selector needs no private index copy.  The same
+   availability proof applies, provided its index is a pseudo. */
+static rtx
+pdp10_read_selector_source (rtx insn, rtx head, rtx *copy)
+{
+  rtx set, index;
+  if (optimize_size && GET_CODE (insn) == INSN
+      && recog_memoized (insn) == CODE_FOR_pdp10_symbolic_native9_v1622
+      && (set = single_set (insn)))
+    {
+      index = XVECEXP (SET_SRC (set), 0, 0);
+      if (!REG_P (index) || REGNO (index) < FIRST_PSEUDO_REGISTER)
+        return NULL_RTX;
+      *copy = insn;
+      return index;
+    }
+  return pdp10_native9_copy_source (insn, head, copy);
+}
+
 /* The original index and the previously computed pure pointer must
    remain unchanged along the only incoming path.  A common failure
    edge bounds the lifetime extension to a short straight check chain.
@@ -1186,8 +1205,8 @@ static void
 pdp10_reuse_read_selector (void)
 {
   int i;
-  if (!TARGET_166 || TARGET_EXTENDED || optimize < 2 || optimize_size
-      || !pdp10_pdp6_speed_active_v4 ()) return;
+  if (!TARGET_166 || TARGET_EXTENDED || optimize < 2
+      || (!optimize_size && !pdp10_pdp6_speed_active_v4 ())) return;
   for (i = 0; i < n_basic_blocks; ++i)
     {
       basic_block bb = BASIC_BLOCK (i), cur, pred, failure;
@@ -1199,7 +1218,7 @@ pdp10_reuse_read_selector (void)
       for (insn = bb->head; ; insn = NEXT_INSN (insn))
         {
           if (GET_CODE (insn) == INSN && !REG_NOTES (insn)
-              && (source = pdp10_native9_copy_source (insn, bb->head, &copy)))
+              && (source = pdp10_read_selector_source (insn, bb->head, &copy)))
             {
               set = single_set (insn); expr = SET_SRC (set);
               cur = bb; distance = 0; failure = NULL;
@@ -1222,11 +1241,12 @@ pdp10_reuse_read_selector (void)
                     {
                       if (++distance > 64 || (INSN_P (prev) && reg_set_p (source, prev)))
                         goto next;
-                      oldsource = pdp10_native9_copy_source (prev, pred->head, &oldcopy);
+                      oldsource = pdp10_read_selector_source (prev, pred->head, &oldcopy);
                       if (!oldsource || !rtx_equal_p (source, oldsource)) continue;
                       oldset = single_set (prev); oldexpr = SET_SRC (oldset);
                       result = SET_DEST (oldset);
-                      if (!REG_P (result) || REGNO (result) < FIRST_PSEUDO_REGISTER
+                      if (recog_memoized (prev) != recog_memoized (insn)
+                          || !REG_P (result) || REGNO (result) < FIRST_PSEUDO_REGISTER
                           || !rtx_equal_p (XVECEXP (expr, 0, 1), XVECEXP (oldexpr, 0, 1))
                           || !rtx_equal_p (XVECEXP (expr, 0, 2), XVECEXP (oldexpr, 0, 2))
                           || reg_set_between_p (source, oldcopy, copy)

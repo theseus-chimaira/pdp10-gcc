@@ -7958,6 +7958,22 @@ pdp10_machine_dependent_reorg (first)
           pdp10_fold_dead_index_copy (insn);
       }
 
+  /* These local reductions are also profitable for code size. */
+  if (TARGET_166 && !TARGET_EXTENDED && optimize_size)
+    for (insn = first; insn; insn = NEXT_INSN (insn))
+      {
+        pdp10_fold_shift_difference_v2141 (insn);
+        pdp10_unroll_even_byte_residual (insn);
+        if (!INSN_DELETED_P (insn))
+          pdp10_reuse_byte_successor (insn);
+        if (!INSN_DELETED_P (insn))
+          pdp10_fold_byte_return (first, insn);
+        if (!INSN_DELETED_P (insn))
+          pdp10_cancel_sign_extension (insn);
+        if (!INSN_DELETED_P (insn))
+          pdp10_fold_dead_index_copy (insn);
+      }
+
   for (insn = first; insn; insn = NEXT_INSN (insn))
     {
       /* We only care about INSNs, JUMP_INSNs, and CALL_INSNs.
