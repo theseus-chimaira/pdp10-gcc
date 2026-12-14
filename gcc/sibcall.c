@@ -559,6 +559,103 @@ replace_call_placeholder (insn, use)
   remove_insn (insn);
 }
 
+#ifdef __PDP10_H__
+/* CALL_PLACEHOLDER expansion reserves space for the ordinary call
+   alternative even if that alternative is discarded.  A function
+   with a single tail transfer can release that reservation before
+   virtual register instantiation.  Do not admit additional size
+   sibling calls unless this saving is actually available. */
+static int
+pdp10_unused_outgoing_area_eligible (void)
+{
+  return TARGET_166 && !TARGET_EXTENDED && optimize_size
+    && current_function_outgoing_args_size > 0
+    && !current_function_calls_alloca && !current_function_calls_setjmp
+    && !current_function_varargs && !current_function_stdarg
+    && !profile_flag && !profile_arc_flag && !flag_stack_check
+    && !flag_exceptions;
+}
+
+/* Check retained RTL, including implicit call operands and notes.
+   SKIP is the placeholder being evaluated, if any. */
+static int
+pdp10_no_outgoing_area_use (rtx insn, rtx skip)
+{
+  for (; insn; insn = NEXT_INSN (insn))
+    if (insn != skip && INSN_P (insn) && !INSN_DELETED_P (insn))
+      {
+        rtx pat = PATTERN (insn);
+        if (GET_CODE (insn) == CALL_INSN
+            && (!SIBLING_CALL_P (insn)
+                || reg_mentioned_p (virtual_outgoing_args_rtx,
+                                    CALL_INSN_FUNCTION_USAGE (insn))))
+          return 0;
+        if (reg_mentioned_p (virtual_outgoing_args_rtx, pat)
+            || reg_mentioned_p (virtual_outgoing_args_rtx, REG_NOTES (insn))
+            || reg_mentioned_p (stack_pointer_rtx, pat)
+            || GET_CODE (pat) == ASM_INPUT || asm_noperands (pat) >= 0)
+          return 0;
+      }
+  return 1;
+}
+
+static int
+pdp10_sibling_releases_outgoing_area (rtx placeholder)
+{
+  rtx insn;
+  if (!pdp10_unused_outgoing_area_eligible ()
+      || !pdp10_no_outgoing_area_use (get_insns (), placeholder)
+      || !pdp10_no_outgoing_area_use (XEXP (PATTERN (placeholder), 1), NULL_RTX))
+    return 0;
+  /* The normal alternative must actually use the area.  A zero-arg
+     tail transfer alone is not evidence of a frame-size saving. */
+  for (insn = XEXP (PATTERN (placeholder), 0); insn; insn = NEXT_INSN (insn))
+    if (INSN_P (insn) && !INSN_DELETED_P (insn)
+        && reg_mentioned_p (virtual_outgoing_args_rtx, PATTERN (insn)))
+      return 1;
+  return 0;
+}
+
+/* A retained sibling sequence consisting solely of a direct call
+   with no arguments cannot rewrite incoming argument slots.  Keep
+   their existing equivalences in this case.  Any setup instruction,
+   implicit argument use or other retained sibling sequence requires
+   the original conservative invalidation. */
+static int
+pdp10_sibling_preserves_arguments (rtx insn)
+{
+  rtx p, pat;
+  int calls = 0;
+  if (!TARGET_166 || TARGET_EXTENDED || optimize < 2 || optimize_size
+      || current_function_pretend_args_size != 0
+      || current_function_args_size <= 0) return 0;
+  for (p = XEXP (PATTERN (insn), 1); p; p = NEXT_INSN (p))
+    {
+      if (!INSN_P (p) || INSN_DELETED_P (p)) continue;
+      if (GET_CODE (p) != CALL_INSN || ++calls != 1) return 0;
+      pat = PATTERN (p);
+      if (!SIBLING_CALL_P (p) || GET_CODE (pat) != CALL
+          || GET_CODE (XEXP (pat, 0)) != MEM
+          || GET_CODE (XEXP (XEXP (pat, 0), 0)) != SYMBOL_REF
+          || XEXP (pat, 1) != const0_rtx
+          || CALL_INSN_FUNCTION_USAGE (p)) return 0;
+    }
+  return calls == 1;
+}
+
+static void
+pdp10_release_unused_outgoing_area (void)
+{
+  if (!pdp10_unused_outgoing_area_eligible ()
+      || !pdp10_no_outgoing_area_use (get_insns (), NULL_RTX))
+    return;
+  if (rtl_dump_file)
+    fprintf (rtl_dump_file, "Release unused outgoing area: %d units\n",
+             current_function_outgoing_args_size);
+  current_function_outgoing_args_size = 0;
+}
+#endif
+
 /* Given a (possibly empty) set of potential sibling or tail recursion call
    sites, determine if optimization is possible.
 
@@ -575,6 +672,9 @@ optimize_sibling_and_tail_recursive_calls ()
   basic_block alternate_exit = EXIT_BLOCK_PTR;
   bool no_sibcalls_this_function = false;
   int successful_sibling_call = 0;
+#ifdef __PDP10_H__
+  int sibling_clobbers_arguments = 0;
+#endif
   int replaced_call_placeholder = 0;
   edge e;
 
@@ -715,8 +815,20 @@ optimize_sibling_and_tail_recursive_calls ()
 	  /* Select a set of insns to implement the call and emit them.
 	     Tail recursion is the most efficient, so select it over
 	     a tail/sibling call.  */
-	  if (sibcall)
-	    successful_sibling_call = 1;
+	#ifdef __PDP10_H__
+          if (sibcall && optimize_size && current_function_args_size > 0
+              && TARGET_166 && !TARGET_EXTENDED
+              && !pdp10_sibling_releases_outgoing_area (insn))
+            sibcall = 0;
+#endif
+  if (sibcall)
+            {
+              successful_sibling_call = 1;
+#ifdef __PDP10_H__
+              if (!pdp10_sibling_preserves_arguments (insn))
+                sibling_clobbers_arguments = 1;
+#endif
+            }
 
 	  replaced_call_placeholder = 1;
 	  replace_call_placeholder (insn, 
@@ -743,7 +855,10 @@ optimize_sibling_and_tail_recursive_calls ()
 	 This is (slight) overkill.  We could keep track of the highest
 	 argument we clobber and be more selective in removing notes, but it
 	 does not seem to be worth the effort.  */
-      purge_reg_equiv_notes ();
+#ifdef __PDP10_H__
+      if (sibling_clobbers_arguments)
+#endif
+        purge_reg_equiv_notes ();
 
       /* A sibling call sequence also may invalidate RTX_UNCHANGING_P
 	 flag of some incoming arguments MEM RTLs, because it can write into
@@ -751,11 +866,14 @@ optimize_sibling_and_tail_recursive_calls ()
 	 
 	 This is (slight) overkill, we could keep track of which arguments
 	 we actually write into.  */
-      for (insn = get_insns (); insn; insn = NEXT_INSN (insn))
-	{
-	  if (INSN_P (insn))
-	    purge_mem_unchanging_flag (PATTERN (insn));
-	}
+#ifdef __PDP10_H__
+      if (sibling_clobbers_arguments)
+#endif
+        for (insn = get_insns (); insn; insn = NEXT_INSN (insn))
+          {
+            if (INSN_P (insn))
+              purge_mem_unchanging_flag (PATTERN (insn));
+          }
 
       /* Similarly, invalidate RTX_UNCHANGING_P for any incoming
 	 arguments passed in registers. */
@@ -767,6 +885,11 @@ optimize_sibling_and_tail_recursive_calls ()
 	    RTX_UNCHANGING_P (DECL_RTL (arg)) = false;
 	}
     }
+
+#ifdef __PDP10_H__
+  if (successful_sibling_call)
+    pdp10_release_unused_outgoing_area ();
+#endif
 
   /* There may have been NOTE_INSN_BLOCK_{BEGIN,END} notes in the 
      CALL_PLACEHOLDER alternatives that we didn't emit.  Rebuild the
