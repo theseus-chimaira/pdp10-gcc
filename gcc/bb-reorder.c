@@ -1055,6 +1055,217 @@ pdp10_sink_shared_return_constant (void)
 }
 #endif
 
+#ifdef TARGET_SIZE_TERMINAL_CHAIN_V1486
+/* Put a shared one-word error result after the common return if it
+   interrupts the success edge into a loop latch.  The latch then
+   falls through instead of requiring a taken comparison branch.
+   Use CFG layout to invert the comparison and preserve all edges. */
+static int
+pdp10_size_loop_error_layout (void)
+{
+  basic_block bb, error, latch, ret;
+  edge f, t, e;
+  rtx c, p, set;
+  int i, j, n = n_basic_blocks, preds, words;
+  if (!TARGET_166 || TARGET_EXTENDED || !optimize_size
+      || flag_branch_probabilities || n < 6)
+    return 0;
+  ret = BASIC_BLOCK (n - 1);
+  if (!returnjump_p (ret->end) || !ret->succ || ret->succ->succ_next
+      || ret->succ->dest != EXIT_BLOCK_PTR)
+    return 0;
+  for (i = 0; i < n; ++i)
+    for (e = BASIC_BLOCK (i)->succ; e; e = e->succ_next)
+      if (e->flags & EDGE_COMPLEX) return 0;
+  for (i = 1; i < n - 3; ++i)
+    {
+      bb = BASIC_BLOCK (i);
+      c = pdp10_layout_comparison (bb, &f, &t);
+      if (!c || (GET_CODE (c) != EQ && GET_CODE (c) != NE)
+          || !REG_P (XEXP (c, 0))
+          || GET_CODE (XEXP (c, 1)) != CONST_INT
+          || INTVAL (XEXP (c, 1)) == 0
+          || t->probability <= f->probability)
+        continue;
+      error = f->dest; latch = t->dest;
+      if (error != BASIC_BLOCK (i + 1)
+          || latch != BASIC_BLOCK (i + 2)
+          || !error->succ || error->succ->succ_next
+          || error->succ->dest != ret
+          || !simplejump_p (error->end) || !onlyjump_p (error->end)
+          || !latch->pred || latch->pred->pred_next
+          || latch->pred->src != bb
+          || !any_condjump_p (latch->end))
+        continue;
+      /* The success block is the loop latch, with a back edge and
+         ordinary fallthrough.  It must not be a second error arm. */
+      preds = 0;
+      for (e = latch->succ; e; e = e->succ_next)
+        if (e->dest != EXIT_BLOCK_PTR
+            && e->dest->index < i && !(e->flags & EDGE_FALLTHRU))
+          ++preds;
+      if (preds != 1) continue;
+      words = 0;
+      for (p = error->head; p != error->end; p = NEXT_INSN (p))
+        if (INSN_P (p))
+          {
+            if (GET_CODE (p) != INSN || RTX_FRAME_RELATED_P (p)
+                || GET_CODE (PATTERN (p)) != SET
+                || recog_memoized (p) < 0 || insn_default_length (p) != 1)
+              { words = -1; break; }
+            set = PATTERN (p);
+            if (!REG_P (SET_DEST (set))
+                || GET_CODE (SET_SRC (set)) != CONST_INT)
+              { words = -1; break; }
+            ++words;
+          }
+      if (words != 1) continue;
+      preds = 0;
+      for (e = error->pred; e; e = e->pred_next)
+        {
+          if (e->src == ENTRY_BLOCK_PTR || e->src->index > i
+              || e->probability >= REG_BR_PROB_BASE / 2)
+            { preds = -1; break; }
+          ++preds;
+        }
+      if (preds < 3) continue;
+      cfg_layout_initialize ();
+      for (j = 0; j < n - 1; ++j)
+        RBI (BASIC_BLOCK (j))->next = BASIC_BLOCK (j + 1);
+      RBI (bb)->next = latch;
+      RBI (ret)->next = error;
+      RBI (error)->next = NULL;
+      if (rtl_dump_file)
+        fprintf (rtl_dump_file, "Size loop error layout: %d\n", i);
+      cfg_layout_finalize ();
+      return 1;
+    }
+  return 0;
+}
+#endif
+
+#ifdef TARGET_SIZE_TERMINAL_CHAIN_V1486
+/* A one-word halfword immediate need not be held in a separate AC
+   when a short conditional region only copies it into other ACs.
+   Substitute the constant in both copies and remove its definition.
+   Use the existing postreload CFG liveness and recognizer. */
+static void
+pdp10_size_halfword_copies (void)
+{
+  basic_block bb, arm, join;
+  edge f, t, e;
+  rtx p, q, set, reg, value, note, copies[2], sets[2];
+  int i, part, count, ok, k, live = 0;
+  if (!TARGET_166 || TARGET_EXTENDED || !optimize_size)
+    return;
+  for (i = 0; i < n_basic_blocks - 2; ++i)
+    {
+      bb = BASIC_BLOCK (i);
+      if (!any_condjump_p (bb->end) || !onlyjump_p (bb->end))
+        continue;
+      f = t = NULL;
+      for (e = bb->succ; e; e = e->succ_next)
+        {
+          if (e->flags & EDGE_COMPLEX) break;
+          if (e->flags & EDGE_FALLTHRU)
+            { if (f) break; f = e; }
+          else
+            { if (t) break; t = e; }
+        }
+      if (e || !f || !t) continue;
+      arm = f->dest; join = t->dest;
+      if (arm != BASIC_BLOCK (i + 1) || join != BASIC_BLOCK (i + 2)
+          || !arm->pred || arm->pred != f || arm->pred->pred_next
+          || !(e = arm->succ) || e->succ_next || e->dest != join
+          || !(e->flags & EDGE_FALLTHRU) || (e->flags & EDGE_COMPLEX))
+        continue;
+      for (p = bb->head; p != bb->end; p = NEXT_INSN (p))
+        {
+          if (GET_CODE (p) != INSN || RTX_FRAME_RELATED_P (p)
+              || GET_CODE (PATTERN (p)) != SET)
+            continue;
+          set = PATTERN (p); reg = SET_DEST (set); value = SET_SRC (set);
+          if (!REG_P (reg) || GET_MODE (reg) != SImode
+              || REGNO (reg) >= FIRST_PSEUDO_REGISTER
+              || fixed_regs[REGNO (reg)] || global_regs[REGNO (reg)]
+              || GET_CODE (value) != CONST_INT || INTVAL (value) == 0
+              || !CONST_OK_FOR_LETTER_P (INTVAL (value), 'L')
+              || recog_memoized (p) < 0 || insn_default_length (p) != 1)
+            continue;
+          for (note = REG_NOTES (p); note; note = XEXP (note, 1))
+            if ((REG_NOTE_KIND (note) != REG_EQUAL
+                 && REG_NOTE_KIND (note) != REG_EQUIV)
+                || !rtx_equal_p (XEXP (note, 0), value))
+              break;
+          if (note) continue;
+          if (!live)
+            {
+              update_life_info (NULL, UPDATE_LIFE_GLOBAL, 0);
+              live = 1;
+            }
+          if (REGNO_REG_SET_P (join->global_live_at_start, REGNO (reg)))
+            continue;
+          count = 0; ok = 1;
+          for (part = 0; part < 2 && ok; ++part)
+            {
+              rtx end = part ? arm->end : bb->end;
+              for (q = part ? arm->head : NEXT_INSN (p); q; q = NEXT_INSN (q))
+                {
+                  if (INSN_P (q))
+                    {
+                      if (GET_CODE (q) == CALL_INSN
+                          || RTX_FRAME_RELATED_P (q))
+                        { ok = 0; break; }
+                      if (reg_overlap_mentioned_p (reg, PATTERN (q)))
+                        {
+                          if (count == 2 || GET_CODE (q) != INSN
+                              || GET_CODE (PATTERN (q)) != SET)
+                            { ok = 0; break; }
+                          set = PATTERN (q);
+                          if (!rtx_equal_p (SET_SRC (set), reg)
+                              || !REG_P (SET_DEST (set))
+                              || GET_MODE (SET_DEST (set)) != SImode
+                              || reg_overlap_mentioned_p (reg, SET_DEST (set))
+                              || recog_memoized (q) < 0
+                              || insn_default_length (q) != 1)
+                            { ok = 0; break; }
+                          copies[count] = q; sets[count++] = set;
+                        }
+                      for (note = REG_NOTES (q); note; note = XEXP (note, 1))
+                        if (reg_overlap_mentioned_p (reg, XEXP (note, 0))
+                            && (REG_NOTE_KIND (note) != REG_DEAD
+                                || count == 0 || copies[count-1] != q
+                                || !rtx_equal_p (XEXP (note, 0), reg)))
+                          { ok = 0; break; }
+                      if (!ok) break;
+                    }
+                  if (q == end) break;
+                }
+              /* Exactly one copy on the common path and one in the
+                 optional arm.  Neither path may leave the value live. */
+              if (count != part + 1 || q != end) ok = 0;
+            }
+          if (!ok) continue;
+          k = num_validated_changes ();
+          if (!validate_change (copies[0], &SET_SRC (sets[0]), value, 1)
+              || !validate_change (copies[1], &SET_SRC (sets[1]), value, 1))
+            {
+              cancel_changes (k);
+              continue;
+            }
+          if (!apply_change_group ()) continue;
+          if (rtl_dump_file)
+            fprintf (rtl_dump_file, "Size halfword copies: %d\n", INSN_UID (p));
+          delete_insn (p);
+          /* Liveness is stale until the region has been updated. */
+          update_life_info (NULL, UPDATE_LIFE_GLOBAL_RM_NOTES,
+                            PROP_DEATH_NOTES | PROP_LOG_LINKS);
+          break;
+        }
+    }
+}
+#endif
+
 /* Rotate the terminal fallthrough/return chain immediately after an
    earlier unconditional jump to that chain.  All existing fallthrough
    edges remain adjacent: the chain's old predecessor has no fallthrough,
@@ -1072,8 +1283,13 @@ reorder_terminal_chain_for_size_v1486 (void)
   if (n < 4 || (*targetm.cannot_modify_jumps_p) ())
     return 0;
 #ifdef TARGET_SIZE_TERMINAL_CHAIN_V1486
-  if (pdp10_sink_shared_return_constant ())
-    return 1;
+  {
+    int shared;
+    pdp10_size_halfword_copies ();
+    shared = pdp10_sink_shared_return_constant ();
+    if (pdp10_size_loop_error_layout () || shared)
+      return 1;
+  }
 #endif
   ret = BASIC_BLOCK (n - 1);
   tail = BASIC_BLOCK (n - 2);

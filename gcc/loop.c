@@ -262,6 +262,16 @@ static int regs_match_p PARAMS ((rtx, rtx, struct loop_movables *));
 static int rtx_equal_for_loop_p PARAMS ((rtx, rtx, struct loop_movables *,
 					 struct loop_regs *));
 static void add_label_notes PARAMS ((rtx, rtx));
+static int pdp10_size_blt_movable PARAMS ((struct loop *, struct movable *));
+static int
+pdp10_has_size_blt_movable (struct loop *loop, struct loop_movables *movables)
+{
+  struct movable *m;
+  for (m = movables->head; m; m = m->next)
+    if (!m->done && pdp10_size_blt_movable (loop, m))
+      return 1;
+  return 0;
+}
 static void move_movables PARAMS ((struct loop *loop, struct loop_movables *,
 				   int, int));
 static void loop_movables_add PARAMS((struct loop_movables *,
@@ -555,6 +565,94 @@ pdp10_loop_affine_product_v2153 (rtx first)
 }
 #endif
 
+/* Return the stack register of a fixed symbolic BLT setup.  This
+   describes the address calculation, not the destructive transfer. */
+static rtx
+pdp10_blt_stack_register (rtx x)
+{
+  rtx dst, reg;
+  if (GET_CODE (x) != UNSPEC || XINT (x, 1) != UNSPEC_BLT_SETUP
+      || XVECLEN (x, 0) != 2 || GET_CODE (XVECEXP (x, 0, 0)) != SYMBOL_REF)
+    return NULL_RTX;
+  dst = XVECEXP (x, 0, 1);
+  if (GET_CODE (dst) != PLUS || GET_CODE (XEXP (dst, 1)) != CONST_INT)
+    return NULL_RTX;
+  reg = XEXP (dst, 0);
+  return REG_P (reg) && REGNO (reg) == STACK_POINTER_REGNUM
+    ? reg : NULL_RTX;
+}
+
+/* The transfer destroys its control AC; the remaining RTL describes
+   the end address and the memory effects. */
+static int
+pdp10_blt_clobbers_control (rtx insn, rtx reg)
+{
+  rtx pat, x, clobber;
+  if (!insn || GET_CODE (insn) != INSN
+      || GET_CODE (PATTERN (insn)) != PARALLEL)
+    return 0;
+  pat = PATTERN (insn);
+  if (XVECLEN (pat, 0) != 4) return 0;
+  x = XVECEXP (pat, 0, 0); clobber = XVECEXP (pat, 0, 1);
+  return GET_CODE (x) == UNSPEC_VOLATILE && XINT (x, 1) == VUNSPEC_BLT
+    && XVECLEN (x, 0) == 1 && rtx_equal_p (XVECEXP (x, 0, 0), reg)
+    && GET_CODE (clobber) == CLOBBER
+    && rtx_equal_p (XEXP (clobber, 0), reg);
+}
+
+/* CSE has saved a BLT control word in a separate pseudo for reuse.
+   Define that non-destructive pseudo first, then copy to the AC
+   consumed by the first BLT.  Ordinary loop analysis can now consider
+   the invariant definition without changing either transfer. */
+static void
+pdp10_blt_carrier (rtx first)
+{
+  rtx p, q, b, set, copy, x, a, dst;
+  int k, depth = 0;
+  if (!TARGET_166 || TARGET_EXTENDED || !optimize_size) return;
+  for (p = first; p; p = NEXT_INSN (p))
+    {
+      if (GET_CODE (p) == NOTE)
+        {
+          if (NOTE_LINE_NUMBER (p) == NOTE_INSN_LOOP_BEG) ++depth;
+          else if (NOTE_LINE_NUMBER (p) == NOTE_INSN_LOOP_END) --depth;
+          continue;
+        }
+      if (depth != 1 || GET_CODE (p) != INSN || GET_CODE (PATTERN (p)) != SET)
+        continue;
+      set = PATTERN (p); x = SET_SRC (set); a = SET_DEST (set);
+      if (!REG_P (a) || GET_MODE (a) != SImode
+          || REGNO (a) < FIRST_PSEUDO_REGISTER || REG_NOTES (p)
+          || !pdp10_blt_stack_register (x))
+        continue;
+      q = next_nonnote_insn (p);
+      if (!q || GET_CODE (q) != INSN || GET_CODE (PATTERN (q)) != SET
+          || REG_NOTES (q))
+        continue;
+      copy = PATTERN (q); dst = SET_DEST (copy);
+      if (!REG_P (dst) || GET_MODE (dst) != SImode
+          || REGNO (dst) < FIRST_PSEUDO_REGISTER
+          || rtx_equal_p (a, dst) || !rtx_equal_p (SET_SRC (copy), a))
+        continue;
+      b = next_nonnote_insn (q);
+      if (!pdp10_blt_clobbers_control (b, a)) continue;
+      k = num_validated_changes ();
+      if (!validate_change (p, &SET_DEST (set), dst, 1)
+          || !validate_change (q, &PATTERN (q),
+                               gen_rtx_SET (VOIDmode, a, dst), 1))
+        {
+          cancel_changes (k);
+          continue;
+        }
+      if (apply_change_group ())
+        {
+          LOG_LINKS (p) = LOG_LINKS (q) = LOG_LINKS (b) = NULL_RTX;
+          if (loop_dump_stream)
+            fprintf (loop_dump_stream, "BLT carrier %d\n", INSN_UID (p));
+        }
+    }
+}
+
 /* Entry point of this file.  Perform loop optimization
    on the current function.  F is the first insn of the function
    and DUMPFILE is a stream for output of a trace of actions taken
@@ -580,6 +678,7 @@ loop_optimize (f, dumpfile, flags)
 #ifdef TARGET_COMBINE_SINGLE_GIV_V1654
   pdp10_loop_affine_product_v2153 (f);
 #endif
+  pdp10_blt_carrier (f);
   max_reg_before_loop = max_reg_num ();
   loop_max_reg = max_reg_before_loop;
 
@@ -1326,7 +1425,8 @@ scan_loop (loop, flags)
 
   if (! optimize_size
       || (TARGET_166 && !TARGET_EXTENDED && flag_strength_reduce
-          && !loop_info->has_call))
+          && (!loop_info->has_call
+              || pdp10_has_size_blt_movable (loop, movables))))
     {
       move_movables (loop, movables, threshold, insn_count);
 
@@ -2051,6 +2151,50 @@ pdp10_size_frame_movable_v2219 (struct loop *loop, struct movable *m)
   return 0;
 }
 
+/* Move the complete invariant BLT setup only out of the loop that
+   owns its original transfer sequence.  Re-hoisting it across an outer
+   loop lengthens the saved carrier's lifetime and can cause spills.
+   Require two destructive copies, rather than a single-use setup. */
+static int
+pdp10_size_blt_movable (struct loop *loop, struct movable *m)
+{
+  rtx x = m->set_src, p, q, set;
+  int uses = 0;
+  /* A nested preheader would keep the carrier live through the
+     enclosing loop's remaining work.  Keep nested-loop allocation
+     unchanged; the existing loop map identifies the actual owner. */
+  if (!TARGET_166 || TARGET_EXTENDED || loop->outer
+      || INSN_UID (m->insn) >= max_uid_for_loop
+      || uid_loop[INSN_UID (m->insn)] != loop
+      || m->partial || m->consec || m->cond || m->dependencies
+      || m->global || m->forces || m->match || !REG_P (m->set_dest)
+      || GET_MODE (m->set_dest) != SImode
+      || LOOP_REGS (loop)->array[m->regno].moved_once
+      || !pdp10_blt_stack_register (x)
+      || loop_invariant_p (loop, x) != 1)
+    return 0;
+  p = next_nonnote_insn (m->insn);
+  if (!p || GET_CODE (p) != INSN || !(set = single_set (p))
+      || !rtx_equal_p (SET_SRC (set), m->set_dest)
+      || !pdp10_blt_clobbers_control (next_nonnote_insn (p), SET_DEST (set)))
+    return 0;
+  for (p = NEXT_INSN (m->insn); p && p != loop->end; p = NEXT_INSN (p))
+    {
+      if (!INSN_P (p)) continue;
+      set = single_set (p);
+      if (set && rtx_equal_p (SET_SRC (set), m->set_dest)
+          && REG_P (SET_DEST (set)))
+        {
+          q = next_nonnote_insn (p);
+          if (!pdp10_blt_clobbers_control (q, SET_DEST (set)))
+            return 0;
+          ++uses;
+        }
+      if (reg_set_p (m->set_dest, p)) break;
+    }
+  return uses >= 2;
+}
+
 /* Retain cheap byte-store immediates next to their single use in a
    scalar store loop.  Hoisting them all increases simultaneous AC
    demand when a common address carrier is live across the stores. */
@@ -2176,7 +2320,8 @@ move_movables (loop, movables, threshold, insn_count)
 
   for (m = movables->head; m; m = m->next)
     {
-      if (optimize_size && !pdp10_size_frame_movable_v2219 (loop, m))
+      if (optimize_size && !pdp10_size_frame_movable_v2219 (loop, m)
+          && !pdp10_size_blt_movable (loop, m))
         continue;
       if (pdp10_local_byte_store_constant (loop, m))
         continue;
@@ -3587,6 +3732,52 @@ note_set_pseudo_multiple_uses (x, y, data)
     regs->multiple_uses = 1;
 }
 
+/* AC17 auto-modifications need not carry REG_INC notes.  Reject
+   those and inline assembly before treating a stack address as stable. */
+static int
+pdp10_stack_adjustment (rtx *loc, void *data)
+{
+  rtx x = *loc, reg = (rtx) data;
+  if (!x) return 0;
+  switch (GET_CODE (x))
+    {
+    case PRE_INC: case POST_INC: case PRE_DEC: case POST_DEC:
+    case PRE_MODIFY: case POST_MODIFY:
+      return reg_overlap_mentioned_p (reg, XEXP (x, 0));
+    case ASM_INPUT: case ASM_OPERANDS:
+      return 1;
+    default:
+      return 0;
+    }
+}
+
+/* Ordinary PDP-10 calls restore AC17 and use a fixed outgoing
+   argument area.  BLT setup is pure address arithmetic.  Recognize
+   its invariant stack coordinate only when the loop cannot adjust
+   AC17, and leave the general call-clobber analysis unchanged. */
+static int
+pdp10_blt_stack_invariant (const struct loop *loop, rtx x)
+{
+  rtx p, reg;
+  if (!TARGET_166 || TARGET_EXTENDED || !optimize_size
+      || current_function_calls_alloca || current_function_calls_setjmp
+      || current_function_has_nonlocal_goto || current_function_has_nonlocal_label
+      || !(reg = pdp10_blt_stack_register (x)))
+    return 0;
+  for (p = NEXT_INSN (loop->start); p && p != loop->end; p = NEXT_INSN (p))
+    if (INSN_P (p))
+      {
+        if (reg_set_p (reg, PATTERN (p))
+            || FIND_REG_INC_NOTE (p, reg)
+            || for_each_rtx (&PATTERN (p), pdp10_stack_adjustment, reg))
+          return 0;
+        if (GET_CODE (p) == CALL_INSN
+            && (SIBLING_CALL_P (p) || find_reg_fusage (p, CLOBBER, reg)))
+          return 0;
+      }
+  return p == loop->end;
+}
+
 /* Return nonzero if the rtx X is invariant over the current loop.
 
    The value is 2 if we refer to something only conditionally invariant.
@@ -3610,6 +3801,8 @@ loop_invariant_p (loop, x)
   if (x == 0)
     return 1;
   code = GET_CODE (x);
+  if (code == UNSPEC && pdp10_blt_stack_invariant (loop, x))
+    return 1;
   switch (code)
     {
     case CONST_INT:
