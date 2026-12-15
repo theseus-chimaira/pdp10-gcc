@@ -1,3 +1,25 @@
+## Consolidated GCC development compiler (2026-12-15)
+
+- [x] Six original O2 stack targets met: Indirect Root 15 to 12
+  words (four profiles), generic Fixed Parameter 43 to 41 words
+  (two profiles). Strict O2 timing and RAM gates pass in both modes.
+- [x] Integrate the qualified compiler overlays with existing canonical
+  source names; clean out-of-tree build succeeds. H1024 both modes
+  reproduce all 2048 objects and costs. G462: 424 exact hashes, 38
+  RTL-comment-only renames with identical canonical DAS objects.
+- [x] Observer32, directed72, selected cross-CPU SIMH388 (280 GCC,
+  108 KCC), staged library ABI32 links/64 guests, math and stdio archive
+  checks pass. Publish the exact integrated source and install only
+  the qualified rebuilt cc1. Installed reload8 passes. All 9028 other
+  regular non-symlink prefix files unchanged.
+- [ ] Independent KCC performance comparison, broader physical access
+  observation and full production/system qualification remain open.
+  Relative Os size deficits26 (80/79 words), DI Roots equal-RAM speed
+  gap and lower-stack speed conflict remain diagnostic. Retain the
+  strict O2 timing gate and the fixed-anchor Os-only RAM exception.
+  Runtime archive migration remains separate; do not promote staged
+  archives. Current evidence: pdp10-testkit/manifests/GCC-CONSOLIDATION.json.
+
 ## Consolidated Phase H compiler (2026-12-13)
 
 - [x] Reconstruct the accepted V2274 sources on the V2214 installed
