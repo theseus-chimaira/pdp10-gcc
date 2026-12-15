@@ -238,32 +238,32 @@ static rtx spill_stack_slot[FIRST_PSEUDO_REGISTER];
 /* Width allocated so far for that stack slot.  */
 static unsigned int spill_stack_slot_width[FIRST_PSEUDO_REGISTER];
 
-#ifdef TARGET_SHARE_INITIAL_SPILLS_V1800
+#ifdef TARGET_SHARE_INITIAL_SPILLS
 /* V1828: one-word initial spill homes.  Keep the users of each slot
    contiguous, with the most recently used group first.  One scan of
    the sparse list suffices for each allocation.  No second matrix or
    extra per-slot object is needed. */
-struct initial_spill_home_v1828 {
-  struct initial_spill_home_v1828 *next;
+struct initial_spill_home {
+  struct initial_spill_home *next;
   int regno;
   rtx slot;
 };
-static struct initial_spill_home_v1828 *initial_spills_v1828;
-static int share_initial_spills_v1800;
-extern int global_spills_disjoint_v1800 PARAMS ((int, int));
+static struct initial_spill_home *initial_spills;
+static int share_initial_spills;
+extern int global_spills_disjoint PARAMS ((int, int));
 
 static rtx
-initial_spill_slot_v1828 (int regno)
+initial_spill_slot (int regno)
 {
-  struct initial_spill_home_v1828 **link = &initial_spills_v1828;
-  struct initial_spill_home_v1828 *p, *q, *last;
+  struct initial_spill_home **link = &initial_spills;
+  struct initial_spill_home *p, *q, *last;
   rtx slot = NULL_RTX;
   while ((p = *link) != 0)
     {
       int disjoint = 1;
       for (q = p; q && q->slot == p->slot; q = q->next)
         {
-          if (!global_spills_disjoint_v1800 (regno, q->regno))
+          if (!global_spills_disjoint (regno, q->regno))
             disjoint = 0;
           last = q;
         }
@@ -272,8 +272,8 @@ initial_spill_slot_v1828 (int regno)
           slot = p->slot;
           /* Retain the original most-recently-used search order. */
           *link = q;
-          last->next = initial_spills_v1828;
-          initial_spills_v1828 = p;
+          last->next = initial_spills;
+          initial_spills = p;
           if (rtl_dump_file)
             fprintf (rtl_dump_file, "V1828: spill %d shares %d\n", regno, p->regno);
           break;
@@ -286,11 +286,11 @@ initial_spill_slot_v1828 (int regno)
       set_mem_align (slot, BITS_PER_WORD);
       set_mem_alias_set (slot, new_alias_set ());
     }
-  p = (struct initial_spill_home_v1828 *) xmalloc (sizeof (*p));
-  p->next = initial_spills_v1828;
+  p = (struct initial_spill_home *) xmalloc (sizeof (*p));
+  p->next = initial_spills;
   p->regno = regno;
   p->slot = slot;
-  initial_spills_v1828 = p;
+  initial_spills = p;
   return slot;
 }
 #endif
@@ -1037,13 +1037,13 @@ reload (first, global)
 			 equivalence.  */
 		      reg_equiv_memory_loc[i] = copy_rtx (x);
 		    }
-#ifdef TARGET_RELOAD_FRAME_ADDRESS_V1658
+#ifdef TARGET_RELOAD_FRAME_ADDRESS
                   /* V1658: target effective-address calculation with a
                      virtual frame base.  Re-eliminate at every use, as
                      for a spilled frame+constant equivalence.  Do not
                      broaden function_invariant_p: elimination_effects
                      must still visit the base register. */
-                  else if (TARGET_RELOAD_FRAME_ADDRESS_V1658 (x))
+                  else if (TARGET_RELOAD_FRAME_ADDRESS (x))
                     {
                       reg_equiv_constant[i] = copy_rtx (x);
                       num_eliminable_invariants++;
@@ -1121,18 +1121,18 @@ reload (first, global)
      Assign stack slots to the pseudos that lack hard regs or equivalents.
      Do not touch virtual registers.  */
 
-#ifdef TARGET_SHARE_INITIAL_SPILLS_V1800
-  share_initial_spills_v1800 = global && TARGET_SHARE_INITIAL_SPILLS_V1800 ()
+#ifdef TARGET_SHARE_INITIAL_SPILLS
+  share_initial_spills = global && TARGET_SHARE_INITIAL_SPILLS ()
     && !current_function_calls_setjmp && !current_function_has_nonlocal_label;
 #endif
   for (i = LAST_VIRTUAL_REGISTER + 1; i < max_regno; i++)
     alter_reg (i, -1);
-#ifdef TARGET_SHARE_INITIAL_SPILLS_V1800
-  share_initial_spills_v1800 = 0;
-  while (initial_spills_v1828)
+#ifdef TARGET_SHARE_INITIAL_SPILLS
+  share_initial_spills = 0;
+  while (initial_spills)
     {
-      struct initial_spill_home_v1828 *p = initial_spills_v1828;
-      initial_spills_v1828 = p->next;
+      struct initial_spill_home *p = initial_spills;
+      initial_spills = p->next;
       free (p);
     }
 #endif
@@ -2290,12 +2290,12 @@ alter_reg (i, from_reg)
          by narrower pseudos without inventing a byte address.  */
       total_size = ((total_size + UNITS_PER_WORD - 1) / UNITS_PER_WORD
                     * UNITS_PER_WORD);
-#ifdef TARGET_SHARE_INITIAL_SPILLS_V1800
-      if (share_initial_spills_v1800 && from_reg == -1
+#ifdef TARGET_SHARE_INITIAL_SPILLS
+      if (share_initial_spills && from_reg == -1
           && !REGNO_DECL (i) && REG_LIVE_LENGTH (i) > 0
           && inherent_size == total_size
           && total_size == UNITS_PER_WORD)
-        slot = initial_spill_slot_v1828 (i);
+        slot = initial_spill_slot (i);
       else
 #endif
       if (from_reg != -1 && spill_stack_slot[from_reg]
@@ -2332,7 +2332,7 @@ alter_reg (i, from_reg)
       else
         {
           storage = adjust_address_nv (slot, word_mode, byte / UNITS_PER_WORD);
-          x = pdp10_memory_subreg_v472 (mode, storage, byte % UNITS_PER_WORD, 0);
+          x = pdp10_memory_subreg (mode, storage, byte % UNITS_PER_WORD, 0);
           if (!x)
             abort ();
         }
@@ -2606,14 +2606,14 @@ eliminate_regs (x, mem_mode, insn)
 	       && ! CONSTANT_P (reg_equiv_constant[regno]))
         {
           rtx equiv = reg_equiv_constant[regno];
-#ifdef TARGET_RELOAD_FRAME_ADDRESS_V1658
+#ifdef TARGET_RELOAD_FRAME_ADDRESS
           /* A rematerializable local frame EA is a masked address value
              when copied to a register.  Inside a memory address, hardware
              EA calculation already applies the same local address mask.
              Substitute its coordinate, not the value-producing UNSPEC,
              before elimination folds any outer word displacement.  Do
              not strip other UNSPECs or change the value-context case. */
-          if (mem_mode != VOIDmode && TARGET_RELOAD_FRAME_ADDRESS_V1658 (equiv))
+          if (mem_mode != VOIDmode && TARGET_RELOAD_FRAME_ADDRESS (equiv))
             equiv = XVECEXP (equiv, 0, 0);
 #endif
           return eliminate_regs (copy_rtx (equiv), mem_mode, insn);
@@ -2851,7 +2851,7 @@ eliminate_regs (x, mem_mode, insn)
 		  || x_size == new_size)
 	      )
             {
-              rtx view = pdp10_memory_subreg_v472
+              rtx view = pdp10_memory_subreg
                 (GET_MODE (x), new, SUBREG_BYTE (x), 0);
               if (view)
                 return view;

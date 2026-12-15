@@ -1,8 +1,4 @@
 build-*
-!gcc/config/pdp10/freestanding/build-archive-v2.sh
-!gcc/config/pdp10/freestanding/build-stdio-archive-v1.sh
-!gcc/config/pdp10/freestanding/build-stdio-archive-v2.sh
-!gcc/config/pdp10/freestanding/build-math-archive-v1.sh
 build
 
 # AI agents
@@ -61,10 +57,10 @@ config.status
 config.cache
 *.pyc
 __pycache__/
-!gcc/config/pdp10/freestanding/build-heap-archive-v1.sh
-!gcc/config/pdp10/freestanding/build-shared-archives-v1.sh
-!gcc/config/pdp10/freestanding/build-stdio-archive-v3.sh
 
 # Host crash dumps
 /gcc/core
 /core
+
+# Source build scripts, not generated build directories.
+!gcc/config/pdp10/freestanding/build-*.sh

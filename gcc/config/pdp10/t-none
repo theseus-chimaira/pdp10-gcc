@@ -63,13 +63,13 @@ LIB1ASMFUNCS_EXCLUDE = raw72/_fixunssfdi raw72/_fixunsdfdi \
     pdp6/raw72/_fixunssfdi pdp6/raw72/_fixunsdfdi \
     ./_166_adddf3 ./_166_negdf2 ./_166_muldf3 ./_166_divdf3 \
     raw72/_166_adddf3 raw72/_166_negdf2 raw72/_166_muldf3 raw72/_166_divdf3
-LIB1ASM_DEPS = $(srcdir)/config/pdp10/pdp10-166-df-muldiv-v86.s \
-    $(srcdir)/config/pdp10/pdp10-166-df-addneg-v88.s \
-    $(srcdir)/config/pdp10/pdp10-raw72-div-v36.s \
-    $(srcdir)/config/pdp10/pdp10-raw72-fixsf-v37.s \
-    $(srcdir)/config/pdp10/pdp10-raw72-fixdf-v37.s \
-    $(srcdir)/config/pdp10/pdp10-raw72-floatsf-v37.s \
-    $(srcdir)/config/pdp10/pdp10-raw72-floatdf-v37.s
+LIB1ASM_DEPS = $(srcdir)/config/pdp10/pdp10-166-df-muldiv.s \
+    $(srcdir)/config/pdp10/pdp10-166-df-addneg.s \
+    $(srcdir)/config/pdp10/pdp10-raw72-div.s \
+    $(srcdir)/config/pdp10/pdp10-raw72-fixsf.s \
+    $(srcdir)/config/pdp10/pdp10-raw72-fixdf.s \
+    $(srcdir)/config/pdp10/pdp10-raw72-floatsf.s \
+    $(srcdir)/config/pdp10/pdp10-raw72-floatdf.s
 
 # DAS does not recognize GNU assembler-style CPP line markers.
 # Suppress them only for preprocessed libgcc assembly sources.

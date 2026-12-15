@@ -26,8 +26,8 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 #include "toplev.h"
 #include "rtl.h"
 /* Native wide arithmetic constant conversion (defined in expmed.c). */
-extern HOST_WIDE_INT pdp10_arith_const_value_v377 PARAMS ((rtx, enum machine_mode));
-extern rtx pdp10_arith_const_v377 PARAMS ((HOST_WIDE_INT, enum machine_mode));
+extern HOST_WIDE_INT pdp10_arith_const_value PARAMS ((rtx, enum machine_mode));
+extern rtx pdp10_arith_const PARAMS ((HOST_WIDE_INT, enum machine_mode));
 
 #include "tree.h"
 #include "tm_p.h"
@@ -85,8 +85,8 @@ static int sdiv_pow2_cheap, smod_pow2_cheap;
 #define TARGET_USE_DIVSI_FOR_CONST_UDIV(MODE, OP1) 0
 #endif
 
-#ifndef TARGET_EXPMED_ADD_COST_V598
-#define TARGET_EXPMED_ADD_COST_V598(COST) (COST)
+#ifndef TARGET_EXPMED_ADD_COST
+#define TARGET_EXPMED_ADD_COST(COST) (COST)
 #endif
 
 /* Reduce conditional compilation elsewhere.  */
@@ -133,7 +133,7 @@ init_expmed ()
   reg = gen_rtx_REG (word_mode, 10000);
 
   zero_cost = rtx_cost (const0_rtx, 0);
-  add_cost = TARGET_EXPMED_ADD_COST_V598
+  add_cost = TARGET_EXPMED_ADD_COST
     (rtx_cost (gen_rtx_PLUS (word_mode, reg, reg), SET));
 
   shift_insn = emit_insn (gen_rtx_SET (VOIDmode, reg,
@@ -2761,7 +2761,7 @@ synth_mult (alg_out, t, cost_limit)
    operands are decoded here; larger CONST_DOUBLE values retain the
    ordinary wide arithmetic path. */
 HOST_WIDE_INT
-pdp10_arith_const_value_v377 (x, mode)
+pdp10_arith_const_value (x, mode)
      rtx x;
      enum machine_mode mode;
 {
@@ -2782,7 +2782,7 @@ pdp10_arith_const_value_v377 (x, mode)
    the same physical format as expand_expr's INTEGER_CST path.  Use an
    unsigned shift so host sign overflow cannot corrupt the upper limb. */
 rtx
-pdp10_arith_const_v377 (value, mode)
+pdp10_arith_const (value, mode)
      HOST_WIDE_INT value;
      enum machine_mode mode;
 {
@@ -2844,7 +2844,7 @@ expand_mult (mode, op0, op1, target, unsignedp)
     {
       struct algorithm alg;
       struct algorithm alg2;
-      HOST_WIDE_INT val = pdp10_arith_const_value_v377 (const_op1, mode);
+      HOST_WIDE_INT val = pdp10_arith_const_value (const_op1, mode);
       HOST_WIDE_INT val_so_far;
       rtx insn;
       int mult_cost;
@@ -3006,7 +3006,7 @@ expand_mult (mode, op0, op1, target, unsignedp)
 	      set_unique_reg_note (insn,
 	      			   REG_EQUAL,
 				   gen_rtx_MULT (nmode, tem,
-				   	         pdp10_arith_const_v377 (val_so_far, nmode)));
+                                                 pdp10_arith_const (val_so_far, nmode)));
 	    }
 
 	  if (variant == negate_variant)
@@ -3457,7 +3457,7 @@ expand_divmod (rem_flag, code, mode, op0, op1, target, unsignedp)
 
   op1_is_constant = GET_CODE (op1) == CONST_INT;
   if (op1_is_constant)
-    const_divisor = pdp10_arith_const_value_v377 (op1, mode);
+    const_divisor = pdp10_arith_const_value (op1, mode);
   op1_is_pow2 = (op1_is_constant
 		 && ((EXACT_POWER_OF_2_OR_ZERO_P ((unsigned HOST_WIDE_INT) const_divisor)
 		      || (! unsignedp && EXACT_POWER_OF_2_OR_ZERO_P (0 - (unsigned HOST_WIDE_INT) const_divisor)))));
@@ -3600,7 +3600,7 @@ expand_divmod (rem_flag, code, mode, op0, op1, target, unsignedp)
 	 must recompute the following.  */
       op1_is_constant = GET_CODE (op1) == CONST_INT;
       if (op1_is_constant)
-        const_divisor = pdp10_arith_const_value_v377 (op1, compute_mode);
+        const_divisor = pdp10_arith_const_value (op1, compute_mode);
       op1_is_pow2 = (op1_is_constant
 		     && ((EXACT_POWER_OF_2_OR_ZERO_P ((unsigned HOST_WIDE_INT) const_divisor)
 			  || (! unsignedp
@@ -3653,7 +3653,7 @@ expand_divmod (rem_flag, code, mode, op0, op1, target, unsignedp)
 		      {
 			remainder
 			  = expand_binop (compute_mode, and_optab, op0,
-					  pdp10_arith_const_v377 (((unsigned HOST_WIDE_INT) 1 << pre_shift) - 1,
+					  pdp10_arith_const (((unsigned HOST_WIDE_INT) 1 << pre_shift) - 1,
                                                     compute_mode),
 					  remainder, 1,
 					  OPTAB_LIB_WIDEN);
@@ -3786,7 +3786,7 @@ expand_divmod (rem_flag, code, mode, op0, op1, target, unsignedp)
 		if (rem_flag && d < 0)
 		  {
 		    d = abs_d;
-		    op1 = pdp10_arith_const_v377 (abs_d, compute_mode);
+		    op1 = pdp10_arith_const (abs_d, compute_mode);
 	    const_divisor = d;
 		  }
 
@@ -3828,7 +3828,7 @@ expand_divmod (rem_flag, code, mode, op0, op1, target, unsignedp)
 			t1 = copy_to_mode_reg (compute_mode, op0);
 			do_cmp_and_jump (t1, const0_rtx, GE,
 					 compute_mode, label);
-			expand_inc (t1, pdp10_arith_const_v377 (abs_d - 1, compute_mode));
+			expand_inc (t1, pdp10_arith_const (abs_d - 1, compute_mode));
 			emit_label (label);
 			quotient = expand_shift (RSHIFT_EXPR, compute_mode, t1,
 						 build_int_2 (lgup, 0),
@@ -3989,7 +3989,7 @@ expand_divmod (rem_flag, code, mode, op0, op1, target, unsignedp)
 		    if (rem_flag)
 		      {
 			remainder = expand_binop (compute_mode, and_optab, op0,
-						  pdp10_arith_const_v377 (((unsigned HOST_WIDE_INT) 1 << pre_shift) - 1,
+						  pdp10_arith_const (((unsigned HOST_WIDE_INT) 1 << pre_shift) - 1,
                                                     compute_mode),
 						  remainder, 0, OPTAB_LIB_WIDEN);
 			if (remainder)
@@ -4158,7 +4158,7 @@ expand_divmod (rem_flag, code, mode, op0, op1, target, unsignedp)
 				   build_int_2 (floor_log2 (d), 0),
 				   tquotient, 1);
 		t2 = expand_binop (compute_mode, and_optab, op0,
-				   pdp10_arith_const_v377 (d - 1, compute_mode),
+				   pdp10_arith_const (d - 1, compute_mode),
 				   NULL_RTX, 1, OPTAB_LIB_WIDEN);
 		t3 = gen_reg_rtx (compute_mode);
 		t3 = emit_store_flag (t3, NE, t2, const0_rtx,
@@ -4256,7 +4256,7 @@ expand_divmod (rem_flag, code, mode, op0, op1, target, unsignedp)
 				   build_int_2 (floor_log2 (d), 0),
 				   tquotient, 0);
 		t2 = expand_binop (compute_mode, and_optab, op0,
-				   pdp10_arith_const_v377 (d - 1, compute_mode),
+				   pdp10_arith_const (d - 1, compute_mode),
 				   NULL_RTX, 1, OPTAB_LIB_WIDEN);
 		t3 = gen_reg_rtx (compute_mode);
 		t3 = emit_store_flag (t3, NE, t2, const0_rtx,

@@ -2288,9 +2288,9 @@ fixup_var_refs_1 (var, promoted_mode, loc, insn, replacements, no_share)
 
 		  pos %= GET_MODE_BITSIZE (wanted_mode);
 
-		  newmem = pdp10_memory_subreg_v472 (wanted_mode, tem, offset, 0);
+		  newmem = pdp10_memory_subreg (wanted_mode, tem, offset, 0);
                   if (!newmem || GET_CODE (newmem) != MEM)
-                    goto extract_v483;
+                    goto extract_subreg;
 
 		  /* Make the change and see if the insn remains valid.  */
 		  INSN_CODE (insn) = -1;
@@ -2306,7 +2306,7 @@ fixup_var_refs_1 (var, promoted_mode, loc, insn, replacements, no_share)
 		}
 	    }
 
-	  extract_v483:
+	  extract_subreg:
 
 	  /* If we get here, the bitfield extract insn can't accept a memory
 	     reference.  Copy the input into a register.  */
@@ -2478,9 +2478,9 @@ fixup_var_refs_1 (var, promoted_mode, loc, insn, replacements, no_share)
 
 		    pos %= GET_MODE_BITSIZE (wanted_mode);
 
-		    newmem = pdp10_memory_subreg_v472 (wanted_mode, tem, offset, 0);
+		    newmem = pdp10_memory_subreg (wanted_mode, tem, offset, 0);
                     if (!newmem || GET_CODE (newmem) != MEM)
-                      goto insert_v483;
+                      goto insert_subreg;
 
 		    /* Make the change and see if the insn remains valid.  */
 		    INSN_CODE (insn) = -1;
@@ -2496,7 +2496,7 @@ fixup_var_refs_1 (var, promoted_mode, loc, insn, replacements, no_share)
 		  }
 	      }
 
-	    insert_v483:
+	    insert_subreg:
 
 	    /* If we get here, the bit-field store doesn't allow memory
 	       or isn't located at a constant position.  Load the value into
@@ -2727,7 +2727,7 @@ fixup_memory_subreg (x, insn, uncritical)
       return x;
     }
 
-  result = pdp10_memory_subreg_v472 (mode, mem, byte, 0);
+  result = pdp10_memory_subreg (mode, mem, byte, 0);
   /* A selected narrow MEM must remain a view of that value.  */
   if (!result)
     return x;
@@ -2739,7 +2739,7 @@ fixup_memory_subreg (x, insn, uncritical)
     return result;
 
   start_sequence ();
-  result = pdp10_memory_subreg_v472 (mode, mem, byte, 1);
+  result = pdp10_memory_subreg (mode, mem, byte, 1);
   emit_insn_before (gen_sequence (), insn);
   end_sequence ();
   return result;

@@ -1,5 +1,5 @@
-#ifndef PDP10_FREESTANDING_STRING_V1_H
-#define PDP10_FREESTANDING_STRING_V1_H
+#ifndef PDP10_FREESTANDING_STRING_H
+#define PDP10_FREESTANDING_STRING_H
 
 /* ISO C freestanding byte and string operations for the shared PDP-10 ABI.
  * size_t comes from GCC's own target-specific stddef.h; do not borrow

@@ -45,7 +45,7 @@ the unchanged historical 920726-1.c program.
 
 DAIMOS-specific console integration tests belong in daimos-testkit:
 
-    tests/validation/daimos-gcc-stdio-console-abi-v1.sh
+    tests/validation/daimos-gcc-stdio-console-abi.sh
     tests/validation/daimos-gcc-stdio-console-guest-v1.sh
 
 The ABI test passes eight bare-machine CPU/mode combinations using

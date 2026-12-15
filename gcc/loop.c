@@ -437,7 +437,7 @@ compute_luids (start, end, prev_luid)
 }
 
 
-#ifdef TARGET_COMBINE_SINGLE_GIV_V1654
+#ifdef TARGET_COMBINE_SINGLE_GIV
 /* V2151: recover an already recorded exact scalar product inside
    a loop. The original modular MUL lowering has a REG_EQUAL note
    on the final low-word copy; exposing the affine expression
@@ -451,7 +451,7 @@ compute_luids (start, end, prev_luid)
    shift/add recognizer and REG_EQUAL proof of V2153.  Repetition is only
    a profitability test; the expression is re-evaluated at each use. */
 static int
-pdp10_repeated_scalar_product_v2224 (rtx first, rtx insn, rtx expr)
+pdp10_repeated_scalar_product (rtx first, rtx insn, rtx expr)
 {
   rtx p, note;
   for (p = first; p; p = NEXT_INSN (p))
@@ -466,7 +466,7 @@ pdp10_repeated_scalar_product_v2224 (rtx first, rtx insn, rtx expr)
    call-free loop.  In a straight-line function the partial product can
    instead save a shift; nested loops may extend multiple live ranges. */
 static int
-pdp10_size_affine_leaf_v2227 (rtx first)
+pdp10_size_affine_leaf (rtx first)
 {
   rtx p;
   int loops = 0;
@@ -485,7 +485,7 @@ pdp10_size_affine_leaf_v2227 (rtx first)
    non-leaf function. Leaf functions retain the repeated-use threshold
    because coalescing a partial product can avoid a register copy. */
 static int
-pdp10_affine_has_call_v2241 (rtx first)
+pdp10_affine_has_call (rtx first)
 {
   rtx p;
   for (p = first; p; p = NEXT_INSN (p))
@@ -495,15 +495,15 @@ pdp10_affine_has_call_v2241 (rtx first)
 }
 
 static void
-pdp10_loop_affine_product_v2153 (rtx first)
+pdp10_loop_affine_product (rtx first)
 {
   rtx p, set, note, expr, source;
   int depth = 0, changed = 0, a, b;
-  int nonleaf = pdp10_affine_has_call_v2241 (first);
-  int native_leaf = !optimize_size && pdp10_pdp6_speed_active_v4 ()
-    && pdp10_size_affine_leaf_v2227 (first);
+  int nonleaf = pdp10_affine_has_call (first);
+  int native_leaf = !optimize_size && pdp10_pdp6_speed_active ()
+    && pdp10_size_affine_leaf (first);
   if (!TARGET_166 || TARGET_EXTENDED || optimize < 2
-      || (optimize_size && !pdp10_size_affine_leaf_v2227 (first)))
+      || (optimize_size && !pdp10_size_affine_leaf (first)))
     return;
   for (p = first; p; p = NEXT_INSN (p))
     {
@@ -537,10 +537,10 @@ pdp10_loop_affine_product_v2153 (rtx first)
       if (GET_CODE (expr) != MULT || GET_MODE (expr) != SImode
           || !REG_P (XEXP (expr, 0))
           || GET_CODE (XEXP (expr, 1)) != CONST_INT
-          || !pdp10_mul_shift_add_v1434 (XEXP (expr, 1), &a, &b)
+          || !pdp10_mul_shift_add (XEXP (expr, 1), &a, &b)
           || b == 0 || a + b > 2
           || (((!depth && !nonleaf) || optimize_size || native_leaf)
-              && !pdp10_repeated_scalar_product_v2224 (first, p, expr)))
+              && !pdp10_repeated_scalar_product (first, p, expr)))
         continue;
       if (validate_change (p, &SET_SRC (set), copy_rtx (expr), 0))
         {
@@ -577,8 +577,8 @@ loop_optimize (f, dumpfile, flags)
 
   init_recog_no_volatile ();
 
-#ifdef TARGET_COMBINE_SINGLE_GIV_V1654
-  pdp10_loop_affine_product_v2153 (f);
+#ifdef TARGET_COMBINE_SINGLE_GIV
+  pdp10_loop_affine_product (f);
 #endif
   max_reg_before_loop = max_reg_num ();
   loop_max_reg = max_reg_before_loop;
@@ -1030,7 +1030,7 @@ scan_loop (loop, flags)
 		  continue;
 		}
 
-#ifdef TARGET_SHARE_INITIAL_SPILLS_V1800
+#ifdef TARGET_SHARE_INITIAL_SPILLS
               /* V2037: a single-use unsigned halfword immediate in
                  the first input of a two-address operation is cheap
                  to materialize in the result register. Keeping it in
@@ -1101,7 +1101,7 @@ scan_loop (loop, flags)
                  the original complete pair is still consumed in the
                  loop.  Leave the copy in the call-free inner region.
                  Do not change any forced or multi-insn motion. */
-              if (TARGET_SHARE_INITIAL_SPILLS_V1800 ()
+              if (TARGET_SHARE_INITIAL_SPILLS ()
                   && loop_info->has_call && !move_insn && !dependencies
                   && regs->array[regno].set_in_loop == 1
                   && GET_CODE (SET_SRC (set)) == SUBREG
@@ -1997,7 +1997,7 @@ add_label_notes (x, insns)
    and a directly dependent addition of a single-definition power-of-two
    scaled index.  Ordinary movable analysis still proves motion safe. */
 static int
-pdp10_size_frame_movable_v2219 (struct loop *loop, struct movable *m)
+pdp10_size_frame_movable (struct loop *loop, struct movable *m)
 {
   struct loop_regs *regs = LOOP_REGS (loop);
   rtx x = m->set_src, p, q, set, sum, index, scale;
@@ -2176,7 +2176,7 @@ move_movables (loop, movables, threshold, insn_count)
 
   for (m = movables->head; m; m = m->next)
     {
-      if (optimize_size && !pdp10_size_frame_movable_v2219 (loop, m))
+      if (optimize_size && !pdp10_size_frame_movable (loop, m))
         continue;
       if (pdp10_local_byte_store_constant (loop, m))
         continue;
@@ -5246,7 +5246,7 @@ loop_giv_reduce_benefit (loop, bl, v, test_reg)
      determining code size than run-time benefits.  */
   benefit -= add_cost * bl->biv_count;
 
-#ifdef TARGET_LOOP_GIV_COPY_COST_V942
+#ifdef TARGET_LOOP_GIV_COPY_COST
   /* A tied subtraction with an invariant minuend must preserve the
      minuend for the next iteration.  The reduced IV instead uses a
      destructive constant increment.  Count the otherwise omitted copy. */
@@ -5263,7 +5263,7 @@ loop_giv_reduce_benefit (loop, bl, v, test_reg)
           && loop_invariant_p (loop, XEXP (SET_SRC (set), 0)) == 1
           && !(v->lifetime == 1 && use && GET_CODE (SET_SRC (use)) == NEG
                && rtx_equal_p (XEXP (SET_SRC (use), 0), SET_DEST (set))))
-        benefit += TARGET_LOOP_GIV_COPY_COST_V942 (set, v->src_reg);
+        benefit += TARGET_LOOP_GIV_COPY_COST (set, v->src_reg);
     }
 #endif
 
@@ -5304,13 +5304,13 @@ loop_giv_reduce_benefit (loop, bl, v, test_reg)
 }
 
 
-#ifdef TARGET_COMBINE_SINGLE_GIV_V1654
+#ifdef TARGET_COMBINE_SINGLE_GIV
 /* V1737: extend only the remaining, uncombined single-use GIVs.
    Do not perturb the established ordering of ordinary combinations.
    Reuse the actual reduction cost and lifetime test before committing
    a new group.  No extra per-GIV array is necessary. */
 static void
-combine_remaining_givs_v1737 (struct loop *loop, struct loop_regs *regs,
+combine_remaining_givs (struct loop *loop, struct loop_regs *regs,
                               struct iv_class *bl, rtx test_reg,
                               int threshold, int insn_count)
 {
@@ -5513,9 +5513,9 @@ strength_reduce (loop, flags)
 
       /* Combine all giv's for this iv_class.  */
       combine_givs (regs, bl);
-#ifdef TARGET_COMBINE_SINGLE_GIV_V1654
-      if (TARGET_COMBINE_SINGLE_GIV_V1654 ())
-        combine_remaining_givs_v1737 (loop, regs, bl, test_reg,
+#ifdef TARGET_COMBINE_SINGLE_GIV
+      if (TARGET_COMBINE_SINGLE_GIV ())
+        combine_remaining_givs (loop, regs, bl, test_reg,
                                       threshold, insn_count);
 #endif
 
@@ -8346,7 +8346,7 @@ product_cheap_p (a, b)
    cannot cross either the signed or unsigned wrap boundary.  Leave
    runtime bounds and all other forms to the existing analysis. */
 static rtx
-loop_unbias_counter_v923 (loop, jump, comparison, earliest)
+loop_unbias_counter (loop, jump, comparison, earliest)
      struct loop *loop;
      rtx jump, comparison;
      rtx *earliest;
@@ -8466,7 +8466,7 @@ check_dbra_loop (loop, insn_count)
      allocating an additional count register.  The existing reversal
      pass verifies uses and preserves the induction variable's exit value. */
   if (first_compare == jump)
-    comparison = loop_unbias_counter_v923 (loop, jump, comparison,
+    comparison = loop_unbias_counter (loop, jump, comparison,
                                            &first_compare);
   if (first_compare == jump)
     compare_and_branch = 1;

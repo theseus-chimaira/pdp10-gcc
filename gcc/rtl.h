@@ -1290,9 +1290,9 @@ extern rtx gen_reg_rtx			PARAMS ((enum machine_mode));
 extern rtx gen_label_rtx		PARAMS ((void));
 extern int subreg_hard_regno		PARAMS ((rtx, int));
 /* PDP-10 word-addressed memory lowpart, shared with CSE and combine.  */
-extern rtx pdp10_memory_subreg_v472 PARAMS ((enum machine_mode, rtx,
+extern rtx pdp10_memory_subreg PARAMS ((enum machine_mode, rtx,
                                             unsigned int, int));
-extern rtx pdp10_lowpart_memory_v472 PARAMS ((enum machine_mode, rtx, int));
+extern rtx pdp10_lowpart_memory PARAMS ((enum machine_mode, rtx, int));
 extern rtx gen_lowpart_common		PARAMS ((enum machine_mode, rtx));
 extern rtx gen_lowpart			PARAMS ((enum machine_mode, rtx));
 
@@ -1825,7 +1825,7 @@ extern int rtx_cost			PARAMS ((rtx, enum rtx_code));
 extern int address_cost			PARAMS ((rtx, enum machine_mode));
 extern int delete_trivially_dead_insns	PARAMS ((rtx, int));
 #ifdef BUFSIZ
-extern void cse_fold_invariant_typed_residuals_v1549 PARAMS ((rtx, int));
+extern void cse_fold_invariant_typed_residuals PARAMS ((rtx, int));
 extern int cse_main			PARAMS ((rtx, int, int, FILE *));
 #endif
 extern void cse_end_of_basic_block	PARAMS ((rtx,

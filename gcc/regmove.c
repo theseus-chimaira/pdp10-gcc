@@ -1805,7 +1805,7 @@ fixup_match_1 (insn, set, src, src_subreg, dst, backward, operand_number,
 		     src -= insn_const; .
 		     This also gives opportunities for subsequent
 		     optimizations in the backward pass, so do it there.  */
-#ifdef TARGET_SHARE_INITIAL_SPILLS_V1800
+#ifdef TARGET_SHARE_INITIAL_SPILLS
                   /* V2130: a single-use narrow extension can share
                      the original ADD result's AC.  Destructively
                      updating and restoring the live source would

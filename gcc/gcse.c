@@ -657,7 +657,7 @@ static int def_reaches_here_p	PARAMS ((rtx, rtx));
 static int can_disregard_other_sets PARAMS ((struct reg_set **, rtx, int));
 static int handle_avail_expr	PARAMS ((rtx, struct expr *));
 static int classic_gcse		PARAMS ((void));
-static int preserve_loop_step_v2222 PARAMS ((rtx));
+static int preserve_loop_step PARAMS ((rtx));
 extern int flag_loop_optimize;
 static int one_classic_gcse_pass PARAMS ((int));
 static void invalidate_nonnull_info PARAMS ((rtx, rtx, void *));
@@ -711,10 +711,10 @@ static void free_modify_mem_tables	PARAMS ((void));
    This lets the existing redundancy analysis share the result, rather
    than retaining one constituent shift across unrelated operations. */
 static void
-pdp10_complete_product_v2255 (rtx first)
+pdp10_complete_product (rtx first)
 {
   rtx p, q, set, note, expr, other, source;
-  int generic = !optimize_size && !pdp10_pdp6_speed_active_v4 ();
+  int generic = !optimize_size && !pdp10_pdp6_speed_active ();
   int a, b, loops = 0, depth = 0, calls = 0;
   int local_only;
   rtx begin = NULL_RTX, end = NULL_RTX;
@@ -790,7 +790,7 @@ pdp10_complete_product_v2255 (rtx first)
       if (GET_CODE (expr) != MULT || GET_MODE (expr) != SImode
           || !REG_P (XEXP (expr, 0))
           || GET_CODE (XEXP (expr, 1)) != CONST_INT
-          || !pdp10_mul_shift_add_v1434 (XEXP (expr, 1), &a, &b)
+          || !pdp10_mul_shift_add (XEXP (expr, 1), &a, &b)
           || b == 0 || a + b > 2)
         continue;
       for (q = local_only ? NEXT_INSN (begin) : first;
@@ -815,7 +815,7 @@ pdp10_small_residual_product (rtx first)
   rtx p, q, set, note, expr, input, value, def;
   int budget, a, b;
   if (!TARGET_166 || TARGET_EXTENDED || optimize < 2 || optimize_size
-      || pdp10_pdp6_speed_active_v4 ()) return;
+      || pdp10_pdp6_speed_active ()) return;
   for (p = first; p; p = NEXT_INSN (p))
     {
       if (GET_CODE (p) != INSN || GET_CODE (PATTERN (p)) != SET
@@ -828,7 +828,7 @@ pdp10_small_residual_product (rtx first)
           || GET_MODE (SUBREG_REG (value)) != DImode
           || SUBREG_BYTE (value) != UNITS_PER_WORD
           || GET_CODE (expr) != MULT || GET_MODE (expr) != SImode
-          || !pdp10_mul_shift_add_v1434 (XEXP (expr, 1), &a, &b)
+          || !pdp10_mul_shift_add (XEXP (expr, 1), &a, &b)
           || b == 0) continue;
       input = XEXP (expr, 0);
       if (!REG_P (input) || GET_MODE (input) != SImode
@@ -951,7 +951,7 @@ pdp10_reuse_nested_affine (rtx first)
   basic_block *work = NULL;
   int depth = 0, inner;
   if (!TARGET_166 || TARGET_EXTENDED || optimize < 2 || optimize_size
-      || !pdp10_pdp6_speed_active_v4 ())
+      || !pdp10_pdp6_speed_active ())
     return;
   for (p = first; p; p = NEXT_INSN (p))
     {
@@ -1036,8 +1036,8 @@ pdp10_byte_store_region (rtx first, rtx last)
       if (!INSN_P (p))
         continue;
       if (GET_CODE (p) == INSN
-          && (recog_memoized (p) == CODE_FOR_pdp10_symbolic_native9_v1744
-              || recog_memoized (p) == CODE_FOR_pdp10_symbolic_native9_v1622))
+          && (recog_memoized (p) == CODE_FOR_pdp10_symbolic_native9_destructive
+              || recog_memoized (p) == CODE_FOR_pdp10_symbolic_native9_scratch))
         ++selectors;
       set = single_set (p);
       if (set && GET_CODE (PATTERN (p)) == SET
@@ -1060,7 +1060,7 @@ pdp10_native9_copy_source (rtx insn, rtx head, rtx *copy)
 {
   rtx set, index, prev, move;
   if (GET_CODE (insn) != INSN
-      || recog_memoized (insn) != CODE_FOR_pdp10_symbolic_native9_v1744)
+      || recog_memoized (insn) != CODE_FOR_pdp10_symbolic_native9_destructive)
     return NULL_RTX;
   set = single_set (insn);
   if (!set)
@@ -1093,7 +1093,7 @@ pdp10_reuse_native9_pointer (void)
 {
   int i;
   if (!TARGET_166 || TARGET_EXTENDED || optimize < 2 || optimize_size
-      || !pdp10_pdp6_speed_active_v4 ())
+      || !pdp10_pdp6_speed_active ())
     return;
   for (i = 0; i < n_basic_blocks; ++i)
     {
@@ -1185,7 +1185,7 @@ pdp10_read_selector_source (rtx insn, rtx head, rtx *copy)
 {
   rtx set, index;
   if (optimize_size && GET_CODE (insn) == INSN
-      && recog_memoized (insn) == CODE_FOR_pdp10_symbolic_native9_v1622
+      && recog_memoized (insn) == CODE_FOR_pdp10_symbolic_native9_scratch
       && (set = single_set (insn)))
     {
       index = XVECEXP (SET_SRC (set), 0, 0);
@@ -1206,7 +1206,7 @@ pdp10_reuse_read_selector (void)
 {
   int i;
   if (!TARGET_166 || TARGET_EXTENDED || optimize < 2
-      || (!optimize_size && !pdp10_pdp6_speed_active_v4 ())) return;
+      || (!optimize_size && !pdp10_pdp6_speed_active ())) return;
   for (i = 0; i < n_basic_blocks; ++i)
     {
       basic_block bb = BASIC_BLOCK (i), cur, pred, failure;
@@ -1334,7 +1334,7 @@ gcse_main (f, file)
       return 0;
     }
 
-  pdp10_complete_product_v2255 (f);
+  pdp10_complete_product (f);
   pdp10_small_residual_product (f);
   pdp10_reuse_nested_affine (f);
   pdp10_reuse_native9_pointer ();
@@ -4211,7 +4211,7 @@ classic_gcse ()
                 {
                   if (TARGET_166 && !TARGET_EXTENDED && optimize_size
                       && flag_strength_reduce && flag_loop_optimize
-                      && preserve_loop_step_v2222 (insn))
+                      && preserve_loop_step (insn))
                     {
                       if (gcse_file)
                         fprintf (gcse_file, "V2222: retain size loop step %d\n",
@@ -5611,7 +5611,7 @@ pre_delete ()
    Follow only edges carrying an available expression.  Inspect calls
    in the actual endpoint intervals, and all calls in transit blocks. */
 static void
-pre_size_push_preds_v1854 (basic_block bb, sbitmap visited,
+pre_size_push_preds (basic_block bb, sbitmap visited,
                            int *work, int *tail)
 {
   edge e;
@@ -5626,7 +5626,7 @@ pre_size_push_preds_v1854 (basic_block bb, sbitmap visited,
 
 /* Count only calls inside the existing CUID interval. */
 static int
-pre_size_calls_v1887 (int first, int last)
+pre_size_calls (int first, int last)
 {
   int k, n = 0;
   if (first < 0)
@@ -5639,10 +5639,10 @@ pre_size_calls_v1887 (int first, int last)
 
 /* V1909: bounded single-deletion exposure, in compact RTL UIDs.
    The limit is a conservative empirical profitability policy. */
-#define PRE_SIZE_SINGLE_SPAN_V1909 72
+#define PRE_SIZE_SINGLE_SPAN 72
 
 static int
-pre_size_profitable_v1854 (struct expr *expr, const int *first_call,
+pre_size_profitable (struct expr *expr, const int *first_call,
                             const int *last_call, sbitmap visited,
                             int *work)
 {
@@ -5666,7 +5666,7 @@ pre_size_profitable_v1854 (struct expr *expr, const int *first_call,
       i = BLOCK_FOR_INSN (o->insn)->index;
       if (!TEST_BIT (pre_delete_map[i], index))
         continue;
-      calls += pre_size_calls_v1887 (first_call[i],
+      calls += pre_size_calls (first_call[i],
                       MIN (last_call[i], INSN_CUID (o->insn) - 1));
       if (calls > 1)
         return 0;
@@ -5675,10 +5675,10 @@ pre_size_profitable_v1854 (struct expr *expr, const int *first_call,
           if (BASIC_BLOCK (i)->pred && BASIC_BLOCK (i)->pred->pred_next)
             joined = 1;
           span += INSN_CUID (o->insn) - INSN_CUID (BLOCK_HEAD (i));
-          if (span > PRE_SIZE_SINGLE_SPAN_V1909 || calls)
+          if (span > PRE_SIZE_SINGLE_SPAN || calls)
             return 0;
         }
-      pre_size_push_preds_v1854 (BASIC_BLOCK (i), visited, work, &tail);
+      pre_size_push_preds (BASIC_BLOCK (i), visited, work, &tail);
     }
 
   while (head < tail)
@@ -5701,14 +5701,14 @@ pre_size_profitable_v1854 (struct expr *expr, const int *first_call,
           if (!d)
             {
               if (last_call[i] > INSN_CUID (a->insn))
-                calls += pre_size_calls_v1887 (MAX (first_call[i],
+                calls += pre_size_calls (MAX (first_call[i],
                                   INSN_CUID (a->insn) + 1), last_call[i]);
               if (calls > 1)
                 return 0;
               if (deletes == 1)
                 {
                   span += INSN_CUID (BLOCK_END (i)) - INSN_CUID (a->insn);
-                  if (span > PRE_SIZE_SINGLE_SPAN_V1909 || calls)
+                  if (span > PRE_SIZE_SINGLE_SPAN || calls)
                     return 0;
                 }
               continue;
@@ -5717,7 +5717,7 @@ pre_size_profitable_v1854 (struct expr *expr, const int *first_call,
       else if (!TEST_BIT (transp[i], index))
         continue;
 
-      calls += pre_size_calls_v1887 (first_call[i], last_call[i]);
+      calls += pre_size_calls (first_call[i], last_call[i]);
       if (calls > 1)
         return 0;
       if (deletes == 1)
@@ -5725,10 +5725,10 @@ pre_size_profitable_v1854 (struct expr *expr, const int *first_call,
           if (BASIC_BLOCK (i)->pred && BASIC_BLOCK (i)->pred->pred_next)
             joined = 1;
           span += INSN_CUID (BLOCK_END (i)) - INSN_CUID (BLOCK_HEAD (i)) + 1;
-          if (span > PRE_SIZE_SINGLE_SPAN_V1909 || calls)
+          if (span > PRE_SIZE_SINGLE_SPAN || calls)
             return 0;
         }
-      pre_size_push_preds_v1854 (BASIC_BLOCK (i), visited, work, &tail);
+      pre_size_push_preds (BASIC_BLOCK (i), visited, work, &tail);
     }
   return deletes > 1 || joined;
 }
@@ -5757,7 +5757,7 @@ pdp10_pre_call_load (struct expr *expr)
       }
   if (!use) return 0;
   bb = BLOCK_FOR_INSN (use->insn);
-  calls = pre_size_calls_v1887 (INSN_CUID (bb->head),
+  calls = pre_size_calls (INSN_CUID (bb->head),
                                INSN_CUID (use->insn) - 1);
   while (budget-- > 0 && bb->pred && !bb->pred->pred_next
          && !(bb->pred->flags & EDGE_COMPLEX))
@@ -5770,12 +5770,12 @@ pdp10_pre_call_load (struct expr *expr)
         {
           for (o = expr->avail_occr; o; o = o->next)
             if (BLOCK_FOR_INSN (o->insn) == bb)
-              return calls + pre_size_calls_v1887 (INSN_CUID (o->insn) + 1,
+              return calls + pre_size_calls (INSN_CUID (o->insn) + 1,
                                                     INSN_CUID (bb->end)) != 0;
           return 0;
         }
       if (!TEST_BIT (transp[bb->index], index)) return 0;
-      calls += pre_size_calls_v1887 (INSN_CUID (bb->head), INSN_CUID (bb->end));
+      calls += pre_size_calls (INSN_CUID (bb->head), INSN_CUID (bb->end));
     }
   return 0;
 }
@@ -5804,7 +5804,7 @@ pdp10_filter_call_loads (struct edge_list *edges)
 }
 
 static void
-pre_size_filter_v1854 (struct edge_list *edges)
+pre_size_filter (struct edge_list *edges)
 {
   int e, bb, k;
   unsigned int i;
@@ -5834,7 +5834,7 @@ pre_size_filter_v1854 (struct edge_list *edges)
   for (i = 0; i < expr_hash_table_size; i++)
     for (expr = expr_hash_table[i]; expr; expr = expr->next_same_hash)
       if (!TEST_BIT (excluded, expr->bitmap_index)
-          && !pre_size_profitable_v1854 (expr, first_call, last_call,
+          && !pre_size_profitable (expr, first_call, last_call,
                                         visited, work))
         SET_BIT (excluded, expr->bitmap_index);
 
@@ -5852,11 +5852,11 @@ pre_size_filter_v1854 (struct edge_list *edges)
    O2 retains the modular product as one affine candidate (V2153).
    This is a profitability condition, not a legality proof. */
 static int
-pre_scaled_loop_use_v2222 (rtx begin, rtx reg)
+pre_scaled_loop_use (rtx begin, rtx reg)
 {
   rtx p;
   int depth = 1, found = 0, repeated = 0, volatile_read = 0;
-  int native = pdp10_pdp6_speed_active_v4 ();
+  int native = pdp10_pdp6_speed_active ();
   HOST_WIDE_INT compound = 0;
   for (p = NEXT_INSN (begin); p; p = NEXT_INSN (p))
     {
@@ -5877,7 +5877,7 @@ pre_scaled_loop_use_v2222 (rtx begin, rtx reg)
          part of its indivisible read-modify-write operation.  This is
          a cost distinction only; retain the normal GCSE legality tests. */
       if (native && volatile_refs_p (x)
-          && recog_memoized (p) != CODE_FOR_pdp10_even_field_store_v793)
+          && recog_memoized (p) != CODE_FOR_pdp10_even_field_store)
         volatile_read = 1;
       if (GET_CODE (x) != MULT)
         {
@@ -5935,7 +5935,7 @@ pre_scaled_loop_use_v2222 (rtx begin, rtx reg)
    Both GCSE algorithms use this profitability predicate; neither
    changes the ordinary legality of expression elimination. */
 static int
-preserve_loop_step_v2222 (rtx insn)
+preserve_loop_step (rtx insn)
 {
   rtx set = single_set (insn), dst, src, p;
   int depth = 0;
@@ -5961,7 +5961,7 @@ preserve_loop_step_v2222 (rtx insn)
             depth--;
           }
       }
-  return p && pre_scaled_loop_use_v2222 (p, dst);
+  return p && pre_scaled_loop_use (p, dst);
 }
 
 /* V2216: partial redundancy elimination of a loop-carried step can
@@ -5971,7 +5971,7 @@ preserve_loop_step_v2222 (rtx insn)
    share all scaled uses of the induction variable.  Fully redundant
    expressions and unrelated PRE opportunities remain eligible.  */
 static void
-pre_loop_step_filter_v2216 (struct edge_list *edges)
+pre_loop_step_filter (struct edge_list *edges)
 {
   unsigned int i;
   int e, bb;
@@ -5995,7 +5995,7 @@ pre_loop_step_filter_v2216 (struct edge_list *edges)
             if (!TEST_BIT (pre_delete_map[BLOCK_FOR_INSN (o->insn)->index],
                            index))
               continue;
-            if (preserve_loop_step_v2222 (o->insn))
+            if (preserve_loop_step (o->insn))
               {
                 SET_BIT (excluded, index);
                 if (gcse_file)
@@ -6037,10 +6037,10 @@ pre_gcse ()
      - we know which insns are redundant when we go to create copies  */
 
   if (optimize_size && TARGET_166 && !TARGET_EXTENDED)
-    pre_size_filter_v1854 (edge_list);
+    pre_size_filter (edge_list);
   else if (TARGET_166 && !TARGET_EXTENDED && optimize >= 2
            && flag_strength_reduce && flag_loop_optimize)
-    pre_loop_step_filter_v2216 (edge_list);
+    pre_loop_step_filter (edge_list);
 
   if (TARGET_166 && !TARGET_EXTENDED && optimize >= 2 && !optimize_size)
     pdp10_filter_call_loads (edge_list);

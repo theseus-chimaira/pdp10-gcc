@@ -282,7 +282,7 @@ if [ "$BUILD" = "$SRC" ] && [ "$REGEN" != only ]; then
     : "${TMPDIR:=$HOME/tmp}"
     export TMPDIR
     mkdir -p "$TMPDIR"
-    work=$(mktemp -d "$TMPDIR/pdp10-gcc-build-v1.XXXXXXXX")
+    work=$(mktemp -d "$TMPDIR/pdp10-gcc-build.XXXXXXXX")
     printf 'Build directory: %s\n' "$work"
     cd "$work"
     if [ "$REGEN" = no ]; then
@@ -303,7 +303,7 @@ fi
 case "$PDP10_PREFIX" in /*) ;; *) PDP10_PREFIX="$PWD/$PDP10_PREFIX" ;; esac
 : "${PREFIX:=$PDP10_PREFIX}"
 case "$PREFIX" in /*) ;; *) PREFIX="$PWD/$PREFIX" ;; esac
-. "$SRC/install-priv-v1.sh"
+. "$SRC/install-priv.sh"
 PDP10_INSTALL_PRIV=${PDP10_INSTALL_PRIV:-${PDP10_GCC_INSTALL_PRIV:-auto}}
 IS_ANDROID=no
 if [ -d /system ] || [ "$(uname -o 2>/dev/null || true)" = Android ]; then
@@ -445,7 +445,7 @@ echo "==> stage compiler installation"
 : "${TMPDIR:=$HOME/tmp}"
 export TMPDIR
 mkdir -p "$TMPDIR"
-GCC_STAGE=$(mktemp -d "$TMPDIR/gcc-install-v1.XXXXXXXX")
+GCC_STAGE=$(mktemp -d "$TMPDIR/gcc-install.XXXXXXXX")
 trap 'rm -rf "$GCC_STAGE"' EXIT HUP INT TERM
 mkdir -p "$GCC_STAGE/bin" "$GCC_STAGE/$TARGET/bin" \
     "$GCC_STAGE/$TARGET/lib" "$GCC_STAGE/lib/gcc-lib/$TARGET/3.2" \
@@ -488,7 +488,7 @@ FREESTANDING_SRC="$SRC/gcc/config/pdp10/freestanding"
 KCC_SHARED_ROOT=${P10_FREESTANDING_KCC_ROOT:-"$SRC/../kcc"}
 KCC_SHARED_ROOT=$(CDPATH= cd -- "$KCC_SHARED_ROOT" && pwd)
 FREESTANDING_COMMON="$KCC_SHARED_ROOT/runtime/libc"
-test -f "$FREESTANDING_COMMON/build-core-v3.sh" || {
+test -f "$FREESTANDING_COMMON/build-core.sh" || {
     echo 'error: canonical KCC freestanding source checkout required' >&2
     exit 1
 }
@@ -496,28 +496,28 @@ FREESTANDING_DST="$GCC_STAGE/lib/gcc-lib/$TARGET/3.2/freestanding"
 FREESTANDING_INCLUDE="$GCC_STAGE/$TARGET/include"
 P10C_TMPBASE=${TMPDIR:-$HOME/tmp}
 mkdir -p "$P10C_TMPBASE"
-P10C_INSTALL_STAGE=$(mktemp -d "$P10C_TMPBASE/gcc-p10c-install-v3.XXXXXXXX")
+P10C_INSTALL_STAGE=$(mktemp -d "$P10C_TMPBASE/gcc-p10c-install.XXXXXXXX")
 P10_CORE_GCC="$GCC_STAGE/bin/$TARGET-gcc"
 export P10_CORE_GCC
-sh "$FREESTANDING_COMMON/build-core-v3.sh" "$P10C_INSTALL_STAGE"
-sh "$FREESTANDING_SRC/build-stdio-archive-v1.sh" "$FREESTANDING_COMMON" \
-    "$P10C_INSTALL_STAGE/libp10stdio-v1.a" \
-    "$P10C_INSTALL_STAGE/p10stdio-format-v1.s"
-sh "$FREESTANDING_SRC/build-stdio-archive-v2.sh" "$FREESTANDING_COMMON" \
-    "$P10C_INSTALL_STAGE/libp10stdio-v2.a" \
-    "$P10C_INSTALL_STAGE/libp10stdio-daimos-v1.a" \
+sh "$FREESTANDING_COMMON/build-core.sh" "$P10C_INSTALL_STAGE"
+sh "$FREESTANDING_SRC/build-stdio-buffer.sh" "$FREESTANDING_COMMON" \
+    "$P10C_INSTALL_STAGE/libp10stdio-buffer.a" \
+    "$P10C_INSTALL_STAGE/p10stdio-format-buffer.s"
+sh "$FREESTANDING_SRC/build-stdio-integer.sh" "$FREESTANDING_COMMON" \
+    "$P10C_INSTALL_STAGE/libp10stdio-integer.a" \
+    "$P10C_INSTALL_STAGE/libp10stdio-daimos.a" \
     "$P10C_INSTALL_STAGE"
-sh "$FREESTANDING_SRC/build-stdio-archive-v3.sh" "$FREESTANDING_COMMON" \
-    "$P10C_INSTALL_STAGE/libp10stdio-v3.a" \
-    "$P10C_INSTALL_STAGE/p10stdio-format-v3.s"
-sh "$FREESTANDING_SRC/build-math-archive-v1.sh" "$FREESTANDING_COMMON" \
+sh "$FREESTANDING_SRC/build-stdio-float.sh" "$FREESTANDING_COMMON" \
+    "$P10C_INSTALL_STAGE/libp10stdio-float.a" \
+    "$P10C_INSTALL_STAGE/p10stdio-format-float.s"
+sh "$FREESTANDING_SRC/build-math-archive.sh" "$FREESTANDING_COMMON" \
     "$P10C_INSTALL_STAGE"
 # Stage both common views only when the KCC view already exists.
 set -- "$FREESTANDING_DST"
 if [ -d "$PREFIX/lib/kcc/freestanding" ]; then
     set -- "$@" "$GCC_STAGE/lib/kcc/freestanding"
 fi
-sh "$FREESTANDING_COMMON/install-core-v3.sh" "$P10C_INSTALL_STAGE" "$@"
+sh "$FREESTANDING_COMMON/install-core.sh" "$P10C_INSTALL_STAGE" "$@"
 if [ "$TARGET" = pdp10-dec-none ]; then
     for multilib in . raw72 pdp6 pdp6/raw72; do
         test -s "$GCC_EXEC_DIR/$multilib/libgcc.a" || {
@@ -525,18 +525,18 @@ if [ "$TARGET" = pdp10-dec-none ]; then
             exit 1
         }
     done
-    sh "$FREESTANDING_SRC/build-raw72-libc-v39.sh" "$P10C_INSTALL_STAGE" \
+    sh "$FREESTANDING_SRC/build-raw72-libc.sh" "$P10C_INSTALL_STAGE" \
         "$GCC_EXEC_DIR/raw72/freestanding"
-    sh "$FREESTANDING_SRC/build-raw72-optional-v46.sh" "$FREESTANDING_COMMON" \
+    sh "$FREESTANDING_SRC/build-raw72-optional.sh" "$FREESTANDING_COMMON" \
         "$GCC_EXEC_DIR/raw72/freestanding"
 fi
 install -d "$FREESTANDING_INCLUDE"
 install -m 644 "$P10C_INSTALL_STAGE"/libp10stdio*.a \
     "$P10C_INSTALL_STAGE"/p10stdio-*.s \
-    "$P10C_INSTALL_STAGE/libp10math-v1.a" "$P10C_INSTALL_STAGE"/p10math-*-v1.s "$FREESTANDING_DST/"
+    "$P10C_INSTALL_STAGE/libp10math.a" "$P10C_INSTALL_STAGE"/p10math-*.s "$FREESTANDING_DST/"
 install -m 644 "$FREESTANDING_SRC"/include/*.h \
-    "$KCC_SHARED_ROOT/self/include/p10bytes-v2.h" \
-    "$KCC_SHARED_ROOT/self/include/p10heap-arena-v1.h" \
+    "$KCC_SHARED_ROOT/self/include/p10bytes.h" \
+    "$KCC_SHARED_ROOT/self/include/p10heap-arena.h" \
     "$KCC_SHARED_ROOT/self/include/math.h" "$FREESTANDING_INCLUDE/"
 rm -r "$P10C_INSTALL_STAGE"
 
@@ -552,9 +552,9 @@ if [ "$TARGET" = pdp10-dec-none ] && [ "$PDP10_PREFIX" = "$PREFIX" ]; then
     ln -sf "../../bin/dlink" "$GCC_STAGE/$TARGET/bin/dlink"
 fi
 # Check only the actual directories in the staged installation manifest.
-blocked=$(python3 "$SRC/install-tree-v1.py" check "$GCC_STAGE" "$PREFIX")
+blocked=$(python3 "$SRC/install-tree.py" check "$GCC_STAGE" "$PREFIX")
 p10_install_select "$PREFIX" "${blocked:-$PREFIX}"
-p10_install_run python3 "$SRC/install-tree-v1.py" install "$GCC_STAGE" "$PREFIX"
+p10_install_run python3 "$SRC/install-tree.py" install "$GCC_STAGE" "$PREFIX"
 
 INSTALLED_AS=$("$PREFIX/bin/$TARGET-gcc" -print-prog-name=as)
 # Compare identity rather than spelling: a separate bootstrap prefix is

@@ -79,7 +79,7 @@ static tree digest_init			PARAMS ((tree, tree, int));
 #define PDP10_STRING_CST_9BIT_P(NODE) TREE_LANG_FLAG_1 (NODE)
 #endif
 static HOST_WIDE_INT pdp10_string_cst_logical_length PARAMS ((tree));
-static tree pdp10_char6_string_v1 PARAMS ((tree));
+static tree pdp10_char6_string PARAMS ((tree));
 static void pdp10_complete_array_type_from_string PARAMS ((tree, tree));
 static void pdp10_normalize_asm_operands PARAMS ((tree));
 static void pdp10_normalize_asm_clobbers PARAMS ((tree));
@@ -4135,7 +4135,7 @@ build_c_cast (type, expr)
           && TREE_CODE (type) == POINTER_TYPE
           && TREE_CODE (TREE_TYPE (type)) == INTEGER_TYPE
           && TYPE_PRECISION (TREE_TYPE (type)) == 6)
-        value = pdp10_char6_string_v1 (value);
+        value = pdp10_char6_string (value);
 #endif
 
       /* Convert functions and arrays to pointers,
@@ -4524,7 +4524,7 @@ convert_for_assignment (type, rhs, errtype, fundecl, funname, parmnum)
       && codel == POINTER_TYPE
       && TREE_CODE (TREE_TYPE (type)) == INTEGER_TYPE
       && TYPE_PRECISION (TREE_TYPE (type)) == 6)
-    rhs = pdp10_char6_string_v1 (rhs);
+    rhs = pdp10_char6_string (rhs);
 #endif
 
   if (TREE_CODE (TREE_TYPE (rhs)) == ARRAY_TYPE
@@ -5192,7 +5192,7 @@ pdp10_string_cst_logical_length (str)
    the string literal uses the PDP-10 two-host-byte representation.  */
 
 static tree
-pdp10_char6_string_v1 (str)
+pdp10_char6_string (str)
      tree str;
 {
   const unsigned char *p;
@@ -5380,7 +5380,7 @@ digest_init (type, init, require_constant)
           && TREE_CODE (typ1) == INTEGER_TYPE
           && TYPE_PRECISION (typ1) == 6
           && !PDP10_STRING_WIDE_P (inside_init))
-        inside_init = pdp10_char6_string_v1 (inside_init);
+        inside_init = pdp10_char6_string (inside_init);
 
       if ((typ1 == char_type_node
 	   || typ1 == signed_char_type_node

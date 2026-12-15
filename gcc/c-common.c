@@ -2750,7 +2750,7 @@ c_common_nodes_and_builtins ()
   signed_size_type_node = c_common_signed_type (c_size_type_node);
   set_sizetype (c_size_type_node);
 #ifdef __PDP10_H__
-  (*lang_hooks.decls.pushdecl) (pdp10_char6_type_decl_v1 ());
+  (*lang_hooks.decls.pushdecl) (pdp10_char6_type_decl ());
 #endif
 
   build_common_tree_nodes_2 (flag_short_double);

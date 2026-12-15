@@ -803,13 +803,13 @@ function_invariant_p (x)
   return 0;
 }
 
-#ifdef TARGET_SHARE_INITIAL_SPILLS_V1800
+#ifdef TARGET_SHARE_INITIAL_SPILLS
 /* V1811: use the actual sites, not the aggregate weighted reference
    count (which also charges definitions and liveness).  In particular,
    never move a loop-invariant constant into a deeper loop.  Only the
    rare, two-use candidate needs this scan; no per-pseudo allocation. */
 static int
-constant_use_depth_v1811 (rtx reg, rtx def, int depth)
+constant_use_depth (rtx reg, rtx def, int depth)
 {
   int block, uses = 0;
   for (block = 0; block < n_basic_blocks; block++)
@@ -1043,13 +1043,13 @@ update_equiv_regs ()
 		     in local-alloc!  */
 		  REG_LIVE_LENGTH (regno) *= 2;
 
-#ifdef TARGET_SHARE_INITIAL_SPILLS_V1800
+#ifdef TARGET_SHARE_INITIAL_SPILLS
                   /* V1804: two uses of a one-instruction constant
                      across calls do not justify opening a preserved
                      register.  The existing REG_EQUIV reload machinery
                      supplies the value, without a stack home.  Restrict
                      to a single direct definition and global lifetime. */
-                  if (TARGET_SHARE_INITIAL_SPILLS_V1800 ()
+                  if (TARGET_SHARE_INITIAL_SPILLS ()
                       && !current_function_calls_setjmp
                       && !current_function_has_nonlocal_label
                       && REG_BASIC_BLOCK (regno) < 0
@@ -1060,7 +1060,7 @@ update_equiv_regs ()
                       && GET_CODE (src) == CONST_INT
                       && INTVAL (src) >= 0 && INTVAL (src) <= 0777777
                       && rtx_equal_p (src, XEXP (note, 0))
-                      && constant_use_depth_v1811 (dest, insn, loop_depth))
+                      && constant_use_depth (dest, insn, loop_depth))
                     REG_LIVE_LENGTH (regno) = -2;
 #endif
 

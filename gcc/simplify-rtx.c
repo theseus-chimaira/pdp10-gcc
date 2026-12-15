@@ -25,8 +25,8 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 
 #include "rtl.h"
 /* Native wide arithmetic constant conversion (defined in expmed.c). */
-extern HOST_WIDE_INT pdp10_arith_const_value_v377 PARAMS ((rtx, enum machine_mode));
-extern rtx pdp10_arith_const_v377 PARAMS ((HOST_WIDE_INT, enum machine_mode));
+extern HOST_WIDE_INT pdp10_arith_const_value PARAMS ((rtx, enum machine_mode));
+extern rtx pdp10_arith_const PARAMS ((HOST_WIDE_INT, enum machine_mode));
 
 #include "tm_p.h"
 #include "regs.h"
@@ -957,7 +957,7 @@ simplify_binary_operation (code, mode, op0, op1)
 	      else if (GET_CODE (lhs) == MULT
 		       && GET_CODE (XEXP (lhs, 1)) == CONST_INT)
 		{
-		  coeff0 = pdp10_arith_const_value_v377 (XEXP (lhs, 1), mode), lhs = XEXP (lhs, 0);
+		  coeff0 = pdp10_arith_const_value (XEXP (lhs, 1), mode), lhs = XEXP (lhs, 0);
 		  had_mult = 1;
 		}
 	      else if (GET_CODE (lhs) == ASHIFT
@@ -974,7 +974,7 @@ simplify_binary_operation (code, mode, op0, op1)
 	      else if (GET_CODE (rhs) == MULT
 		       && GET_CODE (XEXP (rhs, 1)) == CONST_INT)
 		{
-		  coeff1 = pdp10_arith_const_value_v377 (XEXP (rhs, 1), mode), rhs = XEXP (rhs, 0);
+		  coeff1 = pdp10_arith_const_value (XEXP (rhs, 1), mode), rhs = XEXP (rhs, 0);
 		  had_mult = 1;
 		}
 	      else if (GET_CODE (rhs) == ASHIFT
@@ -992,7 +992,7 @@ simplify_binary_operation (code, mode, op0, op1)
                     + (unsigned HOST_WIDE_INT) coeff1;
                   HOST_WIDE_INT value = (HOST_WIDE_INT) sum;
                   tem = simplify_gen_binary (MULT, mode, lhs,
-                    pdp10_arith_const_v377 (value, mode));
+                    pdp10_arith_const (value, mode));
 		  return (GET_CODE (tem) == MULT && ! had_mult) ? 0 : tem;
 		}
 	    }
@@ -1197,7 +1197,7 @@ simplify_binary_operation (code, mode, op0, op1)
 	  /* Convert multiply by constant power of two into shift unless
 	     we are still generating RTL.  This test is a kludge.  */
 	  if (GET_CODE (trueop1) == CONST_INT
-	      && (val = exact_log2 (pdp10_arith_const_value_v377 (trueop1, mode))) >= 0
+	      && (val = exact_log2 (pdp10_arith_const_value (trueop1, mode))) >= 0
 	      /* If the mode is larger than the host word size, and the
 		 uppermost bit is set, then this isn't a power of two due
 		 to implicit sign extension.  */
@@ -1300,7 +1300,7 @@ simplify_binary_operation (code, mode, op0, op1)
 	  /* Convert divide by power of two into shift (divide by 1 handled
 	     below).  */
 	  if (GET_CODE (trueop1) == CONST_INT
-	      && (arg1 = exact_log2 (pdp10_arith_const_value_v377 (trueop1, mode))) > 0)
+	      && (arg1 = exact_log2 (pdp10_arith_const_value (trueop1, mode))) > 0)
 	    return gen_rtx_LSHIFTRT (mode, op0, GEN_INT (arg1));
 
 	  /* ... fall through ...  */
@@ -1351,9 +1351,9 @@ simplify_binary_operation (code, mode, op0, op1)
 	case UMOD:
 	  /* Handle modulus by power of two (mod with 1 handled below).  */
 	  if (GET_CODE (trueop1) == CONST_INT
-	      && exact_log2 (pdp10_arith_const_value_v377 (trueop1, mode)) > 0)
-	    return gen_rtx_AND (mode, op0, pdp10_arith_const_v377
-                         (pdp10_arith_const_value_v377 (trueop1, mode) - 1, mode));
+	      && exact_log2 (pdp10_arith_const_value (trueop1, mode)) > 0)
+	    return gen_rtx_AND (mode, op0, pdp10_arith_const
+                         (pdp10_arith_const_value (trueop1, mode) - 1, mode));
 
 	  /* ... fall through ...  */
 
@@ -2539,7 +2539,7 @@ simplify_subreg (outermode, op, innermode, byte)
 	  || ! have_insn_for (SET, innermode))
       && GET_MODE_SIZE (outermode) <= GET_MODE_SIZE (GET_MODE (op)))
     {
-      return pdp10_memory_subreg_v472 (outermode, op, byte, 0);
+      return pdp10_memory_subreg (outermode, op, byte, 0);
     }
 
   /* Handle complex values represented as CONCAT

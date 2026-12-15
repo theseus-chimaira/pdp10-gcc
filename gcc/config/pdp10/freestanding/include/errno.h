@@ -1,5 +1,5 @@
-#ifndef PDP10_FREESTANDING_ERRNO_V1_H
-#define PDP10_FREESTANDING_ERRNO_V1_H
+#ifndef PDP10_FREESTANDING_ERRNO_H
+#define PDP10_FREESTANDING_ERRNO_H
 
 /* Optional, single-threaded freestanding math runtime.  A hosted OS may
  * provide its own compatible errno object instead of the archive member. */

@@ -941,7 +941,7 @@ round_push (size)
    PUSH/POP use both halves of the pushdown pointer.  A regular SP move
    computes only its address on this target.  */
 static rtx
-pdp10_gen_save_stack_v394 (rtx dest, rtx sp)
+pdp10_gen_save_stack (rtx dest, rtx sp)
 {
   rtx temp, seq;
 
@@ -976,7 +976,7 @@ emit_stack_save (save_level, psave, after)
   rtx (*fcn) PARAMS ((rtx, rtx)) = gen_move_insn;
   enum machine_mode mode = STACK_SAVEAREA_MODE (save_level);
 #ifdef __PDP10_H__
-  fcn = pdp10_gen_save_stack_v394;
+  fcn = pdp10_gen_save_stack;
 #endif
 
 

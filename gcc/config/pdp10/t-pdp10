@@ -5,28 +5,28 @@ USER_H += $(srcdir)/ginclude/pdp10-sixbit.h
 USER_H += $(srcdir)/ginclude/ctype.h
 
 # Generated execution-price constants used by the target cost adapter.
-pdp10.o: $(srcdir)/config/pdp10/pdp6-prices-v2.h \
-         $(srcdir)/config/pdp10/pdp6-prices-v3.h \
-         $(srcdir)/config/pdp10/pdp6-prices-v4.h \
-         $(srcdir)/config/pdp10/pdp6-prices-v5.h \
-         $(srcdir)/config/pdp10/pdp6-prices-v6.h \
-         $(srcdir)/config/pdp10/pdp6-prices-v7.h \
-         $(srcdir)/config/pdp10/pdp6-cost-model-v7.h \
-         $(srcdir)/config/pdp10/pdp6-prices-v8.h \
-         $(srcdir)/config/pdp10/pdp6-prices-v10.h \
-         $(srcdir)/config/pdp10/pdp6-prices-v12.h \
-         $(srcdir)/config/pdp10/pdp6-prices-v13.h \
-         $(srcdir)/config/pdp10/pdp6-prices-v14.h \
-         $(srcdir)/config/pdp10/pdp6-prices-v15.h \
-         $(srcdir)/config/pdp10/pdp6-prices-v22.h \
-         $(srcdir)/config/pdp10/pdp6-prices-v23.h \
-         $(srcdir)/config/pdp10/pdp6-prices-v26.h \
-         $(srcdir)/config/pdp10/pdp6-prices-v34.h \
-         $(srcdir)/config/pdp10/pdp6-prices-v43.h \
-         $(srcdir)/config/pdp10/pdp6-prices-native-v109.h \
-         $(srcdir)/config/pdp10/pdp6-prices-portable-v109.h \
-         $(srcdir)/config/pdp10/pdp6-inline-float-prices-v113.h \
-         $(srcdir)/config/pdp10/pdp6-inline-float-prices-v225.h
+pdp10.o: $(srcdir)/config/pdp10/pdp6-prices-base.h \
+         $(srcdir)/config/pdp10/pdp6-prices-memory-float.h \
+         $(srcdir)/config/pdp10/pdp6-prices-register-arithmetic.h \
+         $(srcdir)/config/pdp10/pdp6-prices-stack-branch.h \
+         $(srcdir)/config/pdp10/pdp6-prices-byte-memory.h \
+         $(srcdir)/config/pdp10/pdp6-prices-scalar-bounds.h \
+         $(srcdir)/config/pdp10/pdp6-cost-model.h \
+         $(srcdir)/config/pdp10/pdp6-prices-memory-update.h \
+         $(srcdir)/config/pdp10/pdp6-prices-literal-byte-halfword.h \
+         $(srcdir)/config/pdp10/pdp6-prices-block-transfer.h \
+         $(srcdir)/config/pdp10/pdp6-prices-rebuilt-byte.h \
+         $(srcdir)/config/pdp10/pdp6-prices-zero-both.h \
+         $(srcdir)/config/pdp10/pdp6-prices-byte-pointer-bounds.h \
+         $(srcdir)/config/pdp10/pdp6-prices-unary-boolean.h \
+         $(srcdir)/config/pdp10/pdp6-prices-shift-bounds.h \
+         $(srcdir)/config/pdp10/pdp6-prices-scale-float.h \
+         $(srcdir)/config/pdp10/pdp6-prices-compare-skip.h \
+         $(srcdir)/config/pdp10/pdp6-prices-softdf-nonbare.h \
+         $(srcdir)/config/pdp10/pdp6-prices-native.h \
+         $(srcdir)/config/pdp10/pdp6-prices-portable.h \
+         $(srcdir)/config/pdp10/pdp6-inline-float-prices-widen.h \
+         $(srcdir)/config/pdp10/pdp6-inline-float-prices-narrow.h
 
 # Shared driver/backend architecture-name table.
-gcc.o pdp10.o: $(srcdir)/config/pdp10/pdp10-cpu-names-v71.h
+gcc.o pdp10.o: $(srcdir)/config/pdp10/pdp10-cpu-names.h

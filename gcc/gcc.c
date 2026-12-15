@@ -82,7 +82,7 @@ compilation is specified by a string called a "spec".  */
 #include "gcc.h"
 #include "flags.h"
 #ifdef PDP10_CANONICAL_CPU_OPTIONS
-#include "pdp10/pdp10-cpu-names-v71.h"
+#include "pdp10/pdp10-cpu-names.h"
 #endif
 
 #ifdef HAVE_SYS_RESOURCE_H

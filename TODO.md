@@ -3023,7 +3023,7 @@ pdp10-testkit/manifests/PDP6-GCC-PHASE-G-STATIC-20261208-V334.json.
 
 Sources: pdp10-doc/TOOLCHAIN/GCC-PDP6-COMBINED-REPAIR-INSTALL-20261208-V325.MD,
 DAIMOS-PRIMARY-GCC-20261208-V326.MD and
-PDP10-STDIO-SOURCE-CONSOLIDATION-20261208-V329.MD.
+PDP10-STDIO-IMPLEMENTATION.MD#source-consolidation.
 
 ## Historical integration checkpoints (not an active work queue)
 
@@ -4750,7 +4750,7 @@ change or later-CPU/physical-hardware execution qualification.
 Evidence: HOME/tmp/gcc-task-pointer-wrap-v142d.cFmaKNjs.
 Rebase: PDP6-GCC-TYPED-WRAP-REBASE-20261205-V142D.json.
 SHA256: 48713f971fa5cc0ea3fe63f19c7a000b8a234eac2b5d9d6bb28d4e6708e0c22d.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-TYPED-POINTER-WRAP-20261205-V142D.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-POINTER-SEMANTICS.MD#typed-pointer-wrap.
 source_complete=false, deployment_ready=false.
 
 
@@ -4769,7 +4769,7 @@ implementation change.
 Evidence: HOME/tmp/gcc-task-g3-das-v143.MSDA7f52.
 PDP6-GCC-DAS-OPTIMIZER-INVENTORY-20261205-V143.json.
 SHA256: 4943c3c530135d7720d809ac6cb1529e423eead4db8dda1b0bc494133e6c2a48.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-DAS-OPTIMIZER-20261205-V143.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-DAS-QUALIFICATION.MD#optimizer.
 source_complete=false, deployment_ready=false.
 
 
@@ -4785,7 +4785,7 @@ execution qualification. G4-G7 open.
 Evidence: HOME/tmp/gcc-task-g3-encoding-v144.IEMt626D.
 PDP6-GCC-DAS-ENCODING-REBASE-20261205-V144.json.
 SHA256: cedafc245f39cadf36813d15c13cd86671b7cbf29e8fed3a0f7a7fb004b9595e.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-DAS-BASE-ENCODING-20261205-V144.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-DAS-ENCODING.MD#base-encoding.
 source_complete=false, deployment_ready=false.
 
 
@@ -4802,7 +4802,7 @@ or native guest execution qualification.
 Evidence: HOME/tmp/gcc-task-g3-operands-v145.6tGYkYl1.
 PDP6-GCC-DAS-OPERAND-REBASE-20261205-V145B.json.
 SHA256: f851d68e46ddcb62d9ac5f88657551802ca288b4b25756e1991a12bbf582a074.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-DAS-OPERANDS-20261205-V145B.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-DAS-ENCODING.MD#operands.
 source_complete=false, deployment_ready=false.
 
 
@@ -4819,7 +4819,7 @@ hardware qualification.
 Evidence: HOME/tmp/gcc-task-g3-mnemonic-v146.ctgBrzkt.
 PDP6-GCC-DAS-MNEMONIC-REBASE-20261205-V146B.json.
 SHA256: 932e36a4d9126239faef752cdb14b0fb282087a36e9e1342cee30deb7eb7709a.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-DAS-MNEMONICS-20261205-V146B.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-DAS-ENCODING.MD#mnemonics.
 source_complete=false, deployment_ready=false.
 
 
@@ -4836,7 +4836,7 @@ execution qualification.
 Evidence: HOME/tmp/gcc-task-g3-quotes-v147.Mb5I2ldX.
 PDP6-GCC-DAS-QUOTED-REBASE-20261205-V147E.json.
 SHA256: ad567e71d9064dc4750115c632b5222e1e1de8e9c858f0fc7c98f62b363cfa27.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-DAS-QUOTED-LITERALS-20261205-V147E.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-DAS-ENCODING.MD#quoted-literals.
 source_complete=false, deployment_ready=false.
 
 
@@ -4852,7 +4852,7 @@ physical hardware or native guest execution qualification.
 Evidence: HOME/tmp/gcc-task-g3-fields-v148.KlHlcCT7.
 PDP6-GCC-DAS-MIXED-REBASE-20261205-V148C.json.
 SHA256: 29d06cf0670eaf39fb2cbdccbeaf15dfea5834f6fb9898f0ee617040a23351a9.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-DAS-MIXED-LITERALS-20261205-V148C.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-DAS-ENCODING.MD#mixed-literals.
 source_complete=false, deployment_ready=false.
 
 
@@ -4868,7 +4868,7 @@ Remaining G3c and G4-G7 open. No production install or commit.
 Evidence: HOME/tmp/gcc-task-g3-reloc-v149.xMuYerb0.
 PDP6-GCC-DLINK-LH18-REBASE-20261205-V149.json.
 SHA256: 6aed89d648547230e3ac5983ddb45324b809e65f7ba5c5f9dc39d7eb8a063fca.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-DLINK-LH18-20261205-V149.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-DLINK-RELOCATIONS.MD#lh18.
 source_complete=false, deployment_ready=false.
 
 
@@ -4885,7 +4885,7 @@ native guest execution or physical hardware qualification.
 Evidence: HOME/tmp/gcc-task-g3-dot-v150.y0LcNrwW.
 PDP6-GCC-DAS-DOT-REBASE-20261205-V150A.json.
 SHA256: cd748e4944e87fbf6a98b9416e52bfb39aa588fcef06f1fff333897f4cd9714c.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-DAS-DOT-SECTION-20261205-V150A.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-DAS-RELOCATIONS.MD#dot-section.
 source_complete=false, deployment_ready=false.
 
 
@@ -4904,7 +4904,7 @@ G3c2b closed in bounded DOBJ scope; no install or commit.
 Evidence: HOME/tmp/gcc-task-g3-addend-v151.g2qrlBKX.
 PDP6-GCC-DAS-RELOC-REBASE-20261205-V151.json.
 SHA256: 39b198a68f777621d0f3e230f6f3bcc941363fc1d1501a8a2600de3e69847617.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-DAS-RELOC-ADDENDS-20261205-V151.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-DAS-RELOCATIONS.MD#reloc-addends.
 source_complete=false, deployment_ready=false.
 
 
@@ -4920,7 +4920,7 @@ G3c2c1 closed in bounded scope. No production installation or commit.
 Evidence: HOME/tmp/gcc-task-g3-dxr-v152.OV6nZrmC.
 PDP6-GCC-DAS-DIRECT-RH18-REBASE-20261205-V152.json.
 SHA256: 839196e39a9afb45db8bb3fa6758aa23f6f6259d4603f5c63862855012c53a63.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-DAS-DIRECT-RH18-20261205-V152.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-DAS-RELOCATIONS.MD#direct-rh18.
 source_complete=false, deployment_ready=false.
 
 
@@ -4936,7 +4936,7 @@ G3c2c2 closed in bounded scope. No production install or commit.
 Evidence: HOME/tmp/gcc-task-g3-forward-v153.Zg6vUqqr.
 PDP6-GCC-DAS-FORWARD-ASSIGNMENT-REBASE-20261205-V153.json.
 SHA256: e8d30c9c4e7cc515e05dcebd158e7285f6b3a6fd08063ccf5dd905b7a9a34666.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-DAS-FORWARD-ASSIGNMENT-20261205-V153.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-DAS-RELOCATIONS.MD#forward-assignment.
 source_complete=false, deployment_ready=false.
 
 
@@ -4951,7 +4951,7 @@ guest acceptance outstanding. No production install or commit.
 Evidence: HOME/tmp/gcc-task-g3-word36-v154.ZNRxwLRT.
 PDP6-GCC-DLINK-WORD36-ABSOLUTE-REBASE-20261205-V154.json.
 SHA256: 102baf8843a8b3d801c2dc38be8a65cfac59d6c9d5c2976c7dc0c2c643258ed2.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-DLINK-WORD36-ABSOLUTE-20261205-V154.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-DLINK-RELOCATIONS.MD#word36-absolute.
 source_complete=false, deployment_ready=false.
 
 
@@ -4965,7 +4965,7 @@ DAS size work deferred. No production install or commit.
 Evidence: HOME/tmp/gcc-task-g3-fold-v155.ktvg4o7p.
 PDP6-GCC-DLINK-FOLD-ADDEND-REBASE-20261205-V155.json.
 SHA256: b94d0362c63bf5efad8baea09189ded7e2d85cee1fda9d754ce6e524bb41f6b4.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-DLINK-FOLD-ADDEND-20261205-V155.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-DLINK-RELOCATIONS.MD#fold-addend.
 source_complete=false, deployment_ready=false.
 
 
@@ -4978,7 +4978,7 @@ DAS size work deferred. No production install or commit.
 Evidence: HOME/tmp/gcc-task-g3-absmap-v156.dJs0pscj.
 PDP6-GCC-DLINK-ABSOLUTE-MAP-REBASE-20261205-V156.json.
 SHA256: 0f17219939340f3e6a4de4f687c7c3629cb21099d81fc48ed82c870cf930d7ca.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-DLINK-ABSOLUTE-MAP-20261205-V156.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-DLINK-RELOCATIONS.MD#absolute-map.
 source_complete=false, deployment_ready=false.
 
 
@@ -4992,7 +4992,7 @@ optimization deferred. No production installation or commit.
 Evidence: HOME/tmp/gcc-task-g3-pure-v157.GC9mxoPU.
 PDP6-GCC-DLINK-PURE-REBASE-20261205-V157.json.
 SHA256: 21d9882181cb94748743eceb679a5ee8f3cc09bf9f82093fb0e3fec16c6a8755.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-DLINK-PURE-20261205-V157.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-DLINK-PURE-AND-UUO.MD#pure.
 source_complete=false, deployment_ready=false.
 
 
@@ -5007,7 +5007,7 @@ optimization deferred. No production installation or commit.
 Evidence: HOME/tmp/gcc-task-g3-uuo-v158.Qnu3vpx1.
 PDP6-GCC-DLINK-UUO-REFERENCES-REBASE-20261205-V158.json.
 SHA256: ce8096a1a0d684a42b6a35c9bec00bfabe16097d17e4f9c804b8a76abd14045b.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-DLINK-UUO-REFERENCES-20261205-V158.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-DLINK-PURE-AND-UUO.MD#uuo-references.
 source_complete=false, deployment_ready=false.
 
 
@@ -5020,7 +5020,7 @@ optimization deferred. No production installation or commit.
 Evidence: HOME/tmp/gcc-task-g3-uuo-paired-v159.GzHSgtUG.
 PDP6-GCC-DLINK-UUO-PAIRED-REBASE-20261205-V159.json.
 SHA256: a4dce86f99a957d7f4f286a16f78e7853402c8e83d0f3f987353bce9f49d6ae7.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-DLINK-UUO-PAIRED-20261205-V159.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-DLINK-PURE-AND-UUO.MD#uuo-paired.
 source_complete=false, deployment_ready=false.
 
 
@@ -5034,7 +5034,7 @@ optimization deferred. No production installation or commit.
 Evidence: HOME/tmp/gcc-task-g3-dxr-limits-v160.jTqwm7fd.
 PDP6-GCC-DLINK-DXR-LIMITS-REBASE-20261205-V160A.json.
 SHA256: 5977f5aa74396b519aba11cd601fd94211c293f7f54e70a3c732b5308c4e84f8.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-DLINK-DXR-LIMITS-20261205-V160A.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-DLINK-RELOCATIONS.MD#dxr-limits.
 source_complete=false, deployment_ready=false.
 
 
@@ -5347,7 +5347,7 @@ Evidence: HOME/tmp/gcc-task-g5-field-price-v178.nPdMOz2l.
 Candidate: prefix-v178a.
 PDP6-GCC-FIELD-PRICE-FINAL-20261205-V178A.json.
 SHA256: 0fcc446630efca79f6765a92aea8d4f60b3f3db89ac1f321d8211105d62d1100.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-FIELD-PRICE-20261205-V178A.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-EXPMED-AND-FIELD.MD#field-price.
 source_complete=false, deployment_ready=false.
 
 
@@ -5399,7 +5399,7 @@ Evidence: HOME/tmp/gcc-task-g5-field-index-v181.a5tnl84O.
 Candidate: prefix-v181a.
 PDP6-GCC-FIELD-INDEX-FINAL-20261205-V181A.json.
 SHA256: 38744a78d6fc3e261267d47d3326ffd9ca3af9e01bd7205e79acfb88caa447b6.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-FIELD-INDEX-20261205-V181A.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-EXPMED-AND-FIELD.MD#field-index.
 source_complete=false, deployment_ready=false.
 
 
@@ -5483,7 +5483,7 @@ Evidence: HOME/tmp/gcc-task-g5-split-v187.2h2wI2TG.
 Candidate: prefix-v187c.
 PDP6-GCC-PACKED-NAMED-FINAL-20261205-V187C.json.
 SHA256: 89168a42a186555c5145110fcddbc90fc8de57336bf5bf7928c923deae16e390.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PACKED-NAMED-20261205-V187C.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PACKED-ADDRESSING.MD#packed-named.
 source_complete=false, deployment_ready=false.
 
 
@@ -5499,7 +5499,7 @@ Evidence: HOME/tmp/gcc-task-g5-volatile-array-v188.nLJBW3G3.
 Candidate: prefix-v188a.
 PDP6-GCC-PACKED-VOLATILE-ARRAY-FINAL-20261205-V188A.json.
 SHA256: eb1e17d9a49d821844ac8576ae18f08fdbef7f8b77111a2664e30795a1e95e4e.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PACKED-VOLATILE-ARRAY-20261205-V188A.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PACKED-ACCESS.MD#packed-volatile-array.
 source_complete=false, deployment_ready=false.
 
 
@@ -5515,7 +5515,7 @@ Evidence: HOME/tmp/gcc-task-g5-param-array-v189.cDz1WP8S.
 Candidate: prefix-v189a.
 PDP6-GCC-PACKED-PARAM-ARRAY-FINAL-20261205-V189A.json.
 SHA256: c60f4b95d118ec20aa730e31fa3a22bb0750a31dd729c8b6e979c358149560b3.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PACKED-PARAM-ARRAY-20261205-V189A.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PACKED-ADDRESSING.MD#packed-param-array.
 source_complete=false, deployment_ready=false.
 
 
@@ -5531,7 +5531,7 @@ Evidence: HOME/tmp/gcc-task-g5-nested-root-v190.89o7BPl1.
 Candidate: prefix-v190a.
 PDP6-GCC-PACKED-NESTED-ROOT-FINAL-20261205-V190A.json.
 SHA256: 11ed037e17e9f8a7d22918fe66faea2699e250cac79e2184488746b2c2cf792f.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PACKED-NESTED-ROOT-20261205-V190A.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PACKED-ADDRESSING.MD#packed-nested-root.
 source_complete=false, deployment_ready=false.
 
 
@@ -5547,7 +5547,7 @@ Evidence: HOME/tmp/gcc-task-g5-indirect-root-v191.xJho5gAd.
 Candidate: prefix-v191a.
 PDP6-GCC-PACKED-INDIRECT-ROOT-FINAL-20261205-V191A.json.
 SHA256: 0c8a9b71af336ef7cd0b0ba7e58e3150759442a00d67b6b38cc6a78ec8ec18e6.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PACKED-INDIRECT-ROOT-20261205-V191A.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PACKED-ADDRESSING.MD#packed-indirect-root.
 source_complete=false, deployment_ready=false.
 
 
@@ -5563,7 +5563,7 @@ Evidence: HOME/tmp/gcc-task-g5-union-root-v192.wxtrpVHL.
 Candidate remains v191a.
 PDP6-GCC-PACKED-UNION-FINAL-20261205-V192.json.
 SHA256: fefc246890c827003c14b0ea4cc59ba773730ef286ed3ca709550d8babcf86f5.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PACKED-UNION-20261205-V192.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PACKED-LAYOUT.MD#packed-union.
 source_complete=false, deployment_ready=false.
 
 
@@ -5580,7 +5580,7 @@ Evidence: HOME/tmp/gcc-task-g5-mixed-stride-v193.D4Kn96qw.
 Candidate: prefix-v193a.
 PDP6-GCC-PACKED-MIXED-STRIDE-FINAL-20261205-V193A.json.
 SHA256: b9306acca0ff762b36dd59bb387f8bc2754f30000ab19bf858c30430aaafa462.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PACKED-MIXED-STRIDE-20261205-V193A.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PACKED-LAYOUT.MD#packed-mixed-stride.
 source_complete=false, deployment_ready=false.
 
 
@@ -5596,7 +5596,7 @@ Evidence: HOME/tmp/gcc-task-g5-mixed-grid-v194.cHiCCilo.
 Candidate remains v193a.
 PDP6-GCC-PACKED-MIXED-GRID-FINAL-20261205-V194.json.
 SHA256: 43f5ef21c1883c73679f77eb0d81491eafefa54b6d48387e56f7fe9cd4df34d3.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PACKED-MIXED-GRID-20261205-V194.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PACKED-LAYOUT.MD#packed-mixed-grid.
 source_complete=false, deployment_ready=false.
 
 
@@ -5612,7 +5612,7 @@ Evidence: HOME/tmp/gcc-task-g5-mixed-pair-v195.ygrXOtFC.
 Candidate: prefix-v195b.
 PDP6-GCC-PACKED-MIXED-PAIR-FINAL-20261206-V195B.json.
 SHA256: 5de649ba98bc3b7738af310abdfd73ee4e3ee93cfbdca73ca40fb5b8e7da2136.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PACKED-MIXED-PAIR-20261206-V195B.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PACKED-LAYOUT.MD#packed-mixed-pair.
 source_complete=false, deployment_ready=false.
 
 
@@ -5629,7 +5629,7 @@ Evidence: HOME/tmp/gcc-task-g5-volatile-pair-v196.RCR84OqQ.
 Candidate: prefix-v196a.
 PDP6-GCC-PACKED-VOLATILE-PAIR-FINAL-20261206-V196A.json.
 SHA256: 04f8eb4beb5fc46909ad7fcdbce5437fcc2748104cd652c369f27b89bcce1342.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PACKED-VOLATILE-PAIR-20261206-V196A.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PACKED-ACCESS.MD#packed-volatile-pair.
 source_complete=false, deployment_ready=false.
 
 
@@ -5641,7 +5641,7 @@ source_complete=false, deployment_ready=false.
 Candidate: HOME/tmp/gcc-packed-sf-v197.nauzWRgi/prefix-v197b.
 Manifest: PDP6-GCC-PACKED-SF-FINAL-20261206-V197B.json.
 SHA256: 287d3215f8eed03d9554e9595a04db383558e14dfcc71cfc7a905a5c412d8bec.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PACKED-SF-20261206-V197B.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PACKED-ACCESS.MD#packed-sf.
 No production install, commit or full cross-CPU sweep.
 source_complete=false, deployment_ready=false.
 
@@ -5654,7 +5654,7 @@ source_complete=false, deployment_ready=false.
 Candidate: HOME/tmp/gcc-packed-pair-v198.FRBL3kd1/prefix-v198b.
 Manifest: PDP6-GCC-PACKED-PAIR-ACCESS-FINAL-20261206-V198B.json.
 SHA256: a6fe77351739decf3aa9084091aaf4a3f9462d0eccd9fe35f9b7767ba18f7188.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PACKED-PAIR-ACCESS-20261206-V198B.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PACKED-ACCESS.MD#packed-pair-access.
 No production install, commit or full cross-CPU sweep.
 source_complete=false, deployment_ready=false.
 
@@ -5667,7 +5667,7 @@ source_complete=false, deployment_ready=false.
 Candidate: HOME/tmp/gcc-packed-di-v199.XueslEgu/prefix-v199b.
 Manifest: PDP6-GCC-PACKED-DI-FINAL-20261206-V199B.json.
 SHA256: 9a92ff147599b42ffbaf2d0d6010d7270479e0344a0bdc6fab5977bebd01fadc.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PACKED-DI-20261206-V199B.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PACKED-ACCESS.MD#packed-di.
 No RAM/speed claim, production install, commit or full cross-CPU sweep.
 source_complete=false, deployment_ready=false.
 
@@ -5681,7 +5681,7 @@ source_complete=false, deployment_ready=false.
 Candidate: HOME/tmp/gcc-packed-split-v200.r7JJNpjJ/prefix-v200b.
 Manifest: PDP6-GCC-PACKED-SPLIT-FINAL-20261206-V200B.json.
 SHA256: 252e090339ae387c61de1eae13a7601404754a524688d0e5a4fb27f196c8f31f.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PACKED-SPLIT-20261206-V200B.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PACKED-ACCESS.MD#packed-split.
 No RAM/speed claim, production install, commit or full cross-CPU sweep.
 source_complete=false, deployment_ready=false.
 
@@ -5694,7 +5694,7 @@ source_complete=false, deployment_ready=false.
 Candidate: HOME/tmp/gcc-packed-symbol-v201.EWt3mEDi/prefix-v201a.
 Manifest: PDP6-GCC-PACKED-SYMBOL-FINAL-20261206-V201A.json.
 SHA256: d4d9aa8d3847900a6fda0c3ebbb6cbea9c942757c24a2f599db4484d9461e7fc.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PACKED-SYMBOL-20261206-V201A.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PACKED-ADDRESSING.MD#packed-symbol.
 No RAM/speed claim, production install, commit or full cross-CPU sweep.
 source_complete=false, deployment_ready=false.
 
@@ -5707,7 +5707,7 @@ source_complete=false, deployment_ready=false.
 Candidate: HOME/tmp/gcc-packed-scalar-v202.KLHQL5us/prefix-v202a.
 Manifest: PDP6-GCC-PACKED-SCALAR-FINAL-20261206-V202A.json.
 SHA256: 804aaa1838997321530a790d43a262f7e1d36d1fd4a64d2ec0efaa09fdb9ace3.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PACKED-SCALAR-TRANSACTIONS-20261206-V202A.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PACKED-ACCESS.MD#packed-scalar-transactions.
 No physical timing or general RAM/speed claim, production install,
 commit or full cross-CPU sweep.
 source_complete=false, deployment_ready=false.
@@ -5722,7 +5722,7 @@ source_complete=false, deployment_ready=false.
 Candidate: HOME/tmp/gcc-packed-width-v203.iNo9d35x/prefix-v203a.
 Manifest: PDP6-GCC-PACKED-WIDE-FINAL-20261206-V203A.json.
 SHA256: c5af8a69228bc14e45ca91e004e659257f82fbb628ff37b251a143d4e1e8d478.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PACKED-WIDE-FIELDS-20261206-V203A.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PACKED-LAYOUT.MD#packed-wide-fields.
 No fair RAM/speed comparison with incorrect baseline, physical
 timing claim, production install, commit or full cross-CPU sweep.
 source_complete=false, deployment_ready=false.
@@ -5737,7 +5737,7 @@ source_complete=false, deployment_ready=false.
 Candidate: HOME/tmp/gcc-packed-ctor-v204.pRbldIFR/prefix-v204c.
 Manifest: PDP6-GCC-PACKED-ELEMENT-FINAL-20261206-V204C.json.
 SHA256: 754bf005e362adedef5b57dad9c458f1674ab5a0249b0c13093b3518284662ca.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PACKED-ELEMENT-ADDRESS-20261206-V204C.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PACKED-ADDRESSING.MD#packed-element-address.
 No fair RAM/speed comparison with incorrect baseline, full DAIMOS
 integration claim, production install, commit or full cross-CPU sweep.
 source_complete=false, deployment_ready=false.
@@ -5752,7 +5752,7 @@ source_complete=false, deployment_ready=false.
 Candidate: HOME/tmp/gcc-packed-sc-v205.BqNSuPN2/prefix-v205a.
 Manifest: PDP6-GCC-PACKED-PRICE-FINAL-20261206-V205A.json.
 SHA256: e4ee02b5fa0f05d6724baede3aa1f08aeb04096ff447aa1a019aa69c81f623b3.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PACKED-PRICE-20261206-V205A.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PACKED-ACCESS.MD#packed-price.
 No natural producer or full timing claim, production install,
 commit or full cross-CPU sweep.
 source_complete=false, deployment_ready=false.
@@ -5977,7 +5977,7 @@ Private prefix HOME/tmp/gcc-das-host-v218.qWzTNH9h/prefix-v218.
 No compiler change, new guest sweep, installation or commit.
 Manifest: PDP6-GCC-DAS-HOST-REQUALIFICATION-FINAL-20261206-V218.json.
 SHA256: 4d8a988375a526e2f993c89d0ea97f6d9504196c14a8d86be3091d8069021193.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-DAS-HOST-REQUALIFICATION-20261206-V218.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-DAS-QUALIFICATION.MD#host-requalification.
 source_complete=false, deployment_ready=false.
 
 
@@ -5996,7 +5996,7 @@ Unchanged v205a/v218. Two identical audit reports; no full guest
 sweep, production installation or commit.
 Manifest: PDP6-GCC-FLOATING-REBIND-FINAL-20261206-V219.json.
 SHA256: cbdd822048b01169bc8461d83a6e6db0158ff73f50e7b0a3a579024d073c67cd.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-FLOATING-REBIND-20261206-V219.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-RUNTIME-AND-OBSERVER-QUALIFICATION.MD#floating-rebind.
 source_complete=false, deployment_ready=false.
 
 
@@ -6030,7 +6030,7 @@ source_complete=false, deployment_ready=false.
 Private prefix HOME/tmp/gcc-runtime-v221.7VFGSCf8/prefix-v221.
 Manifest: PDP6-GCC-RUNTIME-REBIND-FINAL-20261206-V221.json.
 SHA256: 12354b44f05eb2544970f2e45576d3e5edfbd36d0e983f6b1ef36b317eb1ea5a.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-RUNTIME-REBIND-20261206-V221.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-RUNTIME-AND-OBSERVER-QUALIFICATION.MD#runtime-archives-and-host-das-equivalence.
 source_complete=false, deployment_ready=false.
 
 
@@ -6044,7 +6044,7 @@ source_complete=false, deployment_ready=false.
 
 Manifest: PDP6-GCC-OBSERVER-REBIND-FINAL-20261206-V222.json.
 SHA256: 8053097de5d7373b3a8597aafc87474eda6ff3e27370aef52c971c69cdc19beb.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-OBSERVER-REBIND-20261206-V222.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-RUNTIME-AND-OBSERVER-QUALIFICATION.MD#injection-and-marked-memory-requests.
 source_complete=false, deployment_ready=false.
 
 
@@ -6056,7 +6056,7 @@ source_complete=false, deployment_ready=false.
 
 Manifest: PDP6-GCC-PROVENANCE-REBIND-FINAL-20261206-V223.json.
 SHA256: edcfc6590685bfd496723532eff88b08d8249504260ae8ae695337cb62096c40.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PROVENANCE-REBIND-20261206-V223.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-RUNTIME-AND-OBSERVER-QUALIFICATION.MD#natural-producers-and-host-das-equivalence.
 source_complete=false, deployment_ready=false.
 
 
@@ -6095,7 +6095,7 @@ source_complete=false, deployment_ready=false.
 
 Manifest: PDP6-GCC-RUNTIME-REBIND-FINAL-20261206-V226.json.
 SHA256: 651eee63167c01659740ec5328489636f93009b8fa61e3aa3af88277f184f032.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-RUNTIME-REBIND-20261206-V226.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-RUNTIME-AND-OBSERVER-QUALIFICATION.MD#corrected-runtime-and-emitted-inventory.
 source_complete=false, deployment_ready=false.
 
 
@@ -6119,7 +6119,7 @@ source_complete=false, deployment_ready=false.
 
 Manifest: PDP6-GCC-OBSERVER-REBIND-FINAL-20261206-V228.json.
 SHA256: 53235d24ed294341944ede26d172284ca461ecb5ea57bc84f613891103edea91.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-OBSERVER-REBIND-20261206-V228.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-RUNTIME-AND-OBSERVER-QUALIFICATION.MD#synthetic-controls-and-transaction-replay.
 source_complete=false, deployment_ready=false.
 
 
@@ -6131,7 +6131,7 @@ source_complete=false, deployment_ready=false.
 
 Manifest: PDP6-GCC-PROVENANCE-REBIND-FINAL-20261206-V229.json.
 SHA256: 6f3398a0644339a5b78038f4af1dd782456750799607e7b3621009129b0b5655.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PROVENANCE-REBIND-20261206-V229.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-RUNTIME-AND-OBSERVER-QUALIFICATION.MD#corrected-producer-and-staged-das-equivalence.
 source_complete=false, deployment_ready=false.
 
 
@@ -6196,7 +6196,7 @@ source_complete=false, deployment_ready=false.
 
 Manifest: PDP6-GCC-REBIND-FINAL-20261206-V234.json.
 SHA256: d49a27bc4ff9fea98882da1fcfce9f99926ffd7fea8939c072375b8c1095d335.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-REBIND-20261206-V234.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-EVIDENCE-REBIND.MD#instruction-length-correction.
 source_complete=false, deployment_ready=false.
 
 
@@ -6239,7 +6239,7 @@ source_complete=false, deployment_ready=false.
 
 Manifest: PDP6-GCC-REBIND-FINAL-20261206-V237.json.
 SHA256: 489f6e4e70d4c24535e4a19dd31c528088d3c948b1241e0284dee7742c75bd82.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-REBIND-20261206-V237.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-EVIDENCE-REBIND.MD#indexed-ac0-and-sign-store-constraints.
 source_complete=false, deployment_ready=false.
 
 
@@ -6291,7 +6291,7 @@ source_complete=false, deployment_ready=false.
 
 Manifest: PDP6-GCC-REBIND-FINAL-20261206-V241.json.
 SHA256: 4bc75a90fe0f6c27c366b54a9b50a542c7cbac9306bae23d4b5dc0df45010a89.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-REBIND-20261206-V241.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-EVIDENCE-REBIND.MD#single-word-division-literal-correction.
 source_complete=false, deployment_ready=false.
 
 
@@ -6392,7 +6392,7 @@ Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-CARRY-REPAIR-20261207-V248.MD.
 
 Manifest: PDP6-GCC-REBIND-PARTIAL-20261207-V249.json.
 SHA256: 678f463a4b7c86f22fd43e0877a75d0836fad46b4f8749cea5bb05f366a35206.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-REBIND-PARTIAL-20261207-V249.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-EVIDENCE-REBIND.MD#initial-partial-evidence-replay.
 source_complete=false, deployment_ready=false.
 
 
@@ -6405,7 +6405,7 @@ source_complete=false, deployment_ready=false.
 
 Manifest: PDP6-GCC-REBIND-PARTIAL-20261207-V250.json.
 SHA256: ae3d5ec8b915ef8c61870e9c5ca73b63c3c9afdc5da481c0b104346f5d45f744.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-REBIND-PARTIAL-20261207-V250.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-EVIDENCE-REBIND.MD#producer-replay-and-partial-static-evidence.
 source_complete=false, deployment_ready=false.
 
 
@@ -6421,7 +6421,7 @@ v251 manifest: PDP6-GCC-STATIC-REBIND-FINAL-20261207-V251.json.
 SHA256: ef3a30c04c0d4294a8ce25cdf3bef877b6c09672012102c9c1c6b682b91f3549.
 v252 manifest: PDP6-GCC-XORDISI-REPAIR-FINAL-20261207-V252.json.
 SHA256: 41c53558a5fe206967a60616c4f925878e9a3c6c61523656adfde468da8f172d.
-Permanent results: pdp10-doc/TOOLCHAIN/GCC-PDP6-STATIC-REBIND-20261207-V251.MD,
+Permanent results: pdp10-doc/TOOLCHAIN/GCC-PDP6-EVIDENCE-REBIND.MD#static-rebind,
 GCC-PDP6-XORDISI-REPAIR-20261207-V252.MD.
 source_complete=false, deployment_ready=false.
 
@@ -6434,7 +6434,7 @@ source_complete=false, deployment_ready=false.
 
 Manifest: PDP6-GCC-REBIND-FINAL-20261207-V253.json.
 SHA256: 0e3329cb2b50eeff48329b48816e735fff8a464453bad05f3f1eab262b6add0f.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-REBIND-AND-PAIR-ARITHMETIC-20261207-V253.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-EVIDENCE-REBIND.MD#rebind-and-pair-arithmetic.
 source_complete=false, deployment_ready=false.
 
 
@@ -6516,7 +6516,7 @@ source_complete=false, deployment_ready=false.
 
 Manifest: PDP6-GCC-REBIND-FINAL-20261207-V259.json.
 SHA256: 5bf62ffa4e28faa1a547c7a424350f92b35b972d166c77d684e18da90ea6df7d.
-Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-PRECISION-REBIND-20261207-V259.MD.
+Permanent result: pdp10-doc/TOOLCHAIN/GCC-PDP6-EVIDENCE-REBIND.MD#precision-rebind.
 source_complete=false, deployment_ready=false.
 
 
@@ -6561,7 +6561,7 @@ roots remain. Live DAS/KCC, broader timing and G6/G7 open.
 Two final audits identical. No compiler change, install or commit.
 Next: remaining narrow semantic obligations, MOVHI priority and
 dynamic loadhi stack/code cost.
-Documentation: pdp10-doc/TOOLCHAIN/GCC-PDP6-NARROW-REBIND-20261207-V261.MD.
+Documentation: pdp10-doc/TOOLCHAIN/GCC-PDP6-EVIDENCE-REBIND.MD#narrow-rebind.
 Manifest: pdp10-testkit/manifests/PDP6-GCC-REBIND-FINAL-20261207-V261.json.
 SHA256: a128524325bcd4b095853590a9c7b711cf634efb98832c52a3d557de60651986.
 source_complete=false, deployment_ready=false.
@@ -7264,7 +7264,7 @@ Current 723985 length annotations, 98 exact, 826 changed.
   evidence for affected cases; remaining runtime/FP dependencies.
 - [ ] Continue original finite G2/G5 coverage, then G6/G7.
 
-See pdp10-doc/TOOLCHAIN/GCC-PDP6-NATURAL-GUEST-REBIND-20261207-V288.MD.
+See pdp10-doc/TOOLCHAIN/GCC-PDP6-EVIDENCE-REBIND.MD#natural-guest-rebind.
 No source change, production install or commit. v261 last integrated.
 
 
@@ -7304,7 +7304,7 @@ evidence retained. Historical observer rebind complete.
 - [ ] Rebind ordered memory requests, price/timing and runtime/FP dependencies.
 - [ ] Continue original finite G2/G5 coverage, then G6/G7.
 
-See pdp10-doc/TOOLCHAIN/GCC-PDP6-PRODUCER-REBIND-20261207-V290.MD.
+See pdp10-doc/TOOLCHAIN/GCC-PDP6-EVIDENCE-REBIND.MD#producer-rebind.
 No compiler source change, install or commit. v287 private
 candidate; v261 last integrated.
 
@@ -7325,7 +7325,7 @@ AAP/model intervals, repeated samples and six negative controls.
   ordered access, price/timing, current runtime/FP/hook dependencies.
 - [ ] Continue original finite G2/G5 coverage, then G6/G7.
 
-See pdp10-doc/TOOLCHAIN/GCC-PDP6-NATURAL-FORM-REBIND-20261207-V291-V292.MD.
+See pdp10-doc/TOOLCHAIN/GCC-PDP6-EVIDENCE-REBIND.MD#natural-form-rebind.
 Compiler unchanged v287, no install or commit, v261 last integrated.
 
 
@@ -7366,7 +7366,7 @@ All 508 original source obligations mapped; no semantic closure.
 - [ ] Continue dynamic/lowering/semantic contexts, ordered requests,
   runtime/FP/hook and timing dependencies; then G6/G7.
 
-See pdp10-doc/TOOLCHAIN/GCC-PDP6-STATIC-SOURCE-REBIND-20261207-V295.MD.
+See pdp10-doc/TOOLCHAIN/GCC-PDP6-EVIDENCE-REBIND.MD#static-source-rebind.
 Compiler unchanged v287; v261 last integrated. No install or commit.
 
 
@@ -7384,7 +7384,7 @@ No fresh guest runs or compiler source change.
   runtime/FP/hook dependencies.
 - [ ] Continue original finite G2/G5 coverage, then G6/G7.
 
-See pdp10-doc/TOOLCHAIN/GCC-PDP6-STATIC-TAIL-REBIND-20261207-V296.MD.
+See pdp10-doc/TOOLCHAIN/GCC-PDP6-EVIDENCE-REBIND.MD#static-tail-rebind.
 No install or commit; v287 private candidate, v261 last integrated.
 
 
@@ -7403,7 +7403,7 @@ All residual request, timing and producer-context obligations open.
   requests, price/timing and runtime/FP/hook dependencies.
 - [ ] Finish G2/G5, then G6/G7.
 
-See pdp10-doc/TOOLCHAIN/GCC-PDP6-DYNAMIC-REBIND-20261207-V297.MD.
+See pdp10-doc/TOOLCHAIN/GCC-PDP6-EVIDENCE-REBIND.MD#dynamic-rebind.
 No compiler change, install or commit; v287 private, v261 integrated.
 
 
@@ -7459,7 +7459,7 @@ cells, two unchanged MD definitions; remaining 722 cells exact.
   evidence reconciliation; continue incomplete v300 queue.
 - [ ] Finish G2/G5, then G6/G7.
 
-See pdp10-doc/TOOLCHAIN/GCC-PDP6-NATURAL-ANNOTATION-REBIND-20261207-V305.MD.
+See pdp10-doc/TOOLCHAIN/GCC-PDP6-EVIDENCE-REBIND.MD#natural-annotation-rebind.
 No compiler source change, installation or commit.
 
 
@@ -7480,7 +7480,7 @@ forms; exact contextual/sequence price rebind remains open.
   affected normalized-form/cost/ordered request reconciliation.
 - [ ] Resume incomplete v300 queue, finish G2/G5, then G6/G7.
 
-See pdp10-doc/TOOLCHAIN/GCC-PDP6-PRODUCER-FLOATING-RUNTIME-REBIND-20261207-V306-V307.MD.
+See pdp10-doc/TOOLCHAIN/GCC-PDP6-RUNTIME-AND-OBSERVER-QUALIFICATION.MD#producer-floating-runtime-rebind.
 No compiler source change, installation or commit.
 
 
@@ -7516,7 +7516,7 @@ bounded evidence, 83 without. Context/cost qualification open.
 - [ ] Runtime execution and ordered request/form/timing joins.
 - [ ] Continue incomplete v300 original coverage; G2/G5 then G6/G7.
 
-See pdp10-doc/TOOLCHAIN/GCC-PDP6-CONTEXT-REBIND-20261208-V309.MD.
+See pdp10-doc/TOOLCHAIN/GCC-PDP6-EVIDENCE-REBIND.MD#context-rebind.
 No compiler source change, installation or commit.
 
 

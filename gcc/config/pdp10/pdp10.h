@@ -476,7 +476,7 @@ extern char *pdp10_char_bytesize_arg;
 
 /* A late CFG rotation may eliminate a jump without creating another.
    Do not enable the general speed-oriented block reordering for -Os. */
-#define TARGET_SIZE_TERMINAL_CHAIN_V1486() \
+#define TARGET_SIZE_TERMINAL_CHAIN() \
   (TARGET_166 && !TARGET_EXTENDED && optimize_size)
 
 /* Define this macro if debugging can be performed even without a
@@ -1534,15 +1534,15 @@ do {								\
    operands.  A Type 166 word ADD needs one instruction and at most one
    destination copy.  Use this conservative size price for expansion
    without changing the costs used by loop and combine heuristics.  */
-#define TARGET_EXPMED_ADD_COST_V598(COST) \
+#define TARGET_EXPMED_ADD_COST(COST) \
   ((optimize_size && TARGET_166 && !TARGET_EXTENDED) \
    ? COSTS_N_INSNS (2) : (COST))
 
 /* A native word subtraction is tied to its first operand.  When
    that operand is invariant and a distinct basic IV is subtracted,
    the original loop must copy the invariant before the subtraction. */
-#define TARGET_LOOP_GIV_COPY_COST_V942(SET, BIV) \
-  (pdp10_pdp6_speed_active_v4 () \
+#define TARGET_LOOP_GIV_COPY_COST(SET, BIV) \
+  (pdp10_pdp6_speed_active () \
    && GET_CODE (SET_SRC (SET)) == MINUS \
    && GET_MODE (SET_SRC (SET)) == SImode \
    && REG_P (SET_DEST (SET)) \
@@ -1558,11 +1558,11 @@ do {								\
    OUTER_CODE is the code of the expression in which X is contained.  */
 #define RTX_COSTS(X, CODE, OUTER_CODE)					     \
   case SET:                                                  \
-    { int price = pdp10_speed_cost_v6 ((X), (OUTER_CODE));       \
+    { int price = pdp10_speed_cost ((X), (OUTER_CODE));       \
       if (price >= 0) return price; }                          \
     break;                                                   \
   case MEM:                                                  \
-    { int price = pdp10_speed_cost_v6 ((X), (OUTER_CODE));       \
+    { int price = pdp10_speed_cost ((X), (OUTER_CODE));       \
       if (price >= 0) return price; }                          \
     break;                                                   \
   case PLUS:								     \
@@ -1570,7 +1570,7 @@ do {								\
   case AND:								     \
   case IOR:								     \
   case XOR:								     \
-    { int price = pdp10_speed_cost_v6 ((X), (OUTER_CODE));       \
+    { int price = pdp10_speed_cost ((X), (OUTER_CODE));       \
       if (price >= 0) return price; }                          \
     return								     \
       (GET_MODE (X) == SImode						     \
@@ -1605,12 +1605,12 @@ do {								\
   case LSHIFTRT:							     \
   case ROTATE:								     \
   case ROTATERT:							     \
-    { int price = pdp10_speed_cost_v6 ((X), (OUTER_CODE));       \
+    { int price = pdp10_speed_cost ((X), (OUTER_CODE));       \
       if (price >= 0) return price; }                          \
     return COSTS_N_INSNS (1);						     \
   case ZERO_EXTEND:							     \
   case SIGN_EXTEND:							     \
-    { int price = pdp10_speed_cost_v6 ((X), (OUTER_CODE));       \
+    { int price = pdp10_speed_cost ((X), (OUTER_CODE));       \
       if (price >= 0) return price; }                          \
     return pdp10_operand_cost (X, OUTER_CODE);                 \
   case NEG:                                                      \
@@ -1618,20 +1618,20 @@ do {								\
   case NOT:                                                      \
   case ZERO_EXTRACT:                                             \
   case SIGN_EXTRACT:                                             \
-    { int price = pdp10_speed_cost_v6 ((X), (OUTER_CODE));       \
+    { int price = pdp10_speed_cost ((X), (OUTER_CODE));       \
       if (price >= 0) return price; }                            \
     break;                                                       \
   case UNSIGNED_FLOAT:                                         \
   case FLOAT_EXTEND:                                           \
-    { int price = pdp10_speed_cost_v6 ((X), (OUTER_CODE));       \
+    { int price = pdp10_speed_cost ((X), (OUTER_CODE));       \
       if (price >= 0) return price; }                          \
     break;                                                     \
   case TRUNCATE:							     \
-    { int price = pdp10_speed_cost_v6 ((X), (OUTER_CODE));       \
+    { int price = pdp10_speed_cost ((X), (OUTER_CODE));       \
       if (price >= 0) return price; }                          \
     return pdp10_operand_cost (X, OUTER_CODE);			     \
   case MULT:								     \
-    { int price = pdp10_speed_cost_v6 ((X), (OUTER_CODE));       \
+    { int price = pdp10_speed_cost ((X), (OUTER_CODE));       \
       if (price >= 0) return price; }                          \
     if (optimize_size)							     \
       /* PDP-10 MUL/MULI produces a doubleword result and can clobber	     \
@@ -1648,7 +1648,7 @@ do {								\
       return COSTS_N_INSNS (20);					     \
   case UDIV:								     \
   case UMOD:								     \
-    { int price = pdp10_speed_cost_v6 ((X), (OUTER_CODE));       \
+    { int price = pdp10_speed_cost ((X), (OUTER_CODE));       \
       if (price >= 0) return price; }                          \
     if (GET_MODE (X) == SImode					     \
 	&& GET_CODE (XEXP ((X), 1)) == CONST_INT			     \
@@ -1664,7 +1664,7 @@ do {								\
     /* Fall through.  */						     \
   case DIV:								     \
   case MOD:								     \
-    { int price = pdp10_speed_cost_v6 ((X), (OUTER_CODE));       \
+    { int price = pdp10_speed_cost ((X), (OUTER_CODE));       \
       if (price >= 0) return price; }                          \
     if (optimize_size)							     \
       /* Shift instructions are preferred, so divisions are slightly	     \
@@ -1673,16 +1673,16 @@ do {								\
     else								     \
       return COSTS_N_INSNS (20);					     \
   case NE:								     \
-    { int price = pdp10_speed_cost_v6 ((X), (OUTER_CODE));       \
+    { int price = pdp10_speed_cost ((X), (OUTER_CODE));       \
       if (price >= 0) return price; }                          \
     return COSTS_N_INSNS (2);						     \
   case EQ: case GE: case GT: case LE: case LT:				     \
   case GEU: case GTU: case LEU: case LTU:				     \
-    { int price = pdp10_speed_cost_v6 ((X), (OUTER_CODE));       \
+    { int price = pdp10_speed_cost ((X), (OUTER_CODE));       \
       if (price >= 0) return price; }                          \
     return COSTS_N_INSNS (optimize_size ? 3 : 2);			     \
   case UNSPEC:								     \
-    { int price = pdp10_speed_cost_v6 ((X), (OUTER_CODE));       \
+    { int price = pdp10_speed_cost ((X), (OUTER_CODE));       \
       if (price >= 0) return price; }                          \
     return pdp10_operand_cost (X, OUTER_CODE);
 
@@ -1691,7 +1691,7 @@ do {								\
    expansion when using measured Type 166 speed prices.  */
 #define TARGET_NO_RECIPROCAL_HIGH_PART(MODE) \
   ((MODE) == SImode && TARGET_71BIT && !TARGET_XKL2 \
-   && pdp10_pdp6_speed_active_v4 ())
+   && pdp10_pdp6_speed_active ())
 
 #define TARGET_USE_DIVSI_FOR_CONST_UDIV(MODE, OP1)		     \
   ((MODE) == SImode						     \
@@ -1702,27 +1702,27 @@ do {								\
 /* Complete recognized patterns, in a common target-specific unit.
    Unknown costs leave the original combine decision unchanged.  */
 /* Limit CSE lifetime extension of rematerializable target expressions. */
-#define TARGET_CSE_TYPED_RESIDUAL_P_V1546(X) \
-  pdp10_cse_typed_residual_p_v1546 (X)
-#define TARGET_CSE_FOLD_TYPED_RESIDUAL_V1546(X, P) \
-  pdp10_cse_fold_typed_residual_v1546 ((X), (P))
+#define TARGET_CSE_TYPED_RESIDUAL_P(X) \
+  pdp10_cse_typed_residual_p (X)
+#define TARGET_CSE_FOLD_TYPED_RESIDUAL(X, P) \
+  pdp10_cse_fold_typed_residual ((X), (P))
 
-#define TARGET_CSE_EXPIRE_EXPR_V1132(X) pdp10_cse_expire_pointer_v1132 (X)
+#define TARGET_CSE_EXPIRE_EXPR(X) pdp10_cse_expire_pointer (X)
 /* V1800: initially unallocated spill homes with proven disjoint lives. */
-#define TARGET_SHARE_INITIAL_SPILLS_V1800() \
+#define TARGET_SHARE_INITIAL_SPILLS() \
   (TARGET_166 && !TARGET_EXTENDED && optimize >= 2 && !optimize_size \
-   && pdp10_pdp6_speed_active_v4 ())
+   && pdp10_pdp6_speed_active ())
 /* V1732: merge profitable identical single-use GIVs at both O2 and Os. */
-#define TARGET_COMBINE_SINGLE_GIV_V1654() \
+#define TARGET_COMBINE_SINGLE_GIV() \
   (TARGET_166 && !TARGET_EXTENDED && optimize >= 2)
-#define TARGET_RELOAD_FRAME_ADDRESS_V1658(X) pdp10_reload_frame_address_v1658 (X)
+#define TARGET_RELOAD_FRAME_ADDRESS(X) pdp10_reload_frame_address (X)
 
 /* The proved narrow-compare fold is independent of pointer expiry. */
-#define TARGET_CSE_TRUNC_COMPARE_V1401() \
+#define TARGET_CSE_TRUNC_COMPARE() \
   (TARGET_166 && !TARGET_EXTENDED && optimize)
 
 #define TARGET_COMBINE_PATTERN_COST(PATTERN, MEMORY_RESULT_ONLY) \
-  pdp10_combine_pattern_ticks_v8 ((PATTERN), (MEMORY_RESULT_ONLY))
+  pdp10_combine_pattern_ticks ((PATTERN), (MEMORY_RESULT_ONLY))
 
 /* An expression giving the cost of an addressing mode that contains
    ADDRESS.  */
@@ -1733,7 +1733,7 @@ do {								\
 
    A word move is one fast instruction; a Type 166 pair needs two. */
 #define REGISTER_MOVE_COST(MODE, FROM, TO) \
-  pdp10_register_move_cost_v33 (MODE)
+  pdp10_register_move_cost (MODE)
 
 /* A C expression for the cost of moving data of mode MODE from a
    register of class CLASS and memory; IN is zero if the value is to
@@ -1742,7 +1742,7 @@ do {								\
 
    Moves to and from memory are quite expensive.  */
 #define MEMORY_MOVE_COST(MODE, CLASS, IN) \
-  pdp10_memory_move_cost_v6 ((MODE), (IN))
+  pdp10_memory_move_cost ((MODE), (IN))
 
 /* A C expression for the cost of a branch instruction.  A value of 1
    is the default; other values are interpreted relative to that.  */

@@ -2448,7 +2448,7 @@ invalidate_mems_from_set (pbi, exp)
    Sources are still scanned separately, including real uses of the
    old register value.  No auxiliary liveness storage is necessary. */
 static rtx
-complete_word_pair_v1395 (rtx x)
+complete_word_pair (rtx x)
 {
   rtx a, b, pair;
   int i, seen = 0;
@@ -2536,7 +2536,7 @@ mark_set_regs (pbi, x, insn)
     case PARALLEL:
       {
 	int i;
-        rtx pair = cond == NULL_RTX ? complete_word_pair_v1395 (x) : NULL_RTX;
+        rtx pair = cond == NULL_RTX ? complete_word_pair (x) : NULL_RTX;
 
 	for (i = XVECLEN (x, 0) - 1; i >= 0; i--)
 	  {
@@ -3950,7 +3950,7 @@ mark_used_regs (pbi, x, cond, insn)
             if (mark_dest && !cond && insn
                 && GET_CODE (SET_DEST (x)) == SUBREG)
               {
-                rtx pair = complete_word_pair_v1395 (PATTERN (insn));
+                rtx pair = complete_word_pair (PATTERN (insn));
                 if (pair && rtx_equal_p (pair, SUBREG_REG (SET_DEST (x)))
                     && (x == XVECEXP (PATTERN (insn), 0, 0)
                         || x == XVECEXP (PATTERN (insn), 0, 1)))

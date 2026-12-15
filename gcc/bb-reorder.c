@@ -90,7 +90,7 @@
 #include "output.h"
 #include "cfglayout.h"
 #include "target.h"
-#ifdef TARGET_SIZE_TERMINAL_CHAIN_V1486
+#ifdef TARGET_SIZE_TERMINAL_CHAIN
 #include "insn-config.h"
 #include "recog.h"
 #include "insn-attr.h"
@@ -137,7 +137,7 @@ make_reorder_chain ()
   RBI (prev)->next = NULL;
 }
 
-#ifdef TARGET_SIZE_TERMINAL_CHAIN_V1486
+#ifdef TARGET_SIZE_TERMINAL_CHAIN
 /* V1971: keep a forward short-circuit chain contiguous when its last
    conditional can become a one-word skip over a single instruction.
    Placing the common join before the chain can destroy the skip and
@@ -146,7 +146,7 @@ make_reorder_chain ()
    Restrict to a pure comparison chain and a single Boolean register
    assignment, rather than a chain with calls or a memory update. */
 static int
-pdp10_short_skip_chain_v1971 (basic_block bb, basic_block join)
+pdp10_short_skip_chain (basic_block bb, basic_block join)
 {
   basic_block cur = bb;
   edge e, fall, taken;
@@ -222,14 +222,14 @@ pdp10_short_skip_chain_v1971 (basic_block bb, basic_block join)
 }
 #endif
 
-#ifdef TARGET_SIZE_TERMINAL_CHAIN_V1486
+#ifdef TARGET_SIZE_TERMINAL_CHAIN
 /* V2058: do not move a shared epilogue ahead of a forward chain of
    independent checks.  Doing so introduces a compensation jump on
    the final successful path, without removing an epilogue instruction.
    Only use the original layout for a contiguous chain which reaches
    the same terminal block through all of its taken edges. */
 static int
-pdp10_shared_terminal_checks_v2058 (basic_block bb, basic_block join)
+pdp10_shared_terminal_checks (basic_block bb, basic_block join)
 {
   basic_block cur = bb;
   edge e, fall, taken;
@@ -306,7 +306,7 @@ pdp10_shared_terminal_checks_v2058 (basic_block bb, basic_block join)
 }
 #endif
 
-#ifdef TARGET_SIZE_TERMINAL_CHAIN_V1486
+#ifdef TARGET_SIZE_TERMINAL_CHAIN
 /* Preserve a forward check chain ending in a one-word Boolean result
    assignment.  The last condition can skip this assignment directly
    into the common return, avoiding a compensating branch.  Unlike the
@@ -397,7 +397,7 @@ pdp10_terminal_result_chain (basic_block bb, basic_block join)
 }
 #endif
 
-#ifdef TARGET_SIZE_TERMINAL_CHAIN_V1486
+#ifdef TARGET_SIZE_TERMINAL_CHAIN
 /* Preserve the compact forward checks of a shared constant result
    which jumps to a common epilogue.  Require a uniform chain of
    guessed failure edges, ending in the adjacent result block. */
@@ -551,12 +551,12 @@ make_reorder_chain_1 (bb, prev)
 	}
 
       /* JFFO bug?  */
-#ifdef TARGET_SIZE_TERMINAL_CHAIN_V1486
+#ifdef TARGET_SIZE_TERMINAL_CHAIN
       if (taken && e_taken && e_fall
           && TARGET_166 && !TARGET_EXTENDED
           && optimize >= 2 && !optimize_size && !flag_branch_probabilities
-          && (pdp10_short_skip_chain_v1971 (bb, e_taken->dest)
-              || pdp10_shared_terminal_checks_v2058 (bb, e_taken->dest)
+          && (pdp10_short_skip_chain (bb, e_taken->dest)
+              || pdp10_shared_terminal_checks (bb, e_taken->dest)
               || pdp10_terminal_result_chain (bb, e_taken->dest)
               || pdp10_forward_error_chain (bb, e_taken->dest)))
         {
@@ -652,7 +652,7 @@ reorder_basic_blocks ()
    compensation branches or inverting a conditional.  Use the established
    layout machinery for labels, notes, scopes and block indices.  */
 int
-reorder_terminal_chain_for_size_v1486 (void)
+reorder_terminal_chain_for_size (void)
 {
   basic_block tail, ret, old_prev, from = NULL, bb;
   edge e;

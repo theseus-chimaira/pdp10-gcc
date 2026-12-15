@@ -1164,7 +1164,7 @@ subreg_realpart_p (x)
    passed to adjust_address_1 so optimizers need not emit RTL.  */
 
 rtx
-pdp10_memory_subreg_v472 (mode, x, byte, validate)
+pdp10_memory_subreg (mode, x, byte, validate)
      enum machine_mode mode;
      rtx x;
      unsigned int byte;
@@ -1203,12 +1203,12 @@ pdp10_memory_subreg_v472 (mode, x, byte, validate)
 
 /* The endian-aware lowpart offset is in C storage units.  */
 rtx
-pdp10_lowpart_memory_v472 (mode, x, validate)
+pdp10_lowpart_memory (mode, x, validate)
      enum machine_mode mode;
      rtx x;
      int validate;
 {
-  return pdp10_memory_subreg_v472
+  return pdp10_memory_subreg
     (mode, x, subreg_lowpart_offset (mode, GET_MODE (x)), validate);
 }
 
@@ -1238,7 +1238,7 @@ gen_lowpart (mode, x)
     }
   else if (GET_CODE (x) == MEM)
     {
-      result = pdp10_lowpart_memory_v472 (mode, x, 1);
+      result = pdp10_lowpart_memory (mode, x, 1);
       if (result)
         return result;
 

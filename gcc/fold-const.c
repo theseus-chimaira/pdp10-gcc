@@ -914,15 +914,6 @@ split_tree (in, code, conp, litp, negate_p)
   *conp = 0;
   *litp = 0;
 
-#ifdef __PDP10_H__
-  /* PDP-10 word pointers and byte pointers have different encodings.
-     A conversion can therefore change the address even when the RTL
-     modes and signedness are identical.  Never reassociate pointer
-     additions across such conversions.  */
-  if (POINTER_TYPE_P (TREE_TYPE (in)))
-    return in;
-#endif
-
   /* Strip any conversions that don't change the machine mode or signedness.  */
   STRIP_SIGN_NOPS (in);
 
@@ -5096,6 +5087,16 @@ fold (expr)
       }
 
     associate:
+#ifdef __PDP10_H__
+      /* Pointer conversions may change the encoded address even when
+         their modes agree.  Reject the entire reassociation before
+         splitting: returning a pointer operand from split_tree would
+         discard the requested negation of a subtraction operand.  */
+      if (POINTER_TYPE_P (type)
+          || POINTER_TYPE_P (TREE_TYPE (arg0))
+          || POINTER_TYPE_P (TREE_TYPE (arg1)))
+        goto binary;
+#endif
       /* In most languages, can't associate operations on floats through
 	 parentheses.  Rather than remember where the parentheses were, we
 	 don't associate floats at all.  It shouldn't matter much.  However,

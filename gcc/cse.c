@@ -1524,12 +1524,12 @@ lookup_as_function (x, code)
   return 0;
 }
 
-#ifdef TARGET_CSE_TRUNC_COMPARE_V1401
+#ifdef TARGET_CSE_TRUNC_COMPARE
 /* V1258: prove the low BITS of X equal those of FULL.  Track the
    required width through zero extensions and narrowing lowparts.  A
    shared budget bounds cyclic and branching equivalence searches. */
 static int
-cse_lowpart_of_v1258 (rtx x, rtx full, int bits, int *budget)
+cse_lowpart_of (rtx x, rtx full, int bits, int *budget)
 {
   struct table_elt *p;
   enum machine_mode mode = GET_MODE (x);
@@ -1542,11 +1542,11 @@ cse_lowpart_of_v1258 (rtx x, rtx full, int bits, int *budget)
   if (GET_CODE (x) == SUBREG && subreg_lowpart_p (x)
       && GET_MODE_BITSIZE (mode) <= GET_MODE_BITSIZE (GET_MODE (SUBREG_REG (x))))
     {
-      if (cse_lowpart_of_v1258 (SUBREG_REG (x), full, bits, budget))
+      if (cse_lowpart_of (SUBREG_REG (x), full, bits, budget))
         return 1;
     }
   else if (GET_CODE (x) == ZERO_EXTEND)
-    return cse_lowpart_of_v1258 (XEXP (x, 0), full, bits, budget);
+    return cse_lowpart_of (XEXP (x, 0), full, bits, budget);
   else if (!REG_P (x))
     return 0;
   p = lookup (x, safe_hash (x, mode) & HASH_MASK, mode);
@@ -1559,7 +1559,7 @@ cse_lowpart_of_v1258 (rtx x, rtx full, int bits, int *budget)
         if (rtx_equal_p (p->exp, full))
           return 1;
         if (!REG_P (p->exp)
-            && cse_lowpart_of_v1258 (p->exp, full, bits, budget))
+            && cse_lowpart_of (p->exp, full, bits, budget))
           return 1;
       }
   return 0;
@@ -1569,7 +1569,7 @@ cse_lowpart_of_v1258 (rtx x, rtx full, int bits, int *budget)
    Require an explicit zero extension in a valid equivalence class.
    The target already recognizes AND/zero tests in conditional jumps. */
 static rtx
-cse_trunc_compare_v1258 (enum rtx_code code, enum machine_mode mode,
+cse_trunc_compare (enum rtx_code code, enum machine_mode mode,
                          rtx full, rtx narrow)
 {
   rtx ext, arg;
@@ -1585,7 +1585,7 @@ cse_trunc_compare_v1258 (enum rtx_code code, enum machine_mode mode,
   bits = GET_MODE_BITSIZE (GET_MODE (arg));
   if (bits <= 0 || bits >= GET_MODE_BITSIZE (SImode)
       || bits >= HOST_BITS_PER_WIDE_INT
-      || !cse_lowpart_of_v1258 (arg, full, bits, &budget))
+      || !cse_lowpart_of (arg, full, bits, &budget))
     return NULL_RTX;
   /* V1268: if FULL is a positive increment of an already proved
      unsigned lowpart, its upper-bit test can use the original value.
@@ -1914,14 +1914,14 @@ flush_hash_table ()
       }
 }
 
-#ifdef TARGET_CSE_EXPIRE_EXPR_V1132
+#ifdef TARGET_CSE_EXPIRE_EXPR
 /* Retain ordinary CSE, but do not lengthen an originally expired pseudo
    across a basic-block boundary solely to reuse a target-selected pure
    expression.  Dropping a fact is conservative; the original computation
    remains available.  Collect candidates before invalidating because
    invalidate may unlink hash and equivalence entries. */
 static void
-expire_rematerializable_v1132 (rtx insn, int call)
+expire_rematerializable (rtx insn, int call)
 {
   regset_head expired;
   struct table_elt *p, *q;
@@ -1938,7 +1938,7 @@ expire_rematerializable_v1132 (rtx insn, int call)
                    && GET_MODE (p->exp) == SImode
                    && !MEM_VOLATILE_P (p->exp)
                    && GET_CODE (XEXP (p->exp, 0)) == SYMBOL_REF)
-                : TARGET_CSE_EXPIRE_EXPR_V1132 (p->exp))
+                : TARGET_CSE_EXPIRE_EXPR (p->exp))
           && exp_equiv_p (p->exp, p->exp, 1, 0))
         for (q = p->first_same_value; q; q = q->next_same_value)
           if (GET_CODE (q->exp) == REG
@@ -4340,15 +4340,15 @@ fold_rtx (x, insn)
 	    }
 	}
 
-#ifdef TARGET_CSE_TRUNC_COMPARE_V1401
-      if (TARGET_CSE_TRUNC_COMPARE_V1401 ()
+#ifdef TARGET_CSE_TRUNC_COMPARE
+      if (TARGET_CSE_TRUNC_COMPARE ()
           && insn && GET_CODE (insn) == JUMP_INSN
           && (code == EQ || code == NE))
         {
-          rtx cmp = cse_trunc_compare_v1258 (code, mode, folded_arg0,
+          rtx cmp = cse_trunc_compare (code, mode, folded_arg0,
                                             folded_arg1);
           if (!cmp)
-            cmp = cse_trunc_compare_v1258 (code, mode, folded_arg1,
+            cmp = cse_trunc_compare (code, mode, folded_arg1,
                                           folded_arg0);
           if (cmp)
             return cmp;
@@ -4654,9 +4654,9 @@ fold_rtx (x, insn)
 #ifdef MD_SIMPLIFY_UNSPEC
       else if (code == UNSPEC)
         {
-#ifdef TARGET_CSE_TYPED_RESIDUAL_P_V1546
-          if (TARGET_CSE_TYPED_RESIDUAL_P_V1546 (x))
-            new = TARGET_CSE_FOLD_TYPED_RESIDUAL_V1546
+#ifdef TARGET_CSE_TYPED_RESIDUAL_P
+          if (TARGET_CSE_TYPED_RESIDUAL_P (x))
+            new = TARGET_CSE_FOLD_TYPED_RESIDUAL
               (x, equiv_constant (XVECEXP (x, 0, 0)));
 #endif
           if (!new)
@@ -4741,7 +4741,7 @@ gen_lowpart_if_possible (mode, x)
       if (MEM_VOLATILE_P (x) || mode_dependent_address_p (XEXP (x, 0)))
         return 0;
 
-      new = pdp10_lowpart_memory_v472 (mode, x, 0);
+      new = pdp10_lowpart_memory (mode, x, 0);
       if (!new)
         return 0;
       mem = new;
@@ -7409,13 +7409,13 @@ cse_end_of_basic_block (insn, data, follow_jumps, after_loop, skip_blocks)
    Returns 1 if jump_optimize should be redone due to simplifications
    in conditional jump instructions.  */
 
-#ifdef TARGET_CSE_TYPED_RESIDUAL_P_V1546
+#ifdef TARGET_CSE_TYPED_RESIDUAL_P
 /* Supply a constant to the existing CSE typed-residual fold when the
    unique definition dominates the note.  Run with the initial CFG
    intact, before CSE changes it.  Do not enable global CSE at -O1.
    Cache only the queried definitions; no quadratic block bitmap.  */
 void
-cse_fold_invariant_typed_residuals_v1549 (rtx first, int nregs)
+cse_fold_invariant_typed_residuals (rtx first, int nregs)
 {
   rtx insn;
   rtx *defs = NULL;
@@ -7433,7 +7433,7 @@ cse_fold_invariant_typed_residuals_v1549 (rtx first, int nregs)
       unsigned int r;
       int b, budget;
       if (!INSN_P (insn) || !(note = find_reg_note (insn, REG_EQUAL, NULL_RTX))
-          || !TARGET_CSE_TYPED_RESIDUAL_P_V1546 (XEXP (note, 0)))
+          || !TARGET_CSE_TYPED_RESIDUAL_P (XEXP (note, 0)))
         continue;
       expr = XEXP (note, 0);
       reg = XVECEXP (expr, 0, 0);
@@ -7469,7 +7469,7 @@ cse_fold_invariant_typed_residuals_v1549 (rtx first, int nregs)
       if (!def || !(use_bb = BLOCK_FOR_INSN (insn))
           || !(def_bb = BLOCK_FOR_INSN (def)))
         continue;
-      folded = TARGET_CSE_FOLD_TYPED_RESIDUAL_V1546
+      folded = TARGET_CSE_FOLD_TYPED_RESIDUAL
         (expr, SET_SRC (PATTERN (def)));
       if (!folded)
         continue;
@@ -7680,9 +7680,9 @@ cse_basic_block (from, to, next_branch, around_loop)
     {
       enum rtx_code code = GET_CODE (insn);
 
-#ifdef TARGET_CSE_EXPIRE_EXPR_V1132
+#ifdef TARGET_CSE_EXPIRE_EXPR
       if (code == NOTE && NOTE_LINE_NUMBER (insn) == NOTE_INSN_BASIC_BLOCK)
-        expire_rematerializable_v1132 (insn, 0);
+        expire_rematerializable (insn, 0);
 #endif
 
       /* If we have processed 1,000 insns, flush the hash table to
@@ -7752,14 +7752,14 @@ cse_basic_block (from, to, next_branch, around_loop)
 
 	  cse_insn (insn, libcall_insn);
 
-#ifdef TARGET_CSE_EXPIRE_EXPR_V1132
+#ifdef TARGET_CSE_EXPIRE_EXPR
           /* A direct word reload costs no more instructions than a
              register copy.  Avoid extending an otherwise expired
              pseudo across a memory-preserving call solely for CSE. */
           if (GET_CODE (insn) == CALL_INSN && CONST_OR_PURE_CALL_P (insn)
               && TARGET_166 && !TARGET_EXTENDED
               && optimize >= 2 && !optimize_size)
-            expire_rematerializable_v1132 (insn, 1);
+            expire_rematerializable (insn, 1);
 #endif
 
 	  /* If we haven't already found an insn where we added a LABEL_REF,

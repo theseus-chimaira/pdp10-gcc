@@ -408,7 +408,7 @@ name_p (pfile, string)
   return 1;  
 }
 
-#include "cppucn-ranges-v1.h"
+#include "cppucn-ranges.h"
 
 /* Annex D is deliberately not the current Unicode identifier table. */
 static int

@@ -1265,7 +1265,7 @@ static int apply_args_reg_offset[FIRST_PSEUDO_REGISTER];
 /* The generic apply layout is measured in C storage units.  PDP-10
    addresses, unlike layout sizes, are measured in physical words.  */
 static rtx
-apply_block_address_v393 (rtx block, enum machine_mode mode, int offset)
+apply_block_address (rtx block, enum machine_mode mode, int offset)
 {
 #ifdef __PDP10_H__
   if (offset % UNITS_PER_WORD != 0)
@@ -1284,7 +1284,7 @@ apply_block_address_v393 (rtx block, enum machine_mode mode, int offset)
    outgoing block must end at SP, immediately below the next return PC.
    General alloca alignment slack is not appropriate for this block. */
 static void
-pdp10_apply_stack_v393 (rtx incoming, rtx bytes)
+pdp10_apply_stack (rtx incoming, rtx bytes)
 {
   rtx words, from, to, end, loop, done, value;
 
@@ -1552,7 +1552,7 @@ result_vector (savep, result)
 	if (size % align != 0)
 	  size = CEIL (size, align) * align;
 	reg = gen_rtx_REG (mode, savep ? regno : INCOMING_REGNO (regno));
-	mem = apply_block_address_v393 (result, mode, size);
+	mem = apply_block_address (result, mode, size);
 	savevec[nelts++] = (savep
 			    ? gen_rtx_SET (VOIDmode, mem, reg)
 			    : gen_rtx_SET (VOIDmode, reg, mem));
@@ -1593,7 +1593,7 @@ expand_builtin_apply_args_1 ()
 
 	tem = gen_rtx_REG (mode, INCOMING_REGNO (regno));
 
-	emit_move_insn (apply_block_address_v393 (registers, mode, size), tem);
+	emit_move_insn (apply_block_address (registers, mode, size), tem);
 	size += GET_MODE_SIZE (mode);
       }
 
@@ -1606,12 +1606,12 @@ expand_builtin_apply_args_1 ()
     int homes = current_function_pretend_args_size / UNITS_PER_WORD;
     if (current_function_varargs && current_function_args_info < pdp10_regparm)
       homes -= pdp10_regparm - current_function_args_info;
-    emit_move_insn (apply_block_address_v393 (registers, Pmode, 0),
+    emit_move_insn (apply_block_address (registers, Pmode, 0),
                     copy_addr_to_reg (plus_constant
                                       (virtual_incoming_args_rtx, -homes)));
   }
 #else
-  emit_move_insn (apply_block_address_v393 (registers, Pmode, 0),
+  emit_move_insn (apply_block_address (registers, Pmode, 0),
 		  copy_to_reg (virtual_incoming_args_rtx));
 #endif
   size = GET_MODE_SIZE (Pmode);
@@ -1620,7 +1620,7 @@ expand_builtin_apply_args_1 ()
      "invisible" first argument.  */
   if (struct_value_incoming_rtx)
     {
-      emit_move_insn (apply_block_address_v393 (registers, Pmode, size),
+      emit_move_insn (apply_block_address (registers, Pmode, size),
 		      copy_to_reg (struct_value_incoming_rtx));
       size += GET_MODE_SIZE (Pmode);
     }
@@ -1710,7 +1710,7 @@ expand_builtin_apply (function, arguments, argsize)
   /* An effective-address copy of SP discards the pushdown counter.
      The representation-preserving move retains the complete word. */
   emit_stack_save (SAVE_BLOCK, &old_stack_level, NULL_RTX);
-  pdp10_apply_stack_v393 (incoming_args, argsize);
+  pdp10_apply_stack (incoming_args, argsize);
 #else
   /* Save the stack with nonlocal if available */
 #ifdef HAVE_save_stack_nonlocal
@@ -1753,7 +1753,7 @@ expand_builtin_apply (function, arguments, argsize)
 	if (size % align != 0)
 	  size = CEIL (size, align) * align;
 	reg = gen_rtx_REG (mode, regno);
-	emit_move_insn (reg, apply_block_address_v393 (arguments, mode, size));
+	emit_move_insn (reg, apply_block_address (arguments, mode, size));
 	use_reg (&call_fusage, reg);
 	size += GET_MODE_SIZE (mode);
       }
@@ -1764,7 +1764,7 @@ expand_builtin_apply (function, arguments, argsize)
   if (struct_value_rtx)
     {
       rtx value = gen_reg_rtx (Pmode);
-      emit_move_insn (value, apply_block_address_v393 (arguments, Pmode, size));
+      emit_move_insn (value, apply_block_address (arguments, Pmode, size));
       emit_move_insn (struct_value_rtx, value);
       if (GET_CODE (struct_value_rtx) == REG)
 	  use_reg (&call_fusage, struct_value_rtx);
@@ -1808,7 +1808,7 @@ expand_builtin_apply (function, arguments, argsize)
 				      gen_rtx_MEM (FUNCTION_MODE, function),
 				      const0_rtx, NULL_RTX, const0_rtx));
 
-      emit_move_insn (apply_block_address_v393 (result, GET_MODE (valreg), 0), valreg);
+      emit_move_insn (apply_block_address (result, GET_MODE (valreg), 0), valreg);
     }
   else
 #endif
@@ -1894,13 +1894,13 @@ expand_builtin_return (result)
       if (GET_MODE_SIZE (m) < UNITS_PER_WORD)
         {
           val = copy_to_mode_reg (word_mode,
-                  apply_block_address_v393 (result, word_mode, 0));
+                  apply_block_address (result, word_mode, 0));
           val = convert_modes (m, word_mode, val,
                     TREE_UNSIGNED (TREE_TYPE (DECL_RESULT
                                                (current_function_decl))));
         }
       else
-        val = copy_to_mode_reg (m, apply_block_address_v393 (result, m, 0));
+        val = copy_to_mode_reg (m, apply_block_address (result, m, 0));
       expand_value_return (val);
       return;
     }
@@ -1924,7 +1924,7 @@ expand_builtin_return (result)
 	if (size % align != 0)
 	  size = CEIL (size, align) * align;
 	reg = gen_rtx_REG (mode, INCOMING_REGNO (regno));
-	emit_move_insn (reg, apply_block_address_v393 (result, mode, size));
+	emit_move_insn (reg, apply_block_address (result, mode, size));
 
 	push_to_sequence (call_fusage);
 	emit_insn (gen_rtx_USE (VOIDmode, reg));

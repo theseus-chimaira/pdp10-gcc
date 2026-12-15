@@ -78,8 +78,8 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 #include "system.h"
 #include "rtl.h"
 /* Native wide arithmetic constant conversion (defined in expmed.c). */
-extern HOST_WIDE_INT pdp10_arith_const_value_v377 PARAMS ((rtx, enum machine_mode));
-extern rtx pdp10_arith_const_v377 PARAMS ((HOST_WIDE_INT, enum machine_mode));
+extern HOST_WIDE_INT pdp10_arith_const_value PARAMS ((rtx, enum machine_mode));
+extern rtx pdp10_arith_const PARAMS ((HOST_WIDE_INT, enum machine_mode));
 
 #include "tm_p.h"
 #include "flags.h"
@@ -2323,7 +2323,7 @@ try_combine (i3, i2, i1, new_direct_jump_p)
 	  if (split_code == MULT
 	      && GET_CODE (XEXP (*split, 1)) == CONST_INT
 	      && INTVAL (XEXP (*split, 1)) > 0
-	      && (i = exact_log2 (pdp10_arith_const_value_v377 (XEXP (*split, 1), split_mode))) >= 0)
+	      && (i = exact_log2 (pdp10_arith_const_value (XEXP (*split, 1), split_mode))) >= 0)
 	    {
 	      SUBST (*split, gen_rtx_ASHIFT (split_mode,
 					     XEXP (*split, 0), GEN_INT (i)));
@@ -4411,7 +4411,7 @@ combine_simplify_rtx (x, op0_mode, last, in_dest)
       /* If this is a divide by a power of two, treat it as a shift if
 	 its first operand is a shift.  */
       if (GET_CODE (XEXP (x, 1)) == CONST_INT
-	  && (i = exact_log2 (pdp10_arith_const_value_v377 (XEXP (x, 1), mode))) >= 0
+	  && (i = exact_log2 (pdp10_arith_const_value (XEXP (x, 1), mode))) >= 0
 	  && (GET_CODE (XEXP (x, 0)) == ASHIFT
 	      || GET_CODE (XEXP (x, 0)) == LSHIFTRT
 	      || GET_CODE (XEXP (x, 0)) == ASHIFTRT
@@ -9977,7 +9977,7 @@ gen_lowpart_for_combine (mode, x)
       if (GET_MODE_SIZE (GET_MODE (x)) < GET_MODE_SIZE (mode))
         return gen_rtx_SUBREG (mode, x, 0);
 
-      result = pdp10_lowpart_memory_v472 (mode, x, 0);
+      result = pdp10_lowpart_memory (mode, x, 0);
       if (result)
         return result;
 

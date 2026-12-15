@@ -193,10 +193,10 @@ FUNC(divdf3):
 /* Native arithmetic alternatives are selected by the architecture
    multilib build, never added to the portable archive. */
 #if defined(L_166_muldf3) || defined(L_166_divdf3)
-#include "pdp10-166-df-muldiv-v86.s"
+#include "pdp10-166-df-muldiv.s"
 #endif
 #if defined(L_166_adddf3) || defined(L_166_negdf2)
-#include "pdp10-166-df-addneg-v88.s"
+#include "pdp10-166-df-addneg.s"
 #endif
 
 #ifdef L_truncdfsf2
@@ -471,7 +471,7 @@ FUNC(fixunsdfdi):
 
 #ifdef L_fixdfdi
 #ifdef __LONG_LONG_72BIT__
-#include "pdp10-raw72-fixdf-v37.s"
+#include "pdp10-raw72-fixdf.s"
 #else
 ; PDP-6/KA10 canonical D-format double -> signed 71-bit integer.
 ; Preserve the original sign, form the absolute positive D-format
@@ -512,7 +512,7 @@ FUNC(fixdfdi):
 
 #ifdef L_fixsfdi
 #ifdef __LONG_LONG_72BIT__
-#include "pdp10-raw72-fixsf-v37.s"
+#include "pdp10-raw72-fixsf.s"
 #else
 ; PDP-6/KA10 canonical SF -> signed 71-bit DImode, truncate toward
 ; zero.  Use the exact full-width unsigned magnitude converter and
@@ -927,7 +927,7 @@ FUNC(floatunsidf):
 
 #ifdef L_floatdisf
 #ifdef __LONG_LONG_72BIT__
-#include "pdp10-raw72-floatsf-v37.s"
+#include "pdp10-raw72-floatsf.s"
 #else
 ; Signed 71-bit DImode -> canonical PDP-10 SF, round nearest/ties-even.
 ;
@@ -1019,7 +1019,7 @@ FUNC(floatdisf):
 
 #ifdef L_floatdidf
 #ifdef __LONG_LONG_72BIT__
-#include "pdp10-raw72-floatdf-v37.s"
+#include "pdp10-raw72-floatdf.s"
 #else
 ; Signed 71-bit DImode -> PDP-10 two-word D-format, exactly preserving
 ; the 71-bit ABI sign and the low 35-bit continuation.  This is the
@@ -1142,7 +1142,7 @@ FUNC(main):
 
 #ifdef L_divdi3
 #ifdef __LONG_LONG_72BIT__
-#include "pdp10-raw72-div-v36.s"
+#include "pdp10-raw72-div.s"
 #else
 ; Full DImode division/modulo helpers for the freestanding runtime.
 ;

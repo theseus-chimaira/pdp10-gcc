@@ -1,5 +1,5 @@
-#ifndef PDP10_CTYPE_C_LOCALE_V1_H
-#define PDP10_CTYPE_C_LOCALE_V1_H
+#ifndef PDP10_CTYPE_C_LOCALE_H
+#define PDP10_CTYPE_C_LOCALE_H
 
 /*
  * PDP-10 freestanding C-locale character classification, version 1.

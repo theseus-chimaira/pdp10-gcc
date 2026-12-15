@@ -630,7 +630,7 @@ extern void expected_value_to_br_prob	PARAMS ((void));
 /* In flow.c */
 extern void init_flow                   PARAMS ((void));
 extern void reorder_basic_blocks	PARAMS ((void));
-extern int reorder_terminal_chain_for_size_v1486 PARAMS ((void));
+extern int reorder_terminal_chain_for_size PARAMS ((void));
 extern void dump_bb			PARAMS ((basic_block, FILE *));
 extern void debug_bb			PARAMS ((basic_block));
 extern void debug_bb_n			PARAMS ((int));
