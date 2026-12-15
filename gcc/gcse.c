@@ -783,7 +783,9 @@ pdp10_complete_product (rtx first)
                          || GET_MODE (source) != SImode
                          || GET_MODE (SUBREG_REG (source)) != DImode
                          || SUBREG_BYTE (source) != UNITS_PER_WORD)
-                       : GET_CODE (source) != ASHIFT))
+                       : (GET_CODE (source) != ASHIFT
+                          && (GET_CODE (source) != MINUS
+                              || optimize_size))))
         continue;
       note = find_reg_note (p, REG_EQUAL, NULL_RTX);
       if (!note)
@@ -792,8 +794,11 @@ pdp10_complete_product (rtx first)
       if (GET_CODE (expr) != MULT || GET_MODE (expr) != SImode
           || !REG_P (XEXP (expr, 0))
           || GET_CODE (XEXP (expr, 1)) != CONST_INT
-          || !pdp10_mul_shift_add (XEXP (expr, 1), &a, &b)
-          || b == 0 || a + b > 2)
+          || !(GET_CODE (source) == MINUS
+               ? pdp10_mul_shift_sub (XEXP (expr, 1), &a, &b)
+                 && b != 0 && a + b <= 3
+               : pdp10_mul_shift_add (XEXP (expr, 1), &a, &b)
+                 && b != 0 && a + b <= 2))
         continue;
       for (q = local_only ? NEXT_INSN (begin) : first;
            q && (!local_only || q != end); q = NEXT_INSN (q))
@@ -803,6 +808,43 @@ pdp10_complete_product (rtx first)
           break;
       if (q && (!local_only || q != end))
         validate_change (p, &SET_SRC (set), copy_rtx (expr), 0);
+    }
+}
+
+/* Expose the common odd factor of a bounded selector product and a
+   later exact modular product.  Ordinary GCSE decides whether the
+   factor remains available through the intervening control flow. */
+static void
+pdp10_share_residual_factor (rtx insn, rtx input, int a, int b)
+{
+  rtx p, note, expr, set, temp, pat, old;
+  int budget = 128;
+  if (a > 3 || b == 0) return;
+  expr = gen_rtx_MULT (SImode, input, GEN_INT ((1 << a) + 1));
+  for (p = NEXT_INSN (insn); p && budget-- > 0; p = NEXT_INSN (p))
+    {
+      if (GET_CODE (p) == NOTE
+          && (NOTE_LINE_NUMBER (p) == NOTE_INSN_LOOP_BEG
+              || NOTE_LINE_NUMBER (p) == NOTE_INSN_LOOP_END)) return;
+      if (INSN_P (p) && reg_set_p (input, p)) return;
+      if (GET_CODE (p) != INSN || GET_CODE (PATTERN (p)) != SET
+          || !(note = find_reg_note (p, REG_EQUAL, NULL_RTX))
+          || REG_NOTES (p) != note || XEXP (note, 1)
+          || !rtx_equal_p (XEXP (note, 0), expr)) continue;
+      set = PATTERN (p);
+      if (GET_CODE (SET_SRC (set)) != PLUS
+          || !REG_P (SET_DEST (set)) || GET_MODE (SET_DEST (set)) != SImode
+          || REGNO (SET_DEST (set)) < FIRST_PSEUDO_REGISTER) return;
+      temp = gen_reg_rtx (SImode);
+      pat = gen_rtx_SET (VOIDmode, temp, copy_rtx (expr));
+      if (recog (pat, NULL_RTX, NULL) < 0) return;
+      old = PATTERN (insn);
+      validate_change (insn, &SET_SRC (old),
+                       gen_rtx_ASHIFT (SImode, temp, GEN_INT (b)), 1);
+      validate_change (p, &SET_SRC (set), copy_rtx (expr), 1);
+      if (apply_change_group ())
+        emit_insn_before (pat, insn);
+      return;
     }
 }
 
@@ -848,7 +890,10 @@ pdp10_small_residual_product (rtx first)
           if (GET_CODE (def) == SET && rtx_equal_p (SET_DEST (def), input)
               && GET_CODE (SET_SRC (def)) == AND
               && XEXP (SET_SRC (def), 1) == GEN_INT (3))
-            validate_change (p, &SET_SRC (set), copy_rtx (expr), 0);
+            {
+              if (validate_change (p, &SET_SRC (set), copy_rtx (expr), 0))
+                pdp10_share_residual_factor (p, input, a, b);
+            }
           break;
         }
     }
@@ -860,16 +905,20 @@ pdp10_small_residual_product (rtx first)
 static rtx
 pdp10_affine_product_note (rtx insn)
 {
-  rtx set, note, expr, input;
+  rtx set, note, expr, input, source;
   if (GET_CODE (insn) != INSN || GET_CODE (PATTERN (insn)) != SET
       || !(note = find_reg_note (insn, REG_EQUAL, NULL_RTX))
       || XEXP (note, 1) || REG_NOTES (insn) != note)
     return NULL_RTX;
-  set = PATTERN (insn);
+  set = PATTERN (insn); source = SET_SRC (set);
   if (!REG_P (SET_DEST (set)) || GET_MODE (SET_DEST (set)) != SImode
       || REGNO (SET_DEST (set)) < FIRST_PSEUDO_REGISTER
-      || GET_CODE (SET_SRC (set)) != ASHIFT
-      || GET_CODE (XEXP (SET_SRC (set), 1)) != CONST_INT)
+      || !((GET_CODE (source) == ASHIFT
+            && GET_CODE (XEXP (source, 1)) == CONST_INT)
+           || (!optimize_size && !pdp10_pdp6_speed_active ()
+               && GET_CODE (source) == SUBREG
+               && GET_MODE (SUBREG_REG (source)) == DImode
+               && SUBREG_BYTE (source) == UNITS_PER_WORD)))
     return NULL_RTX;
   expr = XEXP (note, 0);
   if (GET_CODE (expr) != MULT || GET_MODE (expr) != SImode
@@ -941,19 +990,134 @@ pdp10_affine_available (rtx def, rtx use, rtx input, rtx result,
     }
 }
 
+/* The native two-arm packed store can use the word quotient directly
+   as an index, without materializing the symbol plus index.  Recognize
+   two consecutive field stores to one symbolic base in each arm. */
+static rtx
+pdp10_affine_store_base (rtx jump, rtx word)
+{
+  basic_block bb = BLOCK_FOR_INSN (jump), arm;
+  edge e;
+  rtx p, x, addr, symbol, base = NULL_RTX;
+  int arms = 0, stores, budget;
+  if (!bb || jump != bb->end || !any_condjump_p (jump)) return NULL_RTX;
+  for (e = bb->succ; e; e = e->succ_next)
+    {
+      arm = e->dest;
+      if (++arms > 2 || (e->flags & EDGE_COMPLEX)
+          || arm == EXIT_BLOCK_PTR || arm == ENTRY_BLOCK_PTR
+          || arm->pred != e || e->pred_next) return NULL_RTX;
+      stores = 0; budget = 8;
+      for (p = arm->head; p && budget-- > 0; p = NEXT_INSN (p))
+        {
+          if (GET_CODE (p) == INSN && GET_CODE (PATTERN (p)) == SET)
+            {
+              x = SET_DEST (PATTERN (p));
+              if (GET_CODE (x) == ZERO_EXTRACT
+                  && GET_CODE (XEXP (x, 0)) == MEM
+                  && GET_MODE (XEXP (x, 0)) == SImode)
+                {
+                  addr = XEXP (XEXP (x, 0), 0);
+                  if (GET_CODE (addr) != PLUS
+                      || !rtx_equal_p (XEXP (addr, 0), word)
+                      || GET_CODE (XEXP (addr, 1)) != CONST)
+                    return NULL_RTX;
+                  symbol = XEXP (XEXP (addr, 1), 0);
+                  if (GET_CODE (symbol) != PLUS
+                      || GET_CODE (XEXP (symbol, 0)) != SYMBOL_REF
+                      || GET_CODE (XEXP (symbol, 1)) != CONST_INT)
+                    return NULL_RTX;
+                  symbol = XEXP (symbol, 0);
+                  if (base && !rtx_equal_p (base, symbol)) return NULL_RTX;
+                  base = symbol;
+                  ++stores;
+                }
+              else if (!REG_P (x)) return NULL_RTX;
+            }
+          else if (GET_CODE (p) == CALL_INSN) return NULL_RTX;
+          if (p == arm->end) break;
+        }
+      if (stores != 2 || p != arm->end) return NULL_RTX;
+    }
+  return arms == 2 ? base : NULL_RTX;
+}
+
+/* For a single-stride packed word coordinate, the complete product
+   supplies both the word quotient and the remaining halfword bit.
+   Do not extend the lifetime of a partial product subsequently added
+   to a second independent index.  Return the physical base only for
+   the adjacent canonical quotient/address/selector expansion. */
+static rtx
+pdp10_direct_affine_base (rtx insn)
+{
+  rtx product = SET_DEST (PATTERN (insn)), p, set, x, word, base, selector;
+  basic_block bb = BLOCK_FOR_INSN (insn);
+  p = next_nonnote_insn (insn);
+  if (!p || GET_CODE (p) != INSN || BLOCK_FOR_INSN (p) != bb
+      || GET_CODE (PATTERN (p)) != SET)
+    return NULL_RTX;
+  set = PATTERN (p); x = SET_SRC (set); word = SET_DEST (set);
+  if (!REG_P (word) || GET_MODE (word) != SImode
+      || GET_CODE (x) != ASHIFTRT
+      || !rtx_equal_p (XEXP (x, 0), product)
+      || GET_CODE (XEXP (x, 1)) != NEG
+      || XEXP (XEXP (x, 1), 0) != GEN_INT (-2))
+    return NULL_RTX;
+  p = next_nonnote_insn (p);
+  if (!p || GET_CODE (p) != INSN || BLOCK_FOR_INSN (p) != bb
+      || GET_CODE (PATTERN (p)) != SET)
+    return NULL_RTX;
+  set = PATTERN (p); x = SET_SRC (set);
+  /* Native scheduling can compute the selector before the base. */
+  selector = NULL_RTX;
+  if (GET_CODE (x) == AND && rtx_equal_p (XEXP (x, 0), product)
+      && XEXP (x, 1) == GEN_INT (2))
+    {
+      selector = p;
+      p = next_nonnote_insn (p);
+      if (p && GET_CODE (p) == JUMP_INSN && BLOCK_FOR_INSN (p) == bb
+          && !optimize_size && pdp10_pdp6_speed_active ())
+        return pdp10_affine_store_base (p, word);
+      if (!p || GET_CODE (p) != INSN || BLOCK_FOR_INSN (p) != bb
+          || GET_CODE (PATTERN (p)) != SET)
+        return NULL_RTX;
+      set = PATTERN (p); x = SET_SRC (set);
+    }
+  if (!REG_P (SET_DEST (set)) || GET_MODE (SET_DEST (set)) != Pmode
+      || GET_CODE (x) != PLUS)
+    return NULL_RTX;
+  if (rtx_equal_p (XEXP (x, 0), word)) base = XEXP (x, 1);
+  else if (rtx_equal_p (XEXP (x, 1), word)) base = XEXP (x, 0);
+  else return NULL_RTX;
+  if (GET_CODE (base) != SYMBOL_REF
+      && base != frame_pointer_rtx && base != virtual_stack_vars_rtx)
+    return NULL_RTX;
+  if (selector) return base;
+  p = next_nonnote_insn (p);
+  if (!p || GET_CODE (p) != INSN || BLOCK_FOR_INSN (p) != bb
+      || GET_CODE (PATTERN (p)) != SET)
+    return NULL_RTX;
+  x = SET_SRC (PATTERN (p));
+  if (GET_CODE (x) != AND || !rtx_equal_p (XEXP (x, 0), product)
+      || XEXP (x, 1) != GEN_INT (2))
+    return NULL_RTX;
+  return base;
+}
+
 /* Prefer an available complete outer-loop coordinate to a repeated
    computation in its nested loop.  This avoids keeping partial
    products live and lets ordinary strength reduction share the
    existing coordinate.  Restrict the search to nested loop regions. */
 static void
-pdp10_reuse_nested_affine (rtx first)
+pdp10_reuse_affine (rtx first, int local)
 {
-  rtx p, q, expr, other, result, use;
+  rtx p, q, expr, other, result, use, base = NULL_RTX, other_base;
   sbitmap visited = NULL;
   basic_block *work = NULL;
-  int depth = 0, inner;
-  if (!TARGET_166 || TARGET_EXTENDED || optimize < 2 || optimize_size
-      || !pdp10_pdp6_speed_active ())
+  int depth = 0, inner, a, b, budget;
+  if (!TARGET_166 || TARGET_EXTENDED || optimize < 2)
+    return;
+  if (!local && (optimize_size || !pdp10_pdp6_speed_active ()))
     return;
   for (p = first; p; p = NEXT_INSN (p))
     {
@@ -967,13 +1131,22 @@ pdp10_reuse_nested_affine (rtx first)
         }
       if (depth < 1 || !(expr = pdp10_affine_product_note (p)))
         continue;
+      if (local
+          && (!pdp10_mul_shift_add (XEXP (expr, 1), &a, &b)
+              || b == 0 || a + b > 2
+              || !(base = pdp10_direct_affine_base (p))))
+        continue;
       result = SET_DEST (PATTERN (p));
       inner = depth;
       use = NULL_RTX;
-      for (q = NEXT_INSN (p); q; q = NEXT_INSN (q))
+      budget = 128;
+      for (q = NEXT_INSN (p); q && (!local || budget-- > 0); q = NEXT_INSN (q))
         {
           if (GET_CODE (q) == NOTE)
             {
+              if (local && (NOTE_LINE_NUMBER (q) == NOTE_INSN_LOOP_BEG
+                            || NOTE_LINE_NUMBER (q) == NOTE_INSN_LOOP_END))
+                break;
               if (NOTE_LINE_NUMBER (q) == NOTE_INSN_LOOP_BEG)
                 ++inner;
               else if (NOTE_LINE_NUMBER (q) == NOTE_INSN_LOOP_END
@@ -981,9 +1154,15 @@ pdp10_reuse_nested_affine (rtx first)
                 break;
               continue;
             }
-          if (inner <= depth || !(other = pdp10_affine_product_note (q))
+          if (local && GET_CODE (q) == CALL_INSN) break;
+          if ((local ? inner != depth : inner <= depth)
+              || (local && BLOCK_FOR_INSN (q) == BLOCK_FOR_INSN (p))
+              || !(other = pdp10_affine_product_note (q))
               || !rtx_equal_p (expr, other)
               || rtx_equal_p (result, SET_DEST (PATTERN (q))))
+            continue;
+          if (local && (!(other_base = pdp10_direct_affine_base (q))
+                        || rtx_equal_p (base, other_base)))
             continue;
           /* Multiple inner occurrences already offer strength reduction
              a shared calculation.  Avoid changing the recurrence and
@@ -1417,6 +1596,179 @@ pdp10_reuse_read_selector (void)
     }
 }
 
+struct pdp10_frame_slice
+{
+  rtx insn, reg, frame;
+};
+
+/* Substitute only a physical memory coordinate, preserving the MEM's
+   mode, volatility and alias attributes.  A numeric use of the masked
+   pointer is not a frame address and must not be changed. */
+static int
+pdp10_frame_slice_use (rtx *loc, void *data)
+{
+  struct pdp10_frame_slice *slice = (struct pdp10_frame_slice *) data;
+  rtx x = *loc, addr, replacement;
+  if (!x || !reg_mentioned_p (slice->reg, x)) return -1;
+  if (GET_CODE (x) == MEM)
+    {
+      /* Only native physical word accesses have this address form. */
+      if (GET_MODE (x) != SImode || MEM_VOLATILE_P (x)) return 1;
+      addr = XEXP (x, 0);
+      if (rtx_equal_p (addr, slice->reg))
+        replacement = copy_rtx (slice->frame);
+      else if (GET_CODE (addr) == PLUS
+               && rtx_equal_p (XEXP (addr, 0), slice->reg)
+               && GET_CODE (XEXP (addr, 1)) == CONST_INT)
+        replacement = plus_constant (copy_rtx (slice->frame),
+                                     INTVAL (XEXP (addr, 1)));
+      else return 1;
+      if (!memory_address_p (GET_MODE (x), replacement)) return 1;
+      if (!validate_change (slice->insn, loc,
+                            replace_equiv_address_nv (x, replacement), 1))
+        return 1;
+      return -1;
+    }
+  if (REG_P (x)) return 1;
+  return 0;
+}
+
+/* The decoded address must be a private pseudo with a single definition.
+   Replace only its memory uses; any other mention cancels the group. */
+static int
+pdp10_direct_frame_slice (rtx first, rtx def, rtx frame)
+{
+  struct pdp10_frame_slice slice;
+  rtx p;
+  int seen = 0, budget = 2048;
+  slice.reg = SET_DEST (PATTERN (def));
+  slice.frame = XVECEXP (frame, 0, 0);
+  if (!REG_P (slice.reg) || REGNO (slice.reg) < FIRST_PSEUDO_REGISTER
+      || GET_MODE (slice.reg) != Pmode) return 0;
+  for (p = first; p && budget-- > 0; p = NEXT_INSN (p))
+    {
+      if (p == def) { seen = 1; continue; }
+      if (!INSN_P (p)) continue;
+      if (reg_set_p (slice.reg, p)
+          || reg_mentioned_p (slice.reg, REG_NOTES (p))
+          || (GET_CODE (p) == CALL_INSN
+              && reg_mentioned_p (slice.reg, CALL_INSN_FUNCTION_USAGE (p))))
+        return 0;
+      if (!reg_mentioned_p (slice.reg, PATTERN (p))) continue;
+      slice.insn = p;
+      if (!seen || for_each_rtx (&PATTERN (p), pdp10_frame_slice_use, &slice))
+        return 0;
+    }
+  return p == NULL_RTX;
+}
+
+/* Recover the invariant word address and selector of a local frame
+   byte pointer initialized in the entry block.  A one-byte advance
+   from byte zero stays in the same word.  Fold its immediately
+   following address and position decodes, not any memory access.
+   The original pointer remains available for all other uses. */
+static void
+pdp10_frame_byte_origin (rtx first)
+{
+  basic_block bb;
+  rtx p, q, set, ptr, mask, x, frame, a, b, sa, sb, advance;
+  int budget, k;
+  if (!TARGET_166 || TARGET_EXTENDED || optimize < 2
+      || current_function_calls_alloca || current_function_calls_setjmp
+      || current_function_has_nonlocal_label || current_function_has_nonlocal_goto)
+    return;
+  bb = BASIC_BLOCK (0);
+  if (!bb->pred || bb->pred->pred_next || bb->pred->src != ENTRY_BLOCK_PTR)
+    return;
+  for (p = bb->head; p != NEXT_INSN (bb->end); p = NEXT_INSN (p))
+    {
+      if (GET_CODE (p) != INSN || GET_CODE (PATTERN (p)) != SET)
+        continue;
+      set = PATTERN (p); ptr = SET_DEST (set); x = SET_SRC (set);
+      if (!REG_P (ptr) || GET_MODE (ptr) != Pmode
+          || REGNO (ptr) < FIRST_PSEUDO_REGISTER || !REG_POINTER (ptr)
+          || GET_CODE (x) != IOR || !REG_P (XEXP (x, 0))
+          || XEXP (x, 1) != GEN_INT (((HOST_WIDE_INT) 27 << 30)
+                                    | ((HOST_WIDE_INT) 9 << 24)))
+        continue;
+      mask = XEXP (x, 0);
+      if (GET_MODE (mask) != Pmode
+          || REGNO (mask) < FIRST_PSEUDO_REGISTER) continue;
+      a = prev_nonnote_insn (p);
+      if (!a || GET_CODE (a) != INSN || BLOCK_FOR_INSN (a) != bb
+          || GET_CODE (PATTERN (a)) != SET)
+        continue;
+      sa = PATTERN (a); x = SET_SRC (sa);
+      if (!rtx_equal_p (SET_DEST (sa), mask) || GET_CODE (x) != AND
+          || XEXP (x, 1) != GEN_INT (0777777) || !REG_P (XEXP (x, 0)))
+        continue;
+      mask = XEXP (x, 0);
+      if (GET_MODE (mask) != Pmode
+          || REGNO (mask) < FIRST_PSEUDO_REGISTER) continue;
+      b = prev_nonnote_insn (a);
+      /* CSE can leave a redundant copy before the low-half mask. */
+      if (b && GET_CODE (b) == INSN && BLOCK_FOR_INSN (b) == bb
+          && GET_CODE (PATTERN (b)) == SET
+          && rtx_equal_p (SET_SRC (PATTERN (b)), mask)
+          && REG_P (SET_DEST (PATTERN (b)))
+          && REGNO (SET_DEST (PATTERN (b))) >= FIRST_PSEUDO_REGISTER
+          && !rtx_equal_p (SET_DEST (PATTERN (b)), mask))
+        b = prev_nonnote_insn (b);
+      if (!b || GET_CODE (b) != INSN || BLOCK_FOR_INSN (b) != bb
+          || GET_CODE (PATTERN (b)) != SET
+          || !rtx_equal_p (SET_DEST (PATTERN (b)), mask)
+          || !pdp10_reload_frame_address (SET_SRC (PATTERN (b))))
+        continue;
+      frame = SET_SRC (PATTERN (b));
+      /* The entry definition dominates the function.  Check that its
+         pseudo is never assigned again, including implicit clobbers.
+         Bound compile-time work and leave larger functions unchanged. */
+      budget = 2048;
+      for (q = first; q && budget-- > 0; q = NEXT_INSN (q))
+        if (q != p && INSN_P (q) && reg_set_p (ptr, q)) break;
+      if (q) continue;
+      for (q = NEXT_INSN (p); q; q = NEXT_INSN (q))
+        {
+          if (GET_CODE (q) != INSN || GET_CODE (PATTERN (q)) != SET)
+            continue;
+          set = PATTERN (q); advance = SET_DEST (set); x = SET_SRC (set);
+          if (!REG_P (advance) || GET_MODE (advance) != Pmode
+              || REGNO (advance) < FIRST_PSEUDO_REGISTER
+              || rtx_equal_p (advance, ptr) || GET_CODE (x) != UNSPEC
+              || XINT (x, 1) != UNSPEC_ADJBP || XVECLEN (x, 0) != 2
+              || !rtx_equal_p (XVECEXP (x, 0, 0), ptr)
+              || XVECEXP (x, 0, 1) != const1_rtx)
+            continue;
+          a = next_nonnote_insn (q); b = a ? next_nonnote_insn (a) : NULL_RTX;
+          if (!a || !b || GET_CODE (a) != INSN || GET_CODE (b) != INSN
+              || BLOCK_FOR_INSN (a) != BLOCK_FOR_INSN (q)
+              || BLOCK_FOR_INSN (b) != BLOCK_FOR_INSN (q)
+              || REG_NOTES (a) || REG_NOTES (b)
+              || GET_CODE (PATTERN (a)) != SET || GET_CODE (PATTERN (b)) != SET)
+            continue;
+          sa = PATTERN (a); sb = PATTERN (b); x = SET_SRC (sa);
+          if (!REG_P (SET_DEST (sa)) || rtx_equal_p (SET_DEST (sa), advance)
+              || GET_CODE (x) != AND || !rtx_equal_p (XEXP (x, 0), advance)
+              || XEXP (x, 1) != GEN_INT (0777777))
+            continue;
+          x = SET_SRC (sb);
+          if (!REG_P (SET_DEST (sb)) || GET_CODE (x) != LSHIFTRT
+              || !rtx_equal_p (XEXP (x, 0), advance)
+              || GET_CODE (XEXP (x, 1)) != NEG
+              || XEXP (XEXP (x, 1), 0) != GEN_INT (-30))
+            continue;
+          k = num_validated_changes ();
+          if (!pdp10_direct_frame_slice (first, a, frame)
+              || !validate_change (a, &SET_SRC (sa), copy_rtx (frame), 1)
+              || !validate_change (b, &SET_SRC (sb), GEN_INT (18), 1))
+            { cancel_changes (k); continue; }
+          if (apply_change_group () && gcse_file)
+            fprintf (gcse_file, "Frame byte origin %d -> %d, %d\n",
+                     INSN_UID (p), INSN_UID (a), INSN_UID (b));
+        }
+    }
+}
+
 int
 gcse_main (f, file)
      rtx f;
@@ -1487,9 +1839,12 @@ gcse_main (f, file)
       return 0;
     }
 
+  pdp10_frame_byte_origin (f);
   pdp10_complete_product (f);
   pdp10_small_residual_product (f);
-  pdp10_reuse_nested_affine (f);
+  max_gcse_regno = max_reg_num ();
+  pdp10_reuse_affine (f, 0);
+  pdp10_reuse_affine (f, 1);
   pdp10_reuse_local_selector (f);
   pdp10_reuse_native9_pointer ();
   pdp10_reuse_read_selector ();
@@ -4161,6 +4516,8 @@ can_disregard_other_sets (addr_this_reg, insn, for_combine)
   return number_of_reaching_defs;
 }
 
+static int pdp10_local_frame_byte_copy (rtx);
+
 /* A cheap frame address should not acquire a fresh saved carrier
    solely to cross a call.  Bound the scan of the existing RTL stream;
    the ordinary availability proof remains responsible for legality. */
@@ -4307,8 +4664,12 @@ handle_avail_expr (insn, expr)
      not introduce a separate reaching pseudo when the original
      destination is overwritten by pointer construction.  Reload can
      rematerialize the frame coordinate at its individual use. */
-  else if (optimize_size && pdp10_reload_frame_address (expr->expr)
-           && pdp10_frame_carrier_crosses_call (insn_computes_expr, insn))
+  else if (optimize_size
+           && pdp10_frame_carrier_crosses_call (insn_computes_expr, insn)
+           && (pdp10_reload_frame_address (expr->expr)
+               || (TARGET_166 && !TARGET_EXTENDED
+                   && pdp10_local_frame_byte_copy (insn_computes_expr)
+                   && pdp10_local_frame_byte_copy (insn))))
     return 0;
 
   /* The register that the expr is computed into is set more than once.  */
@@ -6328,6 +6689,63 @@ preserve_loop_step (rtx insn)
   return p && pre_scaled_loop_use (p, dst);
 }
 
+/* A native byte pointer initialized from a fixed stack coordinate
+   costs one MOVEI before its selector is installed.  PRE insertion
+   at a loop entry replaces that MOVEI by a MOVE and can add a saved
+   accumulator.  Keep the private, immediately decorated coordinate
+   local in a calling loop.  This is a profitability filter only. */
+static int
+pdp10_local_frame_byte_copy (rtx insn)
+{
+  rtx set = single_set (insn), x, base, reg, p, q;
+  int depth = 0, calls = 0;
+  if (!set || GET_CODE (PATTERN (insn)) != SET)
+    return 0;
+  x = SET_SRC (set); reg = SET_DEST (set);
+  if (!REG_P (reg) || GET_MODE (reg) != SImode
+      || REGNO (reg) < FIRST_PSEUDO_REGISTER || REG_USERVAR_P (reg)
+      || GET_CODE (x) != UNSPEC || GET_MODE (x) != Pmode
+      || XINT (x, 1) != UNSPEC_ADDRESS || XVECLEN (x, 0) != 1)
+    return 0;
+  base = XVECEXP (x, 0, 0);
+  if (GET_CODE (base) == PLUS && GET_CODE (XEXP (base, 1)) == CONST_INT)
+    base = XEXP (base, 0);
+  if (base != frame_pointer_rtx && base != arg_pointer_rtx
+      && base != stack_pointer_rtx)
+    return 0;
+  p = NEXT_INSN (insn);
+  while (p && GET_CODE (p) == NOTE) p = NEXT_INSN (p);
+  if (!p || GET_CODE (p) != INSN || !(set = single_set (p))
+      || !rtx_equal_p (SET_DEST (set), reg))
+    return 0;
+  x = SET_SRC (set);
+  if (GET_CODE (x) != IOR || !rtx_equal_p (XEXP (x, 0), reg)
+      || GET_CODE (XEXP (x, 1)) != CONST_INT
+      || INTVAL (XEXP (x, 1)) != (((HOST_WIDE_INT) 27 << 30)
+                                 | ((HOST_WIDE_INT) 9 << 24)))
+    return 0;
+  for (p = PREV_INSN (insn); p; p = PREV_INSN (p))
+    if (GET_CODE (p) == NOTE)
+      {
+        if (NOTE_LINE_NUMBER (p) == NOTE_INSN_LOOP_END) ++depth;
+        else if (NOTE_LINE_NUMBER (p) == NOTE_INSN_LOOP_BEG)
+          { if (!depth) break; --depth; }
+      }
+  if (!p) return 0;
+  depth = 1;
+  for (q = NEXT_INSN (p); q; q = NEXT_INSN (q))
+    {
+      if (GET_CODE (q) == CALL_INSN) calls = 1;
+      if (GET_CODE (q) == NOTE)
+        {
+          if (NOTE_LINE_NUMBER (q) == NOTE_INSN_LOOP_BEG) ++depth;
+          else if (NOTE_LINE_NUMBER (q) == NOTE_INSN_LOOP_END
+                   && !--depth) break;
+        }
+    }
+  return calls;
+}
+
 /* V2216: partial redundancy elimination of a loop-carried step can
    obscure a basic induction variable as a copy from a reaching pseudo.
    Preserve the explicit self-update when PRE would insert computations
@@ -6359,7 +6777,8 @@ pre_loop_step_filter (struct edge_list *edges)
             if (!TEST_BIT (pre_delete_map[BLOCK_FOR_INSN (o->insn)->index],
                            index))
               continue;
-            if (preserve_loop_step (o->insn))
+            if (preserve_loop_step (o->insn)
+                || pdp10_local_frame_byte_copy (o->insn))
               {
                 SET_BIT (excluded, index);
                 if (gcse_file)

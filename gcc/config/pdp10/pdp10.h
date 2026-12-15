@@ -1524,6 +1524,12 @@ do {								\
   case CONST_INT:							\
     return pdp10_const_int_costs (INTVAL (RTX), OUTER_CODE);		\
   case CONST:								\
+    /* A canonical native9 first-byte pointer needs a literal read. */ \
+    if (TARGET_166 && !TARGET_EXTENDED && optimize >= 2 && !optimize_size \
+        && (OUTER_CODE) == SET \
+        && pdp10_first_byte_word_address (RTX)) \
+      return COSTS_N_INSNS (1) / 2; \
+    return TARGET_EXTENDED ? COSTS_N_INSNS (1) / 2 : 0; \
   case LABEL_REF:							\
   case SYMBOL_REF:							\
     return TARGET_EXTENDED ? COSTS_N_INSNS (1) / 2: 0;			\

@@ -31,6 +31,7 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 #include "flags.h"
 #include "real.h"
 #include "insn-config.h"
+#include "insn-constants.h"
 #include "recog.h"
 #include "function.h"
 #include "expr.h"
@@ -1915,6 +1916,66 @@ flush_hash_table ()
 }
 
 #ifdef TARGET_CSE_EXPIRE_EXPR
+/* A local word-address extraction from a native advanced byte pointer
+   is one HRRZ.  When its original lifetime ends, retain the pointer
+   rather than extending a separate address pseudo across blocks.
+   Inspect the existing CSE equivalence class, not arbitrary 18-bit
+   integer masks. */
+static int
+pdp10_cse_expire_byte_address (rtx x)
+{
+  struct table_elt *p;
+  rtx input, y;
+  if (!TARGET_166 || TARGET_EXTENDED || !optimize_size
+      || GET_MODE (x) != SImode || GET_CODE (x) != AND
+      || !REG_P (XEXP (x, 0)) || XEXP (x, 1) != GEN_INT (0777777))
+    return 0;
+  input = XEXP (x, 0);
+  p = lookup (input, safe_hash (input, VOIDmode) & HASH_MASK,
+              GET_MODE (input));
+  if (!p) return 0;
+  for (p = p->first_same_value; p; p = p->next_same_value)
+    {
+      y = p->exp;
+      if (GET_CODE (y) == UNSPEC && XINT (y, 1) == UNSPEC_ADJBP
+          && XVECLEN (y, 0) == 2 && XVECEXP (y, 0, 1) == const1_rtx
+          && exp_equiv_p (y, y, 1, 0)) return 1;
+    }
+  return 0;
+}
+
+/* An immutable indexed word needs one memory-reference instruction.
+   Do not extend an expired register carrier across a call just to
+   replace that instruction by a copy in the native speed model. */
+static int
+pdp10_cse_readonly_indexed_word (rtx x)
+{
+  rtx a;
+  if (GET_CODE (x) != MEM || GET_MODE (x) != SImode
+      || MEM_VOLATILE_P (x) || !RTX_UNCHANGING_P (x)) return 0;
+  a = XEXP (x, 0);
+  return GET_CODE (a) == PLUS
+    && ((REG_P (XEXP (a, 0)) && GET_CODE (XEXP (a, 1)) == SYMBOL_REF)
+        || (REG_P (XEXP (a, 1)) && GET_CODE (XEXP (a, 0)) == SYMBOL_REF));
+}
+
+/* Restrict call expiry to an immutable word actually passed to this
+   call.  Do not expire unrelated indexed coordinates needed later. */
+static int
+pdp10_cse_readonly_argument (struct table_elt *p, rtx insn)
+{
+  struct table_elt *q;
+  rtx u, r;
+  if (!pdp10_cse_readonly_indexed_word (p->exp)) return 0;
+  for (u = CALL_INSN_FUNCTION_USAGE (insn); u; u = XEXP (u, 1))
+    if (GET_CODE (XEXP (u, 0)) == USE
+        && REG_P (r = XEXP (XEXP (u, 0), 0))
+        && GET_MODE (r) == SImode && REGNO (r) < FIRST_PSEUDO_REGISTER)
+      for (q = p->first_same_value; q; q = q->next_same_value)
+        if (rtx_equal_p (r, q->exp)) return 1;
+  return 0;
+}
+
 /* Retain ordinary CSE, but do not lengthen an originally expired pseudo
    across a basic-block boundary solely to reuse a target-selected pure
    expression.  Dropping a fact is conservative; the original computation
@@ -1934,11 +1995,13 @@ expire_rematerializable (rtx insn, int call)
   INIT_REG_SET (&expired);
   for (i = 0; i < HASH_SIZE; ++i)
     for (p = table[i]; p; p = p->next_same_hash)
-      if ((call ? (GET_CODE (p->exp) == MEM
+      if ((call == 2 ? pdp10_cse_readonly_argument (p, insn)
+                : call ? (GET_CODE (p->exp) == MEM
                    && GET_MODE (p->exp) == SImode
                    && !MEM_VOLATILE_P (p->exp)
                    && GET_CODE (XEXP (p->exp, 0)) == SYMBOL_REF)
-                : TARGET_CSE_EXPIRE_EXPR (p->exp))
+                : (TARGET_CSE_EXPIRE_EXPR (p->exp)
+                   || pdp10_cse_expire_byte_address (p->exp)))
           && exp_equiv_p (p->exp, p->exp, 1, 0))
         for (q = p->first_same_value; q; q = q->next_same_value)
           if (GET_CODE (q->exp) == REG
@@ -5727,6 +5790,26 @@ cse_insn (insn, libcall_insn)
 	    src_related = dest;
 	}
 
+#ifdef TARGET_CSE_EXPIRE_EXPR
+      /* The value-class order uses context-independent costs.  Keep
+         the original register candidate when its literal equivalent
+         would otherwise head that class.  It remains a valid SET_SRC. */
+      if (!src && TARGET_166 && !TARGET_EXTENDED && optimize_size
+          && REG_P (sets[i].orig_src)
+          && REG_USERVAR_P (sets[i].orig_src) && REG_P (dest)
+          && REG_P (SET_SRC (sets[i].rtl)) && elt)
+        {
+          struct table_elt *e;
+          for (e = elt; e; e = e->next_same_value)
+            if (GET_CODE (e->exp) == CONST
+                && pdp10_first_byte_word_address (e->exp))
+              {
+                src = SET_SRC (sets[i].rtl);
+                break;
+              }
+        }
+#endif
+
       /* Find the cheapest valid equivalent, trying all the available
          possibilities.  Prefer items not in the hash table to ones
          that are when they are equal cost.  Note that we can never
@@ -5777,6 +5860,33 @@ cse_insn (insn, libcall_insn)
 	    }
 	}
 
+#ifdef TARGET_CSE_EXPIRE_EXPR
+      /* Retain an existing native byte-pointer register copy rather
+         than replacing it with a literal read of equal code size.
+         Do not extend an existing carrier to replace an explicit
+         literal load: that may introduce an additional register copy. */
+      if (TARGET_166 && !TARGET_EXTENDED && optimize_size
+          && REG_P (sets[i].orig_src)
+          && REG_USERVAR_P (sets[i].orig_src) && REG_P (dest))
+        {
+          if (src && GET_CODE (src) == CONST && src_cost == 0
+              && pdp10_first_byte_word_address (src))
+            src_cost = COSTS_N_INSNS (1);
+          if (src_folded && GET_CODE (src_folded) == CONST
+              && src_folded_cost == 0
+              && pdp10_first_byte_word_address (src_folded))
+            src_folded_cost = COSTS_N_INSNS (1);
+          if (src_eqv_here && GET_CODE (src_eqv_here) == CONST
+              && src_eqv_cost == 0
+              && pdp10_first_byte_word_address (src_eqv_here))
+            src_eqv_cost = COSTS_N_INSNS (1);
+          if (src_related && GET_CODE (src_related) == CONST
+              && src_related_cost == 0
+              && pdp10_first_byte_word_address (src_related))
+            src_related_cost = COSTS_N_INSNS (1);
+        }
+#endif
+
       /* If this was an indirect jump insn, a known label will really be
 	 cheaper even though it looks more expensive.  */
       if (dest == pc_rtx && src_const && GET_CODE (src_const) == LABEL_REF)
@@ -5816,6 +5926,14 @@ cse_insn (insn, libcall_insn)
 	    {
 	      src_elt_cost = elt->cost;
 	      src_elt_regcost = elt->regcost;
+#ifdef TARGET_CSE_EXPIRE_EXPR
+              if (TARGET_166 && !TARGET_EXTENDED && optimize_size
+                  && REG_P (sets[i].orig_src)
+          && REG_USERVAR_P (sets[i].orig_src) && REG_P (dest)
+                  && GET_CODE (elt->exp) == CONST && src_elt_cost == 0
+                  && pdp10_first_byte_word_address (elt->exp))
+                src_elt_cost = COSTS_N_INSNS (1);
+#endif
 	    }
 
           /* Find cheapest and skip it for the next time.   For items
@@ -7749,6 +7867,13 @@ cse_basic_block (from, to, next_branch, around_loop)
 	      else if (find_reg_note (insn, REG_RETVAL, NULL_RTX))
 		libcall_insn = 0;
 	    }
+
+#ifdef TARGET_CSE_EXPIRE_EXPR
+          if (GET_CODE (insn) == CALL_INSN
+              && TARGET_166 && !TARGET_EXTENDED && optimize >= 2
+              && !optimize_size && pdp10_pdp6_speed_active ())
+            expire_rematerializable (insn, 2);
+#endif
 
 	  cse_insn (insn, libcall_insn);
 

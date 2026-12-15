@@ -504,6 +504,43 @@ pdp10_affine_has_call (rtx first)
   return 0;
 }
 
+/* Prefer a scalar product for a symbolic address passed directly as
+   the first call argument. Avoid a transient pair at the call site. */
+static int
+pdp10_symbolic_product_address (rtx insn, rtx result)
+{
+  rtx p = NEXT_INSN (insn), set, x, addr, arg;
+  int budget = 8;
+  while (p && GET_CODE (p) == NOTE && NOTE_LINE_NUMBER (p) >= 0)
+    p = NEXT_INSN (p);
+  if (!p || GET_CODE (p) != INSN || GET_CODE (PATTERN (p)) != SET)
+    return 0;
+  set = PATTERN (p); x = SET_SRC (set); addr = SET_DEST (set);
+  if (!REG_P (addr) || GET_MODE (addr) != Pmode
+      || GET_CODE (x) != PLUS || GET_MODE (x) != Pmode
+      || !rtx_equal_p (XEXP (x, 0), result)
+      || GET_CODE (XEXP (x, 1)) != SYMBOL_REF)
+    return 0;
+  p = NEXT_INSN (p);
+  while (p && GET_CODE (p) == NOTE && NOTE_LINE_NUMBER (p) >= 0)
+    p = NEXT_INSN (p);
+  if (!p || GET_CODE (p) != INSN || GET_CODE (PATTERN (p)) != SET)
+    return 0;
+  set = PATTERN (p); arg = SET_DEST (set);
+  if (!REG_P (arg) || REGNO (arg) != 1 || GET_MODE (arg) != Pmode
+      || !rtx_equal_p (SET_SRC (set), addr))
+    return 0;
+  /* The first argument is ready; require a nearby call without a
+     branch, label, or intervening definition of that argument. */
+  for (p = NEXT_INSN (p); p && budget-- > 0; p = NEXT_INSN (p))
+    {
+      if (GET_CODE (p) == CALL_INSN) return 1;
+      if (GET_CODE (p) == NOTE && NOTE_LINE_NUMBER (p) >= 0) continue;
+      if (GET_CODE (p) != INSN || reg_set_p (arg, p)) return 0;
+    }
+  return 0;
+}
+
 static void
 pdp10_loop_affine_product (rtx first)
 {
@@ -548,8 +585,13 @@ pdp10_loop_affine_product (rtx first)
           || !REG_P (XEXP (expr, 0))
           || GET_CODE (XEXP (expr, 1)) != CONST_INT
           || !pdp10_mul_shift_add (XEXP (expr, 1), &a, &b)
-          || b == 0 || a + b > 2
+          || b == 0
+          || a + b > ((!optimize_size && !pdp10_pdp6_speed_active ()
+                        && ((!depth && !nonleaf)
+                            || pdp10_symbolic_product_address (p, SET_DEST (set)))) ? 3 : 2)
           || (((!depth && !nonleaf) || optimize_size || native_leaf)
+              && !(a + b == 3 && !optimize_size
+                   && !pdp10_pdp6_speed_active () && !depth && !nonleaf)
               && !pdp10_repeated_scalar_product (first, p, expr)))
         continue;
       if (validate_change (p, &SET_SRC (set), copy_rtx (expr), 0))
@@ -651,6 +693,239 @@ pdp10_blt_carrier (rtx first)
             fprintf (loop_dump_stream, "BLT carrier %d\n", INSN_UID (p));
         }
     }
+}
+
+static int pdp10_stack_adjustment (rtx *, void *);
+
+/* A virtual frame MOVEI is already a one-word operation.  A private
+   address used only for argument copies in a straight-line calling
+   region need not occupy a saved AC.  Keep the exact existing address
+   UNSPEC at each use, rather than copying a loop-carried register. */
+static void
+pdp10_local_frame_arguments (rtx first)
+{
+  rtx p, q, set, dst, x, base, use, last, pending;
+  int k, calls, uses, depth = 0;
+  if (!TARGET_166 || TARGET_EXTENDED || !optimize_size
+      || current_function_calls_alloca || current_function_calls_setjmp
+      || current_function_has_nonlocal_goto || current_function_has_nonlocal_label)
+    return;
+  for (p = first; p; p = NEXT_INSN (p))
+    {
+      if (GET_CODE (p) == NOTE)
+        {
+          if (NOTE_LINE_NUMBER (p) == NOTE_INSN_LOOP_BEG) ++depth;
+          else if (NOTE_LINE_NUMBER (p) == NOTE_INSN_LOOP_END) --depth;
+          continue;
+        }
+      if (!depth || GET_CODE (p) != INSN || REG_NOTES (p)
+          || GET_CODE (PATTERN (p)) != SET)
+        continue;
+      set = PATTERN (p); dst = SET_DEST (set); x = SET_SRC (set);
+      if (!REG_P (dst) || GET_MODE (dst) != Pmode
+          || REGNO (dst) < FIRST_PSEUDO_REGISTER || REG_USERVAR_P (dst)
+          || !pdp10_reload_frame_address (x))
+        continue;
+      /* Establish that the entire private value is consumed by
+         direct argument copies, with no control-flow boundary. */
+      base = XVECEXP (x, 0, 0);
+      if (GET_CODE (base) == PLUS) base = XEXP (base, 0);
+      calls = uses = 0; last = pending = NULL_RTX;
+      for (q = NEXT_INSN (p); q; q = NEXT_INSN (q))
+        {
+          if (GET_CODE (q) == CODE_LABEL || GET_CODE (q) == BARRIER
+              || GET_CODE (q) == JUMP_INSN)
+            break;
+          if (!INSN_P (q)) continue;
+          if (reg_set_p (base, PATTERN (q))
+              || reg_set_p (stack_pointer_rtx, PATTERN (q))
+              || FIND_REG_INC_NOTE (q, base)
+              || FIND_REG_INC_NOTE (q, stack_pointer_rtx)
+              || for_each_rtx (&PATTERN (q), pdp10_stack_adjustment, base)
+              || for_each_rtx (&PATTERN (q), pdp10_stack_adjustment,
+                               stack_pointer_rtx))
+            break;
+          if (reg_mentioned_p (dst, REG_NOTES (q))
+              || (GET_CODE (q) == CALL_INSN
+                  && reg_mentioned_p (dst, CALL_INSN_FUNCTION_USAGE (q))))
+            break;
+          if (reg_mentioned_p (dst, PATTERN (q)))
+            {
+              if (pending || GET_CODE (q) != INSN
+                  || GET_CODE (PATTERN (q)) != SET)
+                break;
+              use = PATTERN (q);
+              if (!rtx_equal_p (SET_SRC (use), dst)
+                  || !REG_P (SET_DEST (use))
+                  || GET_MODE (SET_DEST (use)) != Pmode
+                  || !FUNCTION_ARG_REGNO_P (REGNO (SET_DEST (use))))
+                break;
+              pending = q;
+              ++uses;
+            }
+          else if (pending && reg_set_p (SET_DEST (PATTERN (pending)), q)
+                   && GET_CODE (q) != CALL_INSN)
+            break;
+          if (GET_CODE (q) == CALL_INSN)
+            {
+              if (!pending || SIBLING_CALL_P (q)
+                  || find_reg_fusage (q, CLOBBER, base)
+                  || find_reg_fusage (q, CLOBBER, stack_pointer_rtx)
+                  || !find_reg_fusage (q, USE, SET_DEST (PATTERN (pending))))
+                break;
+              last = q; pending = NULL_RTX; ++calls;
+            }
+        }
+      if (pending || uses < 2 || calls != uses || !last) continue;
+      /* Reject every mention outside the defining region, including
+         notes and explicit call-use operands. */
+      for (q = first; q; q = NEXT_INSN (q))
+        {
+          if (q == p) { q = last; continue; }
+          if (INSN_P (q)
+              && (reg_mentioned_p (dst, PATTERN (q))
+                  || reg_mentioned_p (dst, REG_NOTES (q))
+                  || (GET_CODE (q) == CALL_INSN
+                      && reg_mentioned_p (dst, CALL_INSN_FUNCTION_USAGE (q)))))
+            break;
+        }
+      if (q) continue;
+      k = num_validated_changes ();
+      for (q = NEXT_INSN (p); q != last; q = NEXT_INSN (q))
+        if (GET_CODE (q) == INSN && GET_CODE (PATTERN (q)) == SET
+            && rtx_equal_p (SET_SRC (PATTERN (q)), dst)
+            && !validate_change (q, &SET_SRC (PATTERN (q)), copy_rtx (x), 1))
+          break;
+      if (q != last) { cancel_changes (k); continue; }
+      if (!apply_change_group ()) continue;
+      for (q = NEXT_INSN (p); q != last; q = NEXT_INSN (q))
+        if (INSN_P (q)) LOG_LINKS (q) = NULL_RTX;
+      delete_insn (p);
+      if (loop_dump_stream)
+        fprintf (loop_dump_stream, "Local frame arguments %d, %d uses\n",
+                 INSN_UID (p), uses);
+      p = last;
+    }
+}
+
+/* Coalesce two zero-based, proportionally incremented private loop
+   coordinates when the larger one is used only to initialize another
+   scalar coordinate.  Adjacent initializations and adjacent increments
+   establish the relation on every path through the verified loop.
+   Reconstruct the larger value by a single shift at its sole use.
+   This removes a loop-carried register, without an extra operation. */
+static void
+pdp10_scaled_recurrence_carrier (rtx first, struct loop *loop, int *cleaned)
+{
+  rtx a, b, x, y, large, small, p, q, inc, other, use, src;
+  HOST_WIDE_INT step, unit, ratio;
+  int shift, k;
+  if (!TARGET_166 || TARGET_EXTENDED || !optimize_size
+      || loop->invalid || !loop->end || loop->level <= 1
+      || LOOP_INFO (loop)->has_call || indirect_jump_in_function)
+    return;
+  b = prev_nonnote_insn (loop->start);
+  a = b ? prev_nonnote_insn (b) : NULL_RTX;
+  if (!a || GET_CODE (a) != INSN || GET_CODE (b) != INSN
+      || REG_NOTES (a) || REG_NOTES (b)
+      || GET_CODE (PATTERN (a)) != SET || GET_CODE (PATTERN (b)) != SET)
+    return;
+  x = PATTERN (a); y = PATTERN (b);
+  large = SET_DEST (x); small = SET_DEST (y);
+  if (!REG_P (large) || !REG_P (small) || GET_MODE (large) != SImode
+      || GET_MODE (small) != SImode || REG_USERVAR_P (large)
+      || REG_USERVAR_P (small) || REGNO (large) < FIRST_PSEUDO_REGISTER
+      || REGNO (small) < FIRST_PSEUDO_REGISTER
+      || rtx_equal_p (large, small)
+      || SET_SRC (x) != const0_rtx || SET_SRC (y) != const0_rtx)
+    return;
+  /* The enclosing pass has just created dead copies of former GIVs.
+     Reuse its usual cleanup once, only for candidate loop coordinates. */
+  if (!*cleaned)
+    {
+      delete_trivially_dead_insns (first, max_reg_num ());
+      *cleaned = 1;
+      if (INSN_DELETED_P (a) || INSN_DELETED_P (b)
+          || GET_CODE (a) != INSN || GET_CODE (b) != INSN)
+        return;
+    }
+  inc = other = use = NULL_RTX;
+  for (p = NEXT_INSN (loop->start); p && p != loop->end; p = NEXT_INSN (p))
+    {
+      if (!INSN_P (p)) continue;
+      if (GET_CODE (p) == CALL_INSN
+          || reg_mentioned_p (large, REG_NOTES (p))
+          || FIND_REG_INC_NOTE (p, small)
+          || for_each_rtx (&PATTERN (p), pdp10_stack_adjustment, small)
+          || for_each_rtx (&PATTERN (p), pdp10_stack_adjustment, large))
+        return;
+      if (reg_mentioned_p (large, PATTERN (p)))
+        {
+          if (GET_CODE (p) != INSN || GET_CODE (PATTERN (p)) != SET)
+            return;
+          x = PATTERN (p); src = SET_SRC (x);
+          if (rtx_equal_p (SET_DEST (x), large))
+            {
+              if (inc || !use || REG_NOTES (p)
+                  || GET_CODE (src) != PLUS
+                  || !rtx_equal_p (XEXP (src, 0), large)
+                  || GET_CODE (XEXP (src, 1)) != CONST_INT)
+                return;
+              inc = p; step = INTVAL (XEXP (src, 1));
+            }
+          else
+            {
+              if (use || inc || !REG_P (SET_DEST (x))
+                  || GET_MODE (SET_DEST (x)) != SImode
+                  || REGNO (SET_DEST (x)) < FIRST_PSEUDO_REGISTER
+                  || !rtx_equal_p (src, large)
+                  || rtx_equal_p (SET_DEST (x), small) || REG_NOTES (p))
+                return;
+              use = p;
+            }
+        }
+      if (reg_set_p (small, p))
+        {
+          if (other || !inc || GET_CODE (p) != INSN
+              || p != next_nonnote_insn (inc) || REG_NOTES (p)
+              || GET_CODE (PATTERN (p)) != SET)
+            return;
+          y = PATTERN (p); src = SET_SRC (y);
+          if (!rtx_equal_p (SET_DEST (y), small)
+              || GET_CODE (src) != PLUS
+              || !rtx_equal_p (XEXP (src, 0), small)
+              || GET_CODE (XEXP (src, 1)) != CONST_INT)
+            return;
+          other = p; unit = INTVAL (XEXP (src, 1));
+        }
+    }
+  if (!p || !inc || !other || !use || unit <= 0 || step <= unit
+      || step % unit)
+    return;
+  ratio = step / unit;
+  if (ratio & (ratio - 1)) return;
+  for (shift = 0; ratio > 1; ratio >>= 1) ++shift;
+  if (shift >= BITS_PER_WORD) return;
+  /* All mentions of the eliminated pseudo must be accounted for,
+     including uses in notes and explicit call arguments. */
+  for (q = first; q; q = NEXT_INSN (q))
+    if (q != a && q != inc && q != use && INSN_P (q)
+        && (reg_mentioned_p (large, PATTERN (q))
+            || reg_mentioned_p (large, REG_NOTES (q))
+            || (GET_CODE (q) == CALL_INSN
+                && reg_mentioned_p (large, CALL_INSN_FUNCTION_USAGE (q)))))
+      return;
+  k = num_validated_changes ();
+  if (!validate_change (use, &SET_SRC (PATTERN (use)),
+                        gen_rtx_ASHIFT (SImode, small, GEN_INT (shift)), 1))
+    { cancel_changes (k); return; }
+  if (!apply_change_group ()) return;
+  LOG_LINKS (use) = NULL_RTX;
+  delete_insn (a);
+  delete_insn (inc);
+  if (loop_dump_stream)
+    fprintf (loop_dump_stream, "Scaled recurrence carrier %d -> %d\n",
+             REGNO (large), REGNO (small));
 }
 
 /* Entry point of this file.  Perform loop optimization
@@ -780,6 +1055,14 @@ loop_optimize (f, dumpfile, flags)
      the BLOCKs as well.  */
   if (write_symbols != NO_DEBUG)
     reorder_blocks ();
+
+  pdp10_local_frame_arguments (f);
+  if (!(flags & LOOP_FIRST_PASS))
+    {
+      int cleaned = 0;
+      for (i = max_loop_num - 1; i >= 0; --i)
+        pdp10_scaled_recurrence_carrier (f, &loops->array[i], &cleaned);
+    }
 
   end_alias_analysis ();
 
@@ -2134,6 +2417,33 @@ pdp10_size_frame_movable (struct loop *loop, struct movable *m)
       if (!REG_P (index) || REGNO (index) >= (unsigned) regs->num
           || regs->array[REGNO (index)].n_times_set != 1)
         continue;
+      /* A unit-stride word walk needs no explicit scale instruction.
+         Admit an argument-home base only when the indexed address is
+         immediately consumed by a physical word load.  Strength
+         reduction retains its ordinary recurrence and cost proofs. */
+      if (x == arg_pointer_rtx && loop->level == 1
+          && GET_CODE (m->set_src) == PLUS
+          && REG_P (SET_DEST (set)) && REG_POINTER (SET_DEST (set)))
+        {
+          rtx address = SET_DEST (set), use = next_nonnote_insn (p);
+          rtx us = use && GET_CODE (use) == INSN ? single_set (use) : NULL_RTX;
+          if (us && GET_CODE (SET_SRC (us)) == MEM
+              && GET_MODE (SET_SRC (us)) == SImode
+              && rtx_equal_p (XEXP (SET_SRC (us), 0), address))
+            {
+              for (q = NEXT_INSN (use); q && q != loop->end; q = NEXT_INSN (q))
+                if (GET_CODE (q) == INSN && (us = single_set (q))
+                    && rtx_equal_p (SET_DEST (us), index))
+                  {
+                    rtx step = SET_SRC (us);
+                    if (GET_CODE (step) == PLUS
+                        && rtx_equal_p (XEXP (step, 0), index)
+                        && XEXP (step, 1) == const1_rtx)
+                      return 1;
+                    break;
+                  }
+            }
+        }
       for (q = PREV_INSN (p); q && q != loop->start; q = PREV_INSN (q))
         if (GET_CODE (q) == INSN && (set = single_set (q))
             && rtx_equal_p (SET_DEST (set), index))
@@ -2275,6 +2585,71 @@ pdp10_local_deposit_constant (struct loop *loop, struct movable *m,
   return conditional ? uses >= 4 && branch : uses >= 2;
 }
 
+/* A constant shared by alternative physical deposits occupies one
+   instruction either inside or immediately before an inner loop.
+   Do not extend its lifetime across calls or a containing loop. */
+static int
+pdp10_size_deposit_constant (struct loop *loop, struct movable *m)
+{
+  return TARGET_166 && !TARGET_EXTENDED && optimize_size
+    && !LOOP_INFO (loop)->has_call && loop->level == 1
+    && !m->match && !m->done
+    && !LOOP_REGS (loop)->array[m->regno].moved_once
+    && m->set_src == const0_rtx
+    && pdp10_local_deposit_constant (loop, m, 1);
+}
+
+/* Keep a constant already moved to an inner initialization loop's
+   preheader local when the enclosing loop contains calls.  Accept
+   only physical word stores and constant-slice deposits in one
+   call-free inner loop.  Avoid extending a saved AC across calls. */
+static int
+pdp10_keep_inner_initializer (struct loop *loop, struct movable *m)
+{
+  rtx p, set, dst;
+  int depth = 0, uses = 0, group = 0, owner = 0, budget = 256;
+  if (!TARGET_166 || TARGET_EXTENDED || optimize_size || optimize < 2
+      || !LOOP_INFO (loop)->has_call || m->global || m->partial
+      || m->consec || m->cond || m->dependencies || m->force
+      || m->forces || m->match || m->done || !REG_P (m->set_dest)
+      || GET_MODE (m->set_dest) != SImode
+      || GET_CODE (m->set_src) != CONST_INT
+      || (INSN_UID (m->insn) < max_uid_for_loop
+          && m->set_src != const0_rtx))
+    return 0;
+  for (p = NEXT_INSN (m->insn); p && p != loop->end && budget-- > 0;
+       p = NEXT_INSN (p))
+    {
+      if (GET_CODE (p) == NOTE)
+        {
+          if (NOTE_LINE_NUMBER (p) == NOTE_INSN_LOOP_BEG)
+            { if (!depth) ++group; ++depth; }
+          else if (NOTE_LINE_NUMBER (p) == NOTE_INSN_LOOP_END)
+            { if (!depth) return 0; --depth; }
+        }
+      if (!INSN_P (p)) continue;
+      if (GET_CODE (p) == CALL_INSN && depth && owner == group) return 0;
+      if (!reg_mentioned_p (m->set_dest, PATTERN (p))) continue;
+      if (!depth || (owner && owner != group) || GET_CODE (p) != INSN
+          || !(set = single_set (p))
+          || !rtx_equal_p (SET_SRC (set), m->set_dest)) return 0;
+      dst = SET_DEST (set);
+      if (GET_CODE (dst) == ZERO_EXTRACT
+          && GET_CODE (XEXP (dst, 1)) == CONST_INT
+          && GET_CODE (XEXP (dst, 2)) == CONST_INT)
+        dst = XEXP (dst, 0);
+      if (GET_CODE (dst) != MEM || GET_MODE (dst) != SImode
+          || reg_mentioned_p (m->set_dest, dst)) return 0;
+      /* On the second motion pass retain a nonvolatile zero initializer
+         local.  A volatile deposit group may share its zero carrier
+         with a later independent deposit region. */
+      if (INSN_UID (m->insn) < max_uid_for_loop
+          && MEM_VOLATILE_P (dst)) return 0;
+      owner = group; ++uses;
+    }
+  return p == loop->end && uses > 0 && !depth;
+}
+
 /* Do not combine independent local deposit constants across a calling
    outer loop merely because they have equal values.  Such hoisting
    can trade a cheap MOVEI for a saved accumulator and a longer frame. */
@@ -2296,6 +2671,53 @@ pdp10_keep_deposit_constants (struct loop *loop, struct loop_movables *movables,
         matched = 1;
       }
   return matched;
+}
+
+/* Keep a cheap constant shift of a word local to its sole physical
+   deposit when the original word is also needed by another deposit.
+   Moving the shift through a calling outer loop would keep a second
+   saved value live, even though its input is already available. */
+static int
+pdp10_keep_deposit_shift (struct loop *loop, struct movable *m)
+{
+  rtx x = m->set_src, src, p, set, dst;
+  int uses = 0, original = 0;
+  if (!TARGET_166 || TARGET_EXTENDED || optimize < 2 || optimize_size
+      || !LOOP_INFO (loop)->has_call
+      || m->global || m->partial || m->consec || m->dependencies
+      || m->forces || m->force || m->cond || m->match
+      || !REG_P (m->set_dest) || GET_MODE (m->set_dest) != SImode
+      || LOOP_REGS (loop)->array[m->regno].n_times_set != 1
+      || GET_CODE (x) != LSHIFTRT || GET_MODE (x) != SImode)
+    return 0;
+  src = XEXP (x, 0);
+  if (!REG_P (src) || GET_MODE (src) != SImode
+      || GET_CODE (XEXP (x, 1)) != NEG
+      || GET_CODE (XEXP (XEXP (x, 1), 0)) != CONST_INT)
+    return 0;
+  for (p = NEXT_INSN (m->insn); p && p != loop->end; p = NEXT_INSN (p))
+    {
+      if (!INSN_P (p)) continue;
+      set = single_set (p);
+      if (reg_mentioned_p (m->set_dest, PATTERN (p)))
+        {
+          if (GET_CODE (p) != INSN || !set
+              || !rtx_equal_p (SET_SRC (set), m->set_dest))
+            return 0;
+          dst = SET_DEST (set);
+          if (GET_CODE (dst) != ZERO_EXTRACT
+              || GET_CODE (XEXP (dst, 0)) != MEM
+              || reg_mentioned_p (m->set_dest, dst))
+            return 0;
+          ++uses;
+        }
+      if (GET_CODE (p) == INSN && set
+          && rtx_equal_p (SET_SRC (set), src)
+          && GET_CODE (SET_DEST (set)) == ZERO_EXTRACT
+          && GET_CODE (XEXP (SET_DEST (set), 0)) == MEM)
+        ++original;
+    }
+  return uses == 1 && original != 0;
 }
 
 static void
@@ -2321,9 +2743,14 @@ move_movables (loop, movables, threshold, insn_count)
   for (m = movables->head; m; m = m->next)
     {
       if (optimize_size && !pdp10_size_frame_movable (loop, m)
-          && !pdp10_size_blt_movable (loop, m))
+          && !pdp10_size_blt_movable (loop, m)
+          && !pdp10_size_deposit_constant (loop, m))
         continue;
       if (pdp10_local_byte_store_constant (loop, m))
+        continue;
+      if (pdp10_keep_deposit_shift (loop, m))
+        continue;
+      if (pdp10_keep_inner_initializer (loop, m))
         continue;
       if (!already_moved[m->regno]
           && pdp10_keep_deposit_constants (loop, movables, m))
@@ -5299,6 +5726,64 @@ loop_givs_dead_check (loop, bl)
 }
 
 
+/* Reuse the already reduced GIV for an adjacent duplicate of its
+   original register-only sum.  The normal GIV rescan has just copied
+   the recurrence to the old destination, so both values are equal
+   here.  No CFG search or new induction variable is needed. */
+static void
+pdp10_reuse_adjacent_giv (rtx original, rtx copy, rtx dest, rtx reduced)
+{
+  rtx p, q, set, x, cs, use, bias;
+  if (!REG_P (dest) || !REG_P (reduced)
+      || GET_MODE (dest) != SImode || GET_MODE (reduced) != SImode
+      || GET_CODE (original) != INSN || GET_CODE (PATTERN (original)) != SET
+      || GET_CODE (copy) != INSN || GET_CODE (PATTERN (copy)) != SET)
+    return;
+  set = PATTERN (original); x = SET_SRC (set); cs = PATTERN (copy);
+  if (!rtx_equal_p (SET_DEST (set), dest)
+      || !rtx_equal_p (SET_DEST (cs), dest)
+      || !rtx_equal_p (SET_SRC (cs), reduced)
+      || GET_CODE (x) != PLUS || GET_MODE (x) != SImode
+      || !REG_P (XEXP (x, 0)) || !REG_P (XEXP (x, 1))
+      || reg_overlap_mentioned_p (dest, x)
+      || reg_overlap_mentioned_p (reduced, x))
+    return;
+  for (p = NEXT_INSN (copy); p && GET_CODE (p) == NOTE;
+       p = NEXT_INSN (p))
+    if (NOTE_LINE_NUMBER (p) < 0 && NOTE_LINE_NUMBER (p) != NOTE_INSN_DELETED)
+      return;
+  if (!p || GET_CODE (p) != INSN || GET_CODE (PATTERN (p)) != SET)
+    return;
+  use = PATTERN (p);
+  if (!REG_P (SET_DEST (use)) || GET_MODE (SET_DEST (use)) != SImode
+      || REGNO (SET_DEST (use)) < FIRST_PSEUDO_REGISTER
+      || !rtx_equal_p (SET_SRC (use), x))
+    return;
+  /* Restrict reuse to a biased inner-loop initializer.  A general
+     coordinate copy can change the register pressure of its uses
+     throughout the inner loop.  Here the duplicate is consumed by
+     a constant addition before entering that loop. */
+  q = NEXT_INSN (p);
+  while (q && GET_CODE (q) == NOTE && NOTE_LINE_NUMBER (q) >= 0)
+    q = NEXT_INSN (q);
+  if (!q || GET_CODE (q) != INSN || GET_CODE (PATTERN (q)) != SET)
+    return;
+  bias = PATTERN (q);
+  if (!REG_P (SET_DEST (bias)) || GET_MODE (SET_DEST (bias)) != SImode
+      || GET_CODE (SET_SRC (bias)) != PLUS
+      || !rtx_equal_p (XEXP (SET_SRC (bias), 0), SET_DEST (use))
+      || GET_CODE (XEXP (SET_SRC (bias), 1)) != CONST_INT)
+    return;
+  q = NEXT_INSN (q);
+  while (q && GET_CODE (q) == NOTE && NOTE_LINE_NUMBER (q) >= 0)
+    q = NEXT_INSN (q);
+  if (!q || GET_CODE (q) != NOTE || NOTE_LINE_NUMBER (q) != NOTE_INSN_LOOP_BEG)
+    return;
+  if (validate_change (p, &SET_SRC (use), reduced, 0) && loop_dump_stream)
+    fprintf (loop_dump_stream, "Reuse adjacent reduced GIV %d at %d\n",
+             INSN_UID (original), INSN_UID (p));
+}
+
 static void
 loop_givs_rescan (loop, bl, reg_map)
      struct loop *loop;
@@ -5372,8 +5857,12 @@ loop_givs_rescan (loop, bl, reg_map)
 	{
 	  /* Not replaceable; emit an insn to set the original giv reg from
 	     the reduced giv, same as above.  */
-	  loop_insn_emit_after (loop, 0, v->insn,
-				gen_move_insn (v->dest_reg, v->new_reg));
+          rtx copy = loop_insn_emit_after (loop, 0, v->insn,
+                                          gen_move_insn (v->dest_reg, v->new_reg));
+          if (TARGET_166 && !TARGET_EXTENDED && optimize >= 2
+              && !optimize_size && pdp10_pdp6_speed_active ()
+              && !bl->reversed && !v->same && loop->level > 1)
+            pdp10_reuse_adjacent_giv (v->insn, copy, v->dest_reg, v->new_reg);
 	}
 
       /* When a loop is reversed, givs which depend on the reversed
@@ -5438,6 +5927,31 @@ loop_giv_reduce_benefit (loop, bl, v, test_reg)
      of the loop optimizer.  This code is more accurate for
      determining code size than run-time benefits.  */
   benefit -= add_cost * bl->biv_count;
+  /* A sole replaceable negation of an eliminable private word IV
+     does not need a second carried value or a second increment.
+     Credit the increment that the ordinary BIV elimination removes.
+     Do not extend the lifetime of an independent user variable. */
+  if (TARGET_166 && !TARGET_EXTENDED && optimize >= 2 && !optimize_size
+      && !LOOP_INFO (loop)->has_call && loop->level == 1
+      && bl->eliminable && !bl->final_value && !bl->reversed
+      && bl->biv_count == 1 && bl->giv == v && !v->next_iv
+      && v->giv_type == DEST_REG && v->replaceable
+      && !v->ext_dependent && !v->combined_with
+      && !REG_USERVAR_P (bl->biv->dest_reg)
+      && !REG_USERVAR_P (v->dest_reg)
+      && v->mode == SImode && v->mult_val == constm1_rtx
+      && v->add_val == const0_rtx
+      && (bl->biv->add_val == const1_rtx
+          || bl->biv->add_val == constm1_rtx)
+      && v->always_executed && !v->maybe_multiple
+      && bl->biv->always_executed && !bl->biv->maybe_multiple)
+    {
+      rtx set = single_set (v->insn);
+      if (set && GET_CODE (SET_SRC (set)) == NEG
+          && rtx_equal_p (XEXP (SET_SRC (set), 0), bl->biv->dest_reg))
+        benefit += add_cost;
+    }
+
 
 #ifdef TARGET_LOOP_GIV_COPY_COST
   /* A tied subtraction with an invariant minuend must preserve the
@@ -5492,6 +6006,61 @@ loop_giv_reduce_benefit (loop, bl, v, test_reg)
 	benefit += add_cost * bl->biv_count;
     }
 #endif
+
+  /* A short subtractive scale and immediate bias used only to set
+     an imminent call argument do not justify another loop-carried
+     word.  The original induction variable remains live anyway.
+     Leave this case to the existing shift/subtract expansion. */
+  if (TARGET_166 && !TARGET_EXTENDED && optimize >= 2 && !optimize_size
+      && LOOP_INFO (loop)->has_call && !bl->eliminable && !bl->reversed
+      && v->giv_type == DEST_REG && v->replaceable && !v->combined_with
+      && !v->ext_dependent && v->mode == SImode && v->lifetime <= 2
+      && !REG_USERVAR_P (v->dest_reg) && !REG_POINTER (v->dest_reg)
+      && GET_CODE (v->add_val) == CONST_INT
+      && INTVAL (v->add_val) >= 0 && INTVAL (v->add_val) <= 0777777)
+    {
+      int shift = (GET_CODE (v->mult_val) == CONST_INT
+                   && INTVAL (v->mult_val) > 1
+                   && INTVAL (v->mult_val) < 0777777)
+        ? exact_log2 (INTVAL (v->mult_val) + 1) : -1;
+      struct loop_regs *regs = LOOP_REGS (loop);
+      rtx use, set, arg, p, u, value = v->dest_reg;
+      int budget = 4;
+      if (shift > 0 && shift < BITS_PER_WORD
+          && v->add_val == const0_rtx && REGNO (value) < regs->num
+          && (use = regs->array[REGNO (value)].single_usage)
+          && use != const0_rtx && GET_CODE (use) == INSN
+          && (set = single_set (use)) && GET_CODE (SET_SRC (set)) == PLUS
+          && rtx_equal_p (XEXP (SET_SRC (set), 0), value)
+          && GET_CODE (XEXP (SET_SRC (set), 1)) == CONST_INT
+          && INTVAL (XEXP (SET_SRC (set), 1)) > 0
+          && INTVAL (XEXP (SET_SRC (set), 1)) <= 0777777
+          && REG_P (SET_DEST (set)) && GET_MODE (SET_DEST (set)) == SImode)
+        value = SET_DEST (set);
+      if (shift > 0 && shift < BITS_PER_WORD
+          && (v->add_val != const0_rtx || value != v->dest_reg)
+          && REGNO (value) < regs->num
+          && (use = regs->array[REGNO (value)].single_usage)
+          && use != const0_rtx && GET_CODE (use) == INSN
+          && (set = single_set (use))
+          && rtx_equal_p (SET_SRC (set), value)
+          && REG_P (arg = SET_DEST (set)) && GET_MODE (arg) == SImode
+          && REGNO (arg) < FIRST_PSEUDO_REGISTER)
+        for (p = next_nonnote_insn (use); p && budget-- > 0;
+             p = next_nonnote_insn (p))
+          {
+            if (GET_CODE (p) == CALL_INSN)
+              {
+                for (u = CALL_INSN_FUNCTION_USAGE (p); u; u = XEXP (u, 1))
+                  if (GET_CODE (XEXP (u, 0)) == USE
+                      && rtx_equal_p (XEXP (XEXP (u, 0), 0), arg))
+                    return 0;
+                break;
+              }
+            if (GET_CODE (p) != INSN || reg_mentioned_p (arg, PATTERN (p)))
+              break;
+          }
+    }
 
   return benefit;
 }
@@ -8296,6 +8865,24 @@ restart:
 
 /* Generate sequence for REG = B * M + A.  */
 
+/* Use the native modular negation for a word recurrence with
+   scale -1.  Expanding unsigned multiplication through a tree
+   can otherwise produce a full pair MUL and normalization.
+   Share the expansion between emission and the cost calculation. */
+static rtx
+pdp10_loop_expand_mult_add (rtx b, rtx m, rtx a, rtx reg)
+{
+  if (TARGET_166 && !TARGET_EXTENDED && optimize >= 2 && !optimize_size
+      && GET_MODE (reg) == SImode && m == constm1_rtx
+      && a == const0_rtx && !CONSTANT_P (b))
+    {
+      rtx op = force_reg (SImode, force_operand (b, reg));
+      emit_insn (gen_negsi2 (reg, op));
+      return reg;
+    }
+  return expand_mult_add (b, reg, m, a, GET_MODE (reg), 1);
+}
+
 static rtx
 gen_add_mult (b, m, a, reg)
      rtx b;          /* initial value of basic induction variable */
@@ -8308,7 +8895,7 @@ gen_add_mult (b, m, a, reg)
 
   start_sequence ();
   /* Use unsigned arithmetic.  */
-  result = expand_mult_add (b, reg, m, a, GET_MODE (reg), 1);
+  result = pdp10_loop_expand_mult_add (b, m, a, reg);
   if (reg != result)
     emit_move_insn (reg, result);
   seq = gen_sequence ();
@@ -8449,7 +9036,7 @@ iv_add_mult_cost (b, m, a, reg)
   rtx last, result;
 
   start_sequence ();
-  result = expand_mult_add (b, reg, m, a, GET_MODE (reg), 1);
+  result = pdp10_loop_expand_mult_add (b, m, a, reg);
   if (reg != result)
     emit_move_insn (reg, result);
   last = get_last_insn ();
