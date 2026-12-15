@@ -728,7 +728,9 @@ pdp10_complete_product (rtx first)
           && NOTE_LINE_NUMBER (p) == NOTE_INSN_LOOP_BEG)
         ++loops;
     }
-  if ((optimize_size && loops) || (generic && (calls || loops)))
+  /* Share exact repeated scalar products also in loop-free generic
+     nonleaf functions. Ordinary GCSE accounts for call clobbers. */
+  if ((optimize_size && loops) || (generic && loops))
     return;
   if (!calls && loops > 1)
     return;
@@ -1082,6 +1084,157 @@ pdp10_native9_copy_source (rtx insn, rtx head, rtx *copy)
   return SET_SRC (move);
 }
 
+/* Match another selector with the same original index and origin.
+   Availability of the result is checked separately on the CFG. */
+static int
+pdp10_matching_selector (rtx insn, rtx source, rtx expr)
+{
+  basic_block bb;
+  rtx copy, input, other;
+  if (GET_CODE (insn) != INSN || REG_NOTES (insn)
+      || !(bb = BLOCK_FOR_INSN (insn))
+      || !(input = pdp10_native9_copy_source (insn, bb->head, &copy))
+      || !rtx_equal_p (source, input))
+    return 0;
+  other = SET_SRC (single_set (insn));
+  return (rtx_equal_p (XVECEXP (expr, 0, 1), XVECEXP (other, 0, 1))
+          && rtx_equal_p (XVECEXP (expr, 0, 2), XVECEXP (other, 0, 2)));
+}
+
+/* Find a third identical selector in the same call-free region.  Use
+   the same bounded all-path availability proof as for the second use. */
+static rtx
+pdp10_next_available_selector (rtx def, rtx use, rtx source, rtx result,
+                               rtx expr, sbitmap visited, basic_block *work)
+{
+  rtx p;
+  int budget = 128;
+  for (p = NEXT_INSN (use); p && budget-- > 0; p = NEXT_INSN (p))
+    {
+      if (GET_CODE (p) == CALL_INSN
+          || (INSN_P (p) && (reg_set_p (source, p) || reg_set_p (result, p))))
+        return NULL_RTX;
+      if (pdp10_matching_selector (p, source, expr)
+          && pdp10_affine_available (def, p, source, result, visited, work))
+        return p;
+    }
+  return NULL_RTX;
+}
+
+/* A short region containing one ordinary byte read and no other
+   memory reference leaves less pressure than a volatile read or a
+   compound value.  Permit a second selector in the sole fallthrough
+   successor of the defining block when this region is available. */
+static int
+pdp10_selector_read_region (rtx def, rtx use, basic_block pred,
+                            basic_block bb)
+{
+  rtx p, set;
+  int reads = 0;
+  if (!bb->pred || bb->pred->pred_next || bb->pred->src != pred
+      || !(bb->pred->flags & EDGE_FALLTHRU)) return 0;
+  for (p = NEXT_INSN (def); p && p != use; p = NEXT_INSN (p))
+    {
+      if (GET_CODE (p) == CALL_INSN) return 0;
+      if (!INSN_P (p)) continue;
+      if (!for_each_rtx (&PATTERN (p), pdp10_has_memory_reference, NULL))
+        continue;
+      set = single_set (p);
+      if (!set || GET_CODE (PATTERN (p)) != SET
+          || !REG_P (SET_DEST (set)) || GET_CODE (SET_SRC (set)) != MEM
+          || GET_MODE (SET_SRC (set)) != QImode
+          || MEM_VOLATILE_P (SET_SRC (set)) || ++reads != 1)
+        return 0;
+    }
+  return p == use && reads == 1;
+}
+
+/* Reuse an identical symbolic pointer without extending its lifetime
+   across a call.  The existing affine availability walk also handles
+   pure selectors: all incoming paths must reach the original pointer
+   with both its index and result unchanged.  Leave private index copies
+   to ordinary DCE.  Bound the search and use one reusable worklist. */
+static void
+pdp10_reuse_local_selector (rtx first)
+{
+  rtx p, q, copy, source, set, expr, oldcopy, oldsource, oldset, other;
+  rtx result, next;
+  basic_block bb, pred;
+  sbitmap visited = NULL;
+  basic_block *work = NULL;
+  int budget, calls = 0, loops = 0;
+  if (!TARGET_166 || TARGET_EXTENDED || optimize < 2 || optimize_size
+      || !pdp10_pdp6_speed_active ()) return;
+  for (p = first; p; p = NEXT_INSN (p))
+    {
+      if (GET_CODE (p) == NOTE && NOTE_LINE_NUMBER (p) == NOTE_INSN_LOOP_BEG)
+        loops = 1;
+      if (GET_CODE (p) == CALL_INSN) calls = 1;
+    }
+  if (!calls) return;
+  for (p = first; p; p = NEXT_INSN (p))
+    {
+      if (GET_CODE (p) != INSN || REG_NOTES (p)
+          || !(bb = BLOCK_FOR_INSN (p))
+          || !(source = pdp10_native9_copy_source (p, bb->head, &copy)))
+        continue;
+      set = single_set (p); expr = SET_SRC (set);
+      budget = 128;
+      for (q = PREV_INSN (copy); q && budget-- > 0; q = PREV_INSN (q))
+        {
+          if (GET_CODE (q) == CALL_INSN) break;
+          if (GET_CODE (q) != INSN || !(pred = BLOCK_FOR_INSN (q))) continue;
+          oldsource = pdp10_native9_copy_source (q, pred->head, &oldcopy);
+          if (!oldsource || !rtx_equal_p (source, oldsource)) continue;
+          oldset = single_set (q); other = SET_SRC (oldset);
+          result = SET_DEST (oldset);
+          if (!REG_P (result) || REGNO (result) < FIRST_PSEUDO_REGISTER
+              || reg_overlap_mentioned_p (source, result)
+              || !rtx_equal_p (XVECEXP (expr, 0, 1), XVECEXP (other, 0, 1))
+              || !rtx_equal_p (XVECEXP (expr, 0, 2), XVECEXP (other, 0, 2)))
+            continue;
+          if (!visited)
+            {
+              visited = sbitmap_alloc (n_basic_blocks);
+              work = (basic_block *) xmalloc (n_basic_blocks * sizeof (*work));
+            }
+          if (!pdp10_affine_available (q, p, source, result, visited, work))
+            continue;
+          /* In loops, require another available identical selector before
+             extending the original pointer's live range.  A single saved
+             selector can cost a spill and an extra stack slot.  Keep the
+             already accepted loop-free rule unchanged. */
+          if (loops)
+            {
+              next = pdp10_next_available_selector (q, p, source, result,
+                                                     expr, visited, work);
+              if (!next)
+                {
+                  if (pdp10_selector_read_region (q, p, pred, bb)
+                      && validate_change (p, &PATTERN (p),
+                           gen_rtx_SET (VOIDmode, SET_DEST (set), result), 0))
+                    break;
+                  continue;
+                }
+              /* Rewrite both uses as one validated change group. */
+              validate_change (p, &PATTERN (p),
+                    gen_rtx_SET (VOIDmode, SET_DEST (set), result), 1);
+              validate_change (next, &PATTERN (next),
+                    gen_rtx_SET (VOIDmode, SET_DEST (single_set (next)), result), 1);
+              if (apply_change_group ()) break;
+            }
+          else if (validate_change (p, &PATTERN (p),
+                    gen_rtx_SET (VOIDmode, SET_DEST (set), result), 0))
+            break;
+        }
+    }
+  if (visited)
+    {
+      sbitmap_free (visited);
+      free (work);
+    }
+}
+
 /* The destructive selector computes a pure pointer from the original
    index and two immutable symbolic operands.  Reuse an available
    earlier result instead of reconstructing it.  Keep the original
@@ -1337,6 +1490,7 @@ gcse_main (f, file)
   pdp10_complete_product (f);
   pdp10_small_residual_product (f);
   pdp10_reuse_nested_affine (f);
+  pdp10_reuse_local_selector (f);
   pdp10_reuse_native9_pointer ();
   pdp10_reuse_read_selector ();
 
@@ -4007,6 +4161,51 @@ can_disregard_other_sets (addr_this_reg, insn, for_combine)
   return number_of_reaching_defs;
 }
 
+/* A cheap frame address should not acquire a fresh saved carrier
+   solely to cross a call.  Bound the scan of the existing RTL stream;
+   the ordinary availability proof remains responsible for legality. */
+static int
+pdp10_frame_carrier_crosses_call (rtx def, rtx use)
+{
+  rtx p;
+  int budget = 256;
+  if (INSN_CUID (def) >= INSN_CUID (use)) return 0;
+  for (p = NEXT_INSN (def); p && p != use && budget-- > 0;
+       p = NEXT_INSN (p))
+    if (GET_CODE (p) == CALL_INSN) return 1;
+  return 0;
+}
+
+/* A cheap low-bit mask can be recomputed at a comparison rather
+   than carried across calls alongside its source.  This is a cost
+   heuristic, not a proof that the original source remains live. */
+static int
+pdp10_local_call_mask (rtx x, rtx def, rtx use)
+{
+  rtx next, set, input;
+  if (!TARGET_166 || TARGET_EXTENDED || !optimize_size
+      || GET_CODE (PATTERN (def)) != SET
+      || GET_CODE (PATTERN (use)) != SET
+      || GET_CODE (x) != AND || GET_MODE (x) != SImode
+      || !REG_P (XEXP (x, 0)) || GET_CODE (XEXP (x, 1)) != CONST_INT
+      || INTVAL (XEXP (x, 1)) < 1 || INTVAL (XEXP (x, 1)) > 0777777
+      || !pdp10_frame_carrier_crosses_call (def, use))
+    return 0;
+  input = XEXP (x, 0);
+  /* Limit this to immediate comparison consumers, and a user
+     variable source. */
+  if (!REG_USERVAR_P (input)) return 0;
+  next = next_nonnote_insn (use);
+  if (!next || GET_CODE (next) != JUMP_INSN
+      || !(set = single_set (next))
+      || !reg_mentioned_p (SET_DEST (PATTERN (use)), SET_SRC (set)))
+    return 0;
+  next = next_nonnote_insn (def);
+  return next && GET_CODE (next) == JUMP_INSN
+    && (set = single_set (next))
+    && reg_mentioned_p (SET_DEST (PATTERN (def)), SET_SRC (set));
+}
+
 /* Expression computed by insn is available and the substitution is legal,
    so try to perform the substitution.
 
@@ -4031,6 +4230,8 @@ handle_avail_expr (insn, expr)
   expr_set = single_set (insn_computes_expr);
   if (!expr_set)
     abort ();
+  if (pdp10_local_call_mask (expr->expr, insn_computes_expr, insn))
+    return 0;
 
   found_setting = 0;
   use_src = 0;
@@ -4102,6 +4303,14 @@ handle_avail_expr (insn, expr)
 	}
     }
 
+  /* A frame-coordinate MOVEI is already a one-word operation.  Do
+     not introduce a separate reaching pseudo when the original
+     destination is overwritten by pointer construction.  Reload can
+     rematerialize the frame coordinate at its individual use. */
+  else if (optimize_size && pdp10_reload_frame_address (expr->expr)
+           && pdp10_frame_carrier_crosses_call (insn_computes_expr, insn))
+    return 0;
+
   /* The register that the expr is computed into is set more than once.  */
   else if (1 /*expensive_op(this_pattrn->op) && do_expensive_gcse)*/)
     {
@@ -4165,6 +4374,64 @@ handle_avail_expr (insn, expr)
   return changed;
 }
 
+/* Classify the cheap native pointer components that can be cheaper
+   to recompute than to keep live across a residual-loop join. */
+static int
+pdp10_classic_carrier_kind (rtx x, rtx *input)
+{
+  if (GET_MODE (x) != SImode) return 0;
+  if (GET_CODE (x) == AND && REG_P (XEXP (x, 0)))
+    {
+      *input = XEXP (x, 0);
+      if (XEXP (x, 1) == GEN_INT (LEFT_HALF)) return 1;
+      if (XEXP (x, 1) == GEN_INT (3)) return 2;
+    }
+  if (GET_CODE (x) == UNSPEC && XINT (x, 1) == UNSPEC_SHIFTRT
+      && XVECLEN (x, 0) == 2 && XVECEXP (x, 0, 1) == GEN_INT (2)
+      && REG_P (XVECEXP (x, 0, 0)))
+    {
+      *input = XVECEXP (x, 0, 0);
+      return 3;
+    }
+  return 0;
+}
+
+/* Classic GCSE runs before the size PRE filter.  Avoid extending all
+   three cheap carriers across a join when the same block recomputes
+   a halfword extraction and both components of a native byte index.
+   Reuse availability information; this is solely a cost decision. */
+static int
+pdp10_classic_cheap_join (rtx insn, int bb)
+{
+  rtx p, set, input, target, mask = NULL_RTX, quotient = NULL_RTX;
+  struct expr *expr;
+  int kind, k, half = 0, budget = 32;
+  kind = pdp10_classic_carrier_kind (SET_SRC (PATTERN (insn)), &target);
+  if (!kind || !BASIC_BLOCK (bb)->pred
+      || !BASIC_BLOCK (bb)->pred->pred_next) return 0;
+  for (p = BLOCK_HEAD (bb); p != NEXT_INSN (BLOCK_END (bb)); p = NEXT_INSN (p))
+    {
+      if (--budget < 0 || GET_CODE (p) == CALL_INSN) return 0;
+      if (GET_CODE (p) != INSN || !(set = single_set (p))) continue;
+      k = pdp10_classic_carrier_kind (SET_SRC (set), &input);
+      if (!k || !(expr = lookup_expr (SET_SRC (set)))
+          || !TEST_BIT (ae_in[bb], expr->bitmap_index)) continue;
+      if (k == 1) half = 1;
+      else if (k == 2)
+        {
+          if (mask && !rtx_equal_p (mask, input)) return 0;
+          mask = input;
+        }
+      else
+        {
+          if (quotient && !rtx_equal_p (quotient, input)) return 0;
+          quotient = input;
+        }
+    }
+  return half && mask && quotient && rtx_equal_p (mask, quotient)
+    && (kind == 1 || rtx_equal_p (target, mask));
+}
+
 /* Perform classic GCSE.  This is called by one_classic_gcse_pass after all
    the dataflow analysis has been done.
 
@@ -4217,7 +4484,8 @@ classic_gcse ()
                         fprintf (gcse_file, "V2222: retain size loop step %d\n",
                                  INSN_UID (insn));
                     }
-                  else
+                  else if (!(TARGET_166 && !TARGET_EXTENDED && optimize_size
+                             && pdp10_classic_cheap_join (insn, bb)))
                     changed |= handle_avail_expr (insn, expr);
                 }
 	    }
@@ -5644,7 +5912,7 @@ pre_size_calls (int first, int last)
 static int
 pre_size_profitable (struct expr *expr, const int *first_call,
                             const int *last_call, sbitmap visited,
-                            int *work)
+                            int *work, int loops)
 {
   struct occr *o, *a, *d;
   int i, head = 0, tail = 0, deletes = 0, calls = 0, span = 0, joined = 0;
@@ -5730,6 +5998,15 @@ pre_size_profitable (struct expr *expr, const int *first_call,
         }
       pre_size_push_preds (BASIC_BLOCK (i), visited, work, &tail);
     }
+  /* A complete symbolic selector carried through a call can occupy
+     a saved accumulator in addition to its still-live index.  For two
+     deletions in a loop-free function, retain
+     the local computations in size mode rather than lengthen that
+     lifetime.  Ordinary PRE legality remains unchanged. */
+  if (!loops && deletes == 2 && calls
+      && GET_CODE (expr->expr) == UNSPEC
+      && XINT (expr->expr, 1) == UNSPEC_SYMBOLIC_NATIVE9_SCRATCH)
+    return 0;
   return deletes > 1 || joined;
 }
 
@@ -5780,6 +6057,87 @@ pdp10_pre_call_load (struct expr *expr)
   return 0;
 }
 
+/* A cheap expression with a single redundant occurrence at a CFG
+   join can cost more to retain than to recompute.  PRE remains
+   responsible for legality; this only selects which deletions to keep. */
+static basic_block
+pdp10_pre_single_join (struct expr *expr)
+{
+  struct occr *o, *use = NULL;
+  basic_block bb;
+  int index = expr->bitmap_index;
+  for (o = expr->antic_occr; o; o = o->next)
+    if (TEST_BIT (pre_delete_map[BLOCK_FOR_INSN (o->insn)->index], index))
+      {
+        if (use) return NULL;
+        use = o;
+      }
+  if (!use) return NULL;
+  bb = BLOCK_FOR_INSN (use->insn);
+  return bb->pred && bb->pred->pred_next ? bb : NULL;
+}
+
+/* A left-half extraction is one HLLZ.  The mask and quotient of a
+   native byte index also cost very little, but retaining both often
+   helps.  Recompute those only when the same join already carries an
+   otherwise redundant halfword extraction and the complementary index
+   component.  This bounds the additional live carrier set without
+   introducing another liveness analysis or new pseudo registers. */
+static int
+pdp10_pre_cheap_join (struct expr *expr, sbitmap inserted)
+{
+  basic_block bb;
+  struct expr *other;
+  rtx x = expr->expr, input, y;
+  unsigned int i;
+  int half = 0, complement = 0, mask;
+  if (GET_MODE (x) != SImode) return 0;
+  if (GET_CODE (x) == AND && REG_P (XEXP (x, 0)))
+    {
+      if (XEXP (x, 1) == GEN_INT (LEFT_HALF))
+        return pdp10_pre_single_join (expr) != NULL;
+      if (XEXP (x, 1) != GEN_INT (3)) return 0;
+      input = XEXP (x, 0);
+      mask = 1;
+    }
+  else if (GET_CODE (x) == UNSPEC && XINT (x, 1) == UNSPEC_SHIFTRT
+           && XVECLEN (x, 0) == 2 && XVECEXP (x, 0, 1) == GEN_INT (2)
+           && REG_P (XVECEXP (x, 0, 0)))
+    {
+      input = XVECEXP (x, 0, 0);
+      mask = 0;
+    }
+  else return 0;
+  bb = pdp10_pre_single_join (expr);
+  if (!bb) return 0;
+  for (i = 0; i < expr_hash_table_size; ++i)
+    for (other = expr_hash_table[i]; other; other = other->next_same_hash)
+      {
+        if (other == expr || TEST_BIT (inserted, other->bitmap_index)
+            || !TEST_BIT (pre_delete_map[bb->index], other->bitmap_index))
+          continue;
+        y = other->expr;
+        if (GET_MODE (y) != SImode) continue;
+        if (!half && GET_CODE (y) == AND && REG_P (XEXP (y, 0))
+            && XEXP (y, 1) == GEN_INT (LEFT_HALF)
+            && pdp10_pre_single_join (other) == bb)
+          half = 1;
+        if (!complement
+            && (mask ? (GET_CODE (y) == UNSPEC
+                        && XINT (y, 1) == UNSPEC_SHIFTRT
+                        && XVECLEN (y, 0) == 2
+                        && XVECEXP (y, 0, 1) == GEN_INT (2)
+                        && rtx_equal_p (XVECEXP (y, 0, 0), input))
+                     : (GET_CODE (y) == AND
+                        && XEXP (y, 1) == GEN_INT (3)
+                        && rtx_equal_p (XEXP (y, 0), input)))
+            && pdp10_pre_single_join (other) == bb)
+          complement = 1;
+        if (half && complement) return 1;
+      }
+  return 0;
+}
+
 static void
 pdp10_filter_call_loads (struct edge_list *edges)
 {
@@ -5795,7 +6153,8 @@ pdp10_filter_call_loads (struct edge_list *edges)
   for (i = 0; i < expr_hash_table_size; ++i)
     for (expr = expr_hash_table[i]; expr; expr = expr->next_same_hash)
       if (!TEST_BIT (inserted, expr->bitmap_index)
-          && pdp10_pre_call_load (expr))
+          && (pdp10_pre_call_load (expr)
+              || pdp10_pre_cheap_join (expr, inserted)))
         SET_BIT (excluded, expr->bitmap_index);
   for (bb = 0; bb < n_basic_blocks; ++bb)
     sbitmap_difference (pre_delete_map[bb], pre_delete_map[bb], excluded);
@@ -5806,7 +6165,8 @@ pdp10_filter_call_loads (struct edge_list *edges)
 static void
 pre_size_filter (struct edge_list *edges)
 {
-  int e, bb, k;
+  int e, bb, k, loops = 0;
+  rtx p;
   unsigned int i;
   struct expr *expr;
   sbitmap excluded = sbitmap_alloc (n_exprs);
@@ -5815,6 +6175,10 @@ pre_size_filter (struct edge_list *edges)
   int *first_call = scratch;
   int *last_call = scratch + n_basic_blocks;
   int *work = last_call + n_basic_blocks;
+
+  for (p = get_insns (); p; p = NEXT_INSN (p))
+    if (GET_CODE (p) == NOTE && NOTE_LINE_NUMBER (p) == NOTE_INSN_LOOP_BEG)
+      { loops = 1; break; }
 
   sbitmap_zero (excluded);
   for (e = 0; e < NUM_EDGES (edges); e++)
@@ -5835,7 +6199,7 @@ pre_size_filter (struct edge_list *edges)
     for (expr = expr_hash_table[i]; expr; expr = expr->next_same_hash)
       if (!TEST_BIT (excluded, expr->bitmap_index)
           && !pre_size_profitable (expr, first_call, last_call,
-                                        visited, work))
+                                        visited, work, loops))
         SET_BIT (excluded, expr->bitmap_index);
 
   for (bb = 0; bb < n_basic_blocks; bb++)
@@ -6042,7 +6406,7 @@ pre_gcse ()
            && flag_strength_reduce && flag_loop_optimize)
     pre_loop_step_filter (edge_list);
 
-  if (TARGET_166 && !TARGET_EXTENDED && optimize >= 2 && !optimize_size)
+  if (TARGET_166 && !TARGET_EXTENDED && optimize >= 2)
     pdp10_filter_call_loads (edge_list);
 
   changed = pre_delete ();

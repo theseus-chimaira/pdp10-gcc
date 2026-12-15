@@ -4325,18 +4325,22 @@ pdp10_packed_decl_ref (exp, pos, width, dynamic, byte_stride)
           *byte_stride = 3;
           return t;
         }
-      /* A named static array of integer-only continuous records has
+      /* A named static array of continuous records has
          the same word origin as a single record.  Even byte strides
          require only the two physical positions, never an ADJBP loop.
-         Do not extend this proof to indirect roots or mixed layouts. */
+         For a full SF word, the existing scalar bit-transfer helper
+         preserves representation. Do not extend to indirect roots. */
       if (TARGET_166 && !TARGET_EXTENDED && optimize && !word_stride
           && TREE_CODE (t) == VAR_DECL
           && (TREE_STATIC (t) || DECL_EXTERNAL (t))
           && TREE_CODE (TREE_TYPE (t)) == ARRAY_TYPE
           && pdp10_continuous_record_p (base_type)
-          && pdp10_integer_record (base_type)
           && (!DECL_RTL_SET_P (t) || GET_CODE (DECL_RTL (t)) == MEM)
-          && INTEGRAL_TYPE_P (type) && *width <= BITS_PER_WORD
+          && ((pdp10_integer_record (base_type)
+               && INTEGRAL_TYPE_P (type) && *width <= BITS_PER_WORD)
+              || (optimize_size && scalar_float && *width == BITS_PER_WORD
+                  && *pos % BITS_PER_UNIT == 0
+                  && !TREE_THIS_VOLATILE (exp) && !TREE_THIS_VOLATILE (t)))
           && highest_pow2_factor (*dynamic) >= 2)
         {
           *byte_stride = 3;
@@ -4991,10 +4995,10 @@ pdp10_raw_pair_left_shift (rtx pair, rtx count)
    volatile accesses must not split the middle word into two operations.
    A zero residual accesses exactly two words.  */
 static void
-pdp10_packed_pair_words (mem, pos, bit, limbs, store, negative)
+pdp10_packed_pair_words (mem, pos, bit, limbs, store, negative, early_tail)
      rtx mem, bit, limbs[2];
      HOST_WIDE_INT pos;
-     int store, negative;
+     int store, negative, early_tail;
 {
   rtx first, middle, last, right, a, b, c;
   rtx negbit_triple = NULL_RTX;
@@ -5006,6 +5010,9 @@ pdp10_packed_pair_words (mem, pos, bit, limbs, store, negative)
   int indexed_triple = TARGET_166 && !TARGET_EXTENDED
     && optimize >= 2 && bit != NULL_RTX;
   HOST_WIDE_INT offset = pos % BITS_PER_WORD;
+  int zero_store = store && indexed_triple
+    && !MEM_VOLATILE_P (mem) && limbs[0] == const0_rtx
+    && limbs[1] == const0_rtx;
 
   first = pdp10_slice_word (mem, pos / BITS_PER_WORD);
   middle = pdp10_slice_word (mem, pos / BITS_PER_WORD + 1);
@@ -5133,9 +5140,17 @@ pdp10_packed_pair_words (mem, pos, bit, limbs, store, negative)
      deposit words at once.  Keep the original limbs for the aligned
      path and trailing preserving store.  The native71 UNSPEC shift
      accepts a signed hardware count without normalizing either limb. */
-  if (optimize_size && indexed_triple && !MEM_VOLATILE_P (mem))
+  /* Shifting an all-zero physical pair cannot change either limb.
+     Keep the same aligned and crossing memory accesses. */
+  if (zero_store)
+    a = b = c = const0_rtx;
+  else if (indexed_triple && !MEM_VOLATILE_P (mem))
     {
       rtx raw = gen_reg_rtx (DImode);
+      c = gen_reg_rtx (SImode);
+      if (early_tail)
+        emit_insn (gen_pdp10_lsh_left_plus
+                   (c, limbs[1], negbit_triple, GEN_INT (BITS_PER_WORD)));
       emit_insn (gen_rtx_CLOBBER (VOIDmode, raw));
       a = gen_rtx_SUBREG (SImode, raw, 0);
       b = gen_rtx_SUBREG (SImode, raw, UNITS_PER_WORD);
@@ -5145,7 +5160,6 @@ pdp10_packed_pair_words (mem, pos, bit, limbs, store, negative)
         pdp10_raw_pair_left_shift (raw, negbit_triple);
       else
         emit_insn (gen_LSHC_right (raw, raw, negbit_triple));
-      c = gen_reg_rtx (SImode);
     }
   else
     {
@@ -5191,15 +5205,33 @@ pdp10_packed_pair_words (mem, pos, bit, limbs, store, negative)
       emit_insn (gen_iorsi3 (old, old, a));
       emit_move_insn (first, old);
       emit_move_insn (middle, b);
-      if (indexed_triple)
-        emit_insn (gen_pdp10_lsh_left_plus
-                   (c, limbs[1], negbit_triple, GEN_INT (BITS_PER_WORD)));
+      if (!zero_store)
+        {
+          if (indexed_triple)
+            {
+              if (!early_tail || MEM_VOLATILE_P (mem))
+                emit_insn (gen_pdp10_lsh_left_plus
+                           (c, limbs[1], negbit_triple, GEN_INT (BITS_PER_WORD)));
+            }
+          else
+            emit_insn (gen_ashlsi3 (c, limbs[1], right));
+        }
+      /* The trailing mask has no further use.  On the indexed integer
+         pair path, consume it directly in the preserving word read. */
+      if (optimize_size && indexed_triple
+          && !early_tail && !MEM_VOLATILE_P (mem) && !zero_store)
+        {
+          emit_insn (gen_andsi3 (mask, mask, last));
+          emit_insn (gen_iorsi3 (mask, mask, c));
+          emit_move_insn (last, mask);
+        }
       else
-        emit_insn (gen_ashlsi3 (c, limbs[1], right));
-      emit_move_insn (old, last);
-      emit_insn (gen_andsi3 (old, old, mask));
-      emit_insn (gen_iorsi3 (old, old, c));
-      emit_move_insn (last, old);
+        {
+          emit_move_insn (old, last);
+          emit_insn (gen_andsi3 (old, old, mask));
+          emit_insn (gen_iorsi3 (old, old, c));
+          emit_move_insn (last, old);
+        }
 
       emit_jump_insn (gen_jump (done));
       emit_barrier ();
@@ -5222,6 +5254,10 @@ pdp10_packed_pair_access_impl (mem, pos, bit, value, mode, negative)
 {
   rtx pair, limbs[2];
   int i;
+  /* Floating pairs benefit from releasing the original low limb
+     before the preserving stores.  Retain the size schedule for
+     integer pairs, whose limb allocation differs. */
+  int early_tail = !optimize_size || mode == DFmode || mode == SCmode;
   if (mode == SCmode)
     {
       if (value)
@@ -5231,7 +5267,7 @@ pdp10_packed_pair_access_impl (mem, pos, bit, value, mode, negative)
           limbs[1] = gen_lowpart (SImode, force_reg (SFmode,
                                   gen_imagpart (SFmode, value)));
         }
-      pdp10_packed_pair_words (mem, pos, bit, limbs, value != NULL_RTX, negative);
+      pdp10_packed_pair_words (mem, pos, bit, limbs, value != NULL_RTX, negative, early_tail);
       return gen_rtx_CONCAT (SCmode, gen_lowpart (SFmode, limbs[0]),
                              gen_lowpart (SFmode, limbs[1]));
     }
@@ -5239,15 +5275,19 @@ pdp10_packed_pair_access_impl (mem, pos, bit, value, mode, negative)
     {
       pair = force_reg (mode, value);
       for (i = 0; i < 2; ++i)
-        limbs[i] = gen_rtx_SUBREG (SImode, pair, i * UNITS_PER_WORD);
-      pdp10_packed_pair_words (mem, pos, bit, limbs, 1, negative);
+        limbs[i] = (optimize >= 2 && TARGET_166
+                    && !TARGET_EXTENDED && bit && !MEM_VOLATILE_P (mem)
+                    && mode == DImode && value == CONST0_RTX (DImode)
+                    ? const0_rtx
+                    : gen_rtx_SUBREG (SImode, pair, i * UNITS_PER_WORD));
+      pdp10_packed_pair_words (mem, pos, bit, limbs, 1, negative, early_tail);
     }
   else
     {
-      pdp10_packed_pair_words (mem, pos, bit, limbs, 0, 0);
+      pdp10_packed_pair_words (mem, pos, bit, limbs, 0, 0, early_tail);
       /* The raw72 integer result already has the required representation.
          Do not allocate a second pair merely to copy its two words. */
-      if (optimize_size && !TARGET_71BIT && mode == DImode
+      if (!TARGET_71BIT && mode == DImode
           && GET_CODE (limbs[0]) == SUBREG
           && GET_CODE (limbs[1]) == SUBREG
           && GET_MODE (SUBREG_REG (limbs[0])) == mode
@@ -5751,7 +5791,8 @@ pdp10_indirect_packed_scalar (root, dynamic, byte_stride, pos, width, unsignedp,
              memory home does.  No byte pointer need be constructed. */
           || (TARGET_166 && !TARGET_EXTENDED && optimize >= 2
               && (!optimize_size
-                  || (volatilep && highest_pow2_factor (dynamic) < 2))
+                  || volatilep
+                  || highest_pow2_factor (dynamic) >= 2)
               && byte_stride == 1 && width == 2 * BITS_PER_WORD
               && TREE_CODE (root) == VAR_DECL
               && (!DECL_RTL_SET_P (root) || GET_CODE (DECL_RTL (root)) == MEM)
@@ -5814,14 +5855,21 @@ pdp10_indirect_packed_scalar (root, dynamic, byte_stride, pos, width, unsignedp,
                && TREE_CODE (root) == VAR_DECL && byte_stride == 1))
         {
           HOST_WIDE_INT low = pos;
-          int direct = optimize_size && !TARGET_EXTENDED
-            && width == BITS_PER_WORD && volatilep
+          /* The same symbolic EA avoids materializing a volatile array
+             origin at O2. Keep the existing Os admission unchanged. */
+          int direct = (optimize_size
+                        || (TARGET_166 && optimize >= 2
+                            && TREE_CODE (TREE_TYPE (root)) == ARRAY_TYPE))
+            && !TARGET_EXTENDED && volatilep
             && TREE_CODE (root) == VAR_DECL
-            && (TREE_CODE (TREE_TYPE (root)) == ARRAY_TYPE
-                || (!value
-                    && TREE_CODE (TREE_TYPE (root)) == UNION_TYPE))
-            && low % BITS_PER_WORD > 0
-            && low % BITS_PER_WORD < BITS_PER_WORD / 2;
+            && ((width < BITS_PER_WORD
+                 && TREE_CODE (TREE_TYPE (root)) == ARRAY_TYPE)
+                || (width == BITS_PER_WORD
+                    && (TREE_CODE (TREE_TYPE (root)) == ARRAY_TYPE
+                        || (!value
+                            && TREE_CODE (TREE_TYPE (root)) == UNION_TYPE))
+                    && low % BITS_PER_WORD > 0
+                    && low % BITS_PER_WORD < BITS_PER_WORD / 2));
           rtx upper = gen_label_rtx (), done = gen_label_rtx ();
           rtx result = value ? force_reg (SImode, value)
                              : gen_reg_rtx (SImode);
@@ -5835,13 +5883,24 @@ pdp10_indirect_packed_scalar (root, dynamic, byte_stride, pos, width, unsignedp,
           /* Keep a direct symbolic origin for the two-position array
              transfers.  Full-word union stores retain the shared base
              to avoid increasing the number of byte-pointer literals. */
-          if (optimize_size && !TARGET_EXTENDED
+          if ((optimize_size || direct) && !TARGET_EXTENDED
               && (width < BITS_PER_WORD || direct)
               && CONSTANT_P (XEXP (mem, 0))
               && !pdp10_const_word36_byte_pointer_p (XEXP (mem, 0)))
             {
               addr = gen_rtx_PLUS (Pmode, words, XEXP (mem, 0));
               mem = gen_rtx_MEM (SImode, pdp10_slice_address (addr));
+            }
+          else if (optimize_size && !TARGET_EXTENDED && value
+                   && volatilep && width == BITS_PER_WORD
+                   && TREE_CODE (root) == PARM_DECL)
+            {
+              /* As for a full parameter pair, the word quotient can
+                 carry the effective address.  Preserve the parameter
+                 base for the later read, rather than copying it. */
+              addr = force_reg (Pmode, XEXP (mem, 0));
+              emit_insn (gen_addsi3 (words, words, addr));
+              mem = gen_rtx_MEM (SImode, memory_address (SImode, words));
             }
           else
             {
@@ -5907,7 +5966,8 @@ pdp10_indirect_packed_scalar (root, dynamic, byte_stride, pos, width, unsignedp,
               && !value && mode == SImode && width == BITS_PER_WORD
               && ((TREE_CODE (root) == PARM_DECL
                    && (optimize_size
-                       || (optimize >= 2 && pdp10_pdp6_speed_active ())))
+                       || (optimize >= 2
+                           && (pdp10_pdp6_speed_active () || volatilep))))
                   || (optimize >= 2
                       && TREE_CODE (root) == VAR_DECL
                       && (TREE_CODE (TREE_TYPE (root)) == ARRAY_TYPE
@@ -5921,7 +5981,11 @@ pdp10_indirect_packed_scalar (root, dynamic, byte_stride, pos, width, unsignedp,
               rtx tail = gen_reg_rtx (SImode);
               /* Both words are already required on either path.  Select
                  one positive physical shift and extract its high word. */
-              if (optimize_size)
+              if (optimize_size
+                  || (volatilep && TREE_CODE (root) == PARM_DECL
+                      && !pdp10_pdp6_speed_active ())
+                  || (volatilep && TREE_CODE (root) == VAR_DECL
+                      && TREE_CODE (TREE_TYPE (root)) == ARRAY_TYPE))
                 {
                   rtx raw = gen_reg_rtx (DImode);
                   rtx hi = gen_rtx_SUBREG (SImode, raw, 0);
@@ -5977,11 +6041,41 @@ pdp10_indirect_packed_scalar (root, dynamic, byte_stride, pos, width, unsignedp,
       delta = force_reg (Pmode, force_operand
                  (plus_constant (delta, (pos % BITS_PER_WORD) / BITS_PER_UNIT), NULL_RTX));
       emit_insn (gen_ashrsi3 (words, delta, GEN_INT (2)));
-      mem = base_mem ? base_mem
-                     : pdp10_native_record_mem (root, NULL_TREE, volatilep, 0);
-      addr = gen_rtx_PLUS (Pmode,
-                 plus_constant (XEXP (mem, 0), pos / BITS_PER_WORD), words);
-      mem = gen_rtx_MEM (SImode, memory_address (SImode, addr));
+      {
+        /* At Os retain the shared origin for raw72 unless the
+           byte displacement is proved even.  The latter
+           can use a direct indexed word address without materializing
+           a native byte pointer. */
+        int direct = !TARGET_EXTENDED
+          && (optimize_size
+              ? (TARGET_71BIT
+                 || highest_pow2_factor (dynamic) >= 2)
+              : optimize >= 2)
+          && !value && width == 2 * BITS_PER_WORD
+          && TREE_CODE (root) == VAR_DECL;
+        mem = base_mem ? base_mem
+                       : pdp10_native_record_mem (root, NULL_TREE, volatilep,
+                                                  direct);
+        addr = plus_constant (XEXP (mem, 0), pos / BITS_PER_WORD);
+        if (direct && CONSTANT_P (addr)
+            && !pdp10_const_word36_byte_pointer_p (addr))
+          mem = gen_rtx_MEM (SImode, pdp10_slice_address
+                             (gen_rtx_PLUS (Pmode, words, addr)));
+        else if (optimize_size && !TARGET_EXTENDED
+                 && width == 2 * BITS_PER_WORD
+                 && TREE_CODE (root) == PARM_DECL)
+          {
+            /* The quotient is dead after forming this effective
+               address.  Prefer it as the accumulator, retaining the
+               parameter base for subsequent accesses. */
+            addr = force_reg (Pmode, addr);
+            emit_insn (gen_addsi3 (words, words, addr));
+            mem = gen_rtx_MEM (SImode, memory_address (SImode, words));
+          }
+        else
+          mem = gen_rtx_MEM (SImode, memory_address
+                             (SImode, gen_rtx_PLUS (Pmode, addr, words)));
+      }
       MEM_VOLATILE_P (mem) = volatilep;
       set_mem_align (mem, BITS_PER_WORD);
       emit_insn (gen_andsi3 (rem, delta, GEN_INT (3)));
@@ -6074,6 +6168,33 @@ pdp10_indirect_packed_scalar (root, dynamic, byte_stride, pos, width, unsignedp,
       ptr = adjusted;
       short_crossword = 1;
     }
+  else if (TARGET_166 && !TARGET_EXTENDED && optimize_size
+           && dynamic && byte_stride == 1 && !volatilep
+           && TREE_CODE (root) == VAR_DECL && TREE_STATIC (root)
+           && !DECL_EXTERNAL (root)
+           && pdp10_bytesize (TREE_TYPE (root)) == BITS_PER_WORD
+           && width > BITS_PER_UNIT && width <= 2 * BITS_PER_WORD
+           && pos > 0 && pos % BITS_PER_UNIT == 0
+           && pos % BITS_PER_WORD != 0)
+    {
+      int i;
+      rtx adjusted;
+      /* A dereference of a field in a defined local static C object
+         has a native direct byte pointer, not a synthetic raw I/X
+         pointer.  A positive residual stays within the live object.
+         Keep the existing whole-word adjustment and use the native
+         advance for the remaining one to three bytes, as for the
+         continuous indirect-record access above. */
+      if (pos / BITS_PER_WORD)
+        ptr = pdp10_expand_addbp_elements
+          (unsigned_char_type_node, gen_reg_rtx (Pmode), ptr,
+           GEN_INT ((pos / BITS_PER_WORD)
+                    * (BITS_PER_WORD / BITS_PER_UNIT)));
+      adjusted = copy_to_mode_reg (Pmode, ptr);
+      for (i = 0; i < (pos % BITS_PER_WORD) / BITS_PER_UNIT; ++i)
+        emit_insn (gen_IBP (adjusted, adjusted));
+      ptr = adjusted;
+    }
   else if (pos / BITS_PER_UNIT)
     ptr = pdp10_expand_addbp_elements (unsigned_char_type_node, gen_reg_rtx (Pmode),
                                       ptr, GEN_INT (pos / BITS_PER_UNIT));
@@ -6127,6 +6248,11 @@ pdp10_indirect_packed_scalar (root, dynamic, byte_stride, pos, width, unsignedp,
      word-store path.  Avoid re-expanding three typed byte adjustments. */
   if (TARGET_166 && optimize_size && !volatilep && value
       && !short_crossword
+      /* A dynamic named array origin can reuse the physical word
+         transfer rather than construct four consecutive pointers. */
+      && !(TARGET_166 && !TARGET_EXTENDED && dynamic
+           && TREE_CODE (root) == VAR_DECL
+           && TREE_CODE (TREE_TYPE (root)) == ARRAY_TYPE)
       && mode == SImode && width == BITS_PER_WORD
       && pos % BITS_PER_UNIT == 0)
     {
@@ -11600,7 +11726,7 @@ expand_expr (exp, target, tmode, modifier)
       /* A packed pointer used as an address is still a scalar value.
          For a fixed nonvolatile halfword-crossing field, use the same
          physical join as for an ordinary value expression. */
-      if (TARGET_166 && !TARGET_EXTENDED && optimize_size
+      if (TARGET_166 && !TARGET_EXTENDED && (optimize_size || optimize >= 2)
           && modifier == EXPAND_SUM && TREE_CODE (type) == POINTER_TYPE
           && !TREE_THIS_VOLATILE (exp))
         {

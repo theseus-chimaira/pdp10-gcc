@@ -477,6 +477,79 @@ pdp10_forward_error_chain (basic_block bb, basic_block join)
 }
 #endif
 
+#ifdef TARGET_SIZE_TERMINAL_CHAIN
+/* Preserve a compact sequence of checks sharing a forward failure
+   call.  The call may return: its fallthrough must be the same normal
+   continuation as the last successful check.  Prefer this structural
+   saving to guessed hot-edge placement, never measured probabilities. */
+static int
+pdp10_error_call_chain (basic_block bb, basic_block join)
+{
+  basic_block cur, after;
+  edge e, fall, taken;
+  rtx p, set;
+  int count = 0, stores = 0, calls = 0;
+  /* The final two checks also need to stay adjacent when the
+     common continuation is a terminal return. */
+  if (join == EXIT_BLOCK_PTR || join->index < bb->index + 2
+      || RBI (join)->visited || !join->succ || join->succ->succ_next
+      || (join->succ->flags & EDGE_COMPLEX)
+      || !(join->succ->flags & EDGE_FALLTHRU)) return 0;
+  after = join->succ->dest;
+  if (after == EXIT_BLOCK_PTR || after->index != join->index + 1
+      || RBI (after)->visited || GET_CODE (join->end) != CALL_INSN)
+    return 0;
+  for (p = join->head; ; p = NEXT_INSN (p))
+    {
+      if (GET_CODE (p) == CALL_INSN)
+        {
+          if (++calls != 1 || p != join->end) return 0;
+        }
+      else if (INSN_P (p))
+        {
+          if (GET_CODE (p) != INSN || RTX_FRAME_RELATED_P (p)
+              || GET_CODE (PATTERN (p)) != SET) return 0;
+          set = PATTERN (p);
+          if (GET_CODE (SET_DEST (set)) == MEM)
+            {
+              if (++stores != 1) return 0;
+            }
+          else if (!REG_P (SET_DEST (set))
+                   || GET_CODE (SET_SRC (set)) != CONST_INT) return 0;
+        }
+      if (p == join->end) break;
+    }
+  if (calls != 1 || stores != 1) return 0;
+  for (cur = bb; cur->index < join->index; cur = fall->dest)
+    {
+      if (!any_condjump_p (cur->end) || !onlyjump_p (cur->end)) return 0;
+      fall = taken = NULL;
+      for (e = cur->succ; e; e = e->succ_next)
+        {
+          if (e->flags & EDGE_COMPLEX) return 0;
+          if (e->flags & EDGE_FALLTHRU)
+            { if (fall) return 0; fall = e; }
+          else
+            { if (taken) return 0; taken = e; }
+        }
+      if (!fall || !taken || fall->dest == EXIT_BLOCK_PTR
+          || fall->dest->index != cur->index + 1
+          || RBI (fall->dest)->visited) return 0;
+      ++count;
+      if (fall->dest == join)
+        return taken->dest == after
+          && (count >= 3
+              || (count == 2 && returnjump_p (after->end)
+                  && after->succ && !after->succ->succ_next
+                  && after->succ->dest == EXIT_BLOCK_PTR));
+      if (taken->dest != join) return 0;
+      for (p = fall->dest->head; p != fall->dest->end; p = NEXT_INSN (p))
+        if (GET_CODE (p) == CALL_INSN) return 0;
+    }
+  return 0;
+}
+#endif
+
 /* A helper function for make_reorder_chain.
 
    We do not follow EH edges, or non-fallthru edges to noreturn blocks.
@@ -558,7 +631,8 @@ make_reorder_chain_1 (bb, prev)
           && (pdp10_short_skip_chain (bb, e_taken->dest)
               || pdp10_shared_terminal_checks (bb, e_taken->dest)
               || pdp10_terminal_result_chain (bb, e_taken->dest)
-              || pdp10_forward_error_chain (bb, e_taken->dest)))
+              || pdp10_forward_error_chain (bb, e_taken->dest)
+              || pdp10_error_call_chain (bb, e_taken->dest)))
         {
           taken = 0;
           if (rtl_dump_file)
@@ -623,7 +697,195 @@ make_reorder_chain_1 (bb, prev)
   return prev;
 }
 
+#ifdef TARGET_SIZE_TERMINAL_CHAIN
+/* Identify an ordinary two-edge conditional block and its comparison. */
+static rtx
+pdp10_layout_comparison (basic_block bb, edge *fall, edge *taken)
+{
+  edge e;
+  rtx set, cond;
+  *fall = *taken = NULL;
+  if (!any_condjump_p (bb->end) || !onlyjump_p (bb->end)
+      || !(set = pc_set (bb->end))
+      || GET_CODE (SET_SRC (set)) != IF_THEN_ELSE)
+    return NULL_RTX;
+  cond = XEXP (SET_SRC (set), 0);
+  if ((GET_CODE (cond) != EQ && GET_CODE (cond) != NE)
+      || !REG_P (XEXP (cond, 0))
+      || GET_MODE (XEXP (cond, 0)) != SImode)
+    return NULL_RTX;
+  for (e = bb->succ; e; e = e->succ_next)
+    {
+      if (e->flags & EDGE_COMPLEX) return NULL_RTX;
+      if (e->flags & EDGE_FALLTHRU)
+        { if (*fall) return NULL_RTX; *fall = e; }
+      else
+        { if (*taken) return NULL_RTX; *taken = e; }
+    }
+  return *fall && *taken ? cond : NULL_RTX;
+}
+
+/* A balanced diamond checks one value against either of two constants.
+   The original order has a single jump on the first successful arm.
+   Greedy layout must not move the common failure result into the
+   diamond and add a jump on the other successful arm as well. */
+static int
+pdp10_layout_compare_diamond (basic_block bb, basic_block failure)
+{
+  edge f, t, f1, t1, f2, t2;
+  basic_block a, b, j, join;
+  rtx c, c1, c2, p;
+  c = pdp10_layout_comparison (bb, &f, &t);
+  if (!c || f->probability != t->probability) return 0;
+  a = f->dest; b = t->dest;
+  if (a == EXIT_BLOCK_PTR || b == EXIT_BLOCK_PTR
+      || a->index != bb->index + 1 || b->index != a->index + 2)
+    return 0;
+  c1 = pdp10_layout_comparison (a, &f1, &t1);
+  c2 = pdp10_layout_comparison (b, &f2, &t2);
+  if (!c1 || !c2 || GET_CODE (c1) != NE || GET_CODE (c2) != NE
+      || t1->dest != failure || t2->dest != failure
+      || t1->probability != t2->probability
+      || !rtx_equal_p (XEXP (c1, 0), XEXP (c2, 0))
+      || GET_CODE (XEXP (c1, 1)) != CONST_INT
+      || GET_CODE (XEXP (c2, 1)) != CONST_INT
+      || rtx_equal_p (XEXP (c1, 1), XEXP (c2, 1))) return 0;
+  j = f1->dest; join = f2->dest;
+  if (j == EXIT_BLOCK_PTR || join == EXIT_BLOCK_PTR
+      || j->index != a->index + 1 || join->index != b->index + 1
+      || !j->succ || j->succ->succ_next || j->succ->dest != join
+      || (j->succ->flags & (EDGE_FALLTHRU | EDGE_COMPLEX))
+      || !simplejump_p (j->end) || !onlyjump_p (j->end)) return 0;
+  for (p = a->head; p != a->end; p = NEXT_INSN (p))
+    if (INSN_P (p)) return 0;
+  for (p = b->head; p != b->end; p = NEXT_INSN (p))
+    if (INSN_P (p)) return 0;
+  for (p = j->head; p != j->end; p = NEXT_INSN (p))
+    if (INSN_P (p)) return 0;
+  return 1;
+}
+
+/* Keep a short leaf check chain and its common return contiguous.
+   Guessed early-return probabilities can put the error arm first,
+   adding a jump to the useful arm or duplicating the return.  Only
+   preserve the original order for the simple forward CFG shapes. */
+static int
+pdp10_preserve_leaf_return_layout (void)
+{
+  basic_block first, check, error, success, ret;
+  edge f, t, f2, t2, e;
+  rtx c, c2, p;
+  int i, n = n_basic_blocks, words = 0;
+  if (!TARGET_166 || TARGET_EXTENDED || optimize < 2 || optimize_size
+      || flag_branch_probabilities || (n != 3 && n != 5)) return 0;
+  first = BASIC_BLOCK (0); ret = BASIC_BLOCK (n - 1);
+  if (!returnjump_p (ret->end) || !ret->succ || ret->succ->succ_next
+      || ret->succ->dest != EXIT_BLOCK_PTR) return 0;
+  for (i = 0; i < n; ++i)
+    {
+      basic_block bb = BASIC_BLOCK (i);
+      for (e = bb->succ; e; e = e->succ_next)
+        if ((e->flags & EDGE_COMPLEX)
+            || (e->dest != EXIT_BLOCK_PTR && e->dest->index <= i)) return 0;
+      for (p = bb->head; ; p = NEXT_INSN (p))
+        {
+          if (GET_CODE (p) == CALL_INSN) return 0;
+          if (p == bb->end) break;
+        }
+    }
+  c = pdp10_layout_comparison (first, &f, &t);
+  if (!c || GET_CODE (c) != NE || t->probability <= f->probability
+      || f->dest != BASIC_BLOCK (1)) return 0;
+  if (n == 3)
+    {
+      success = f->dest;
+      if (t->dest != ret) return 0;
+    }
+  else
+    {
+      check = f->dest; error = BASIC_BLOCK (2); success = BASIC_BLOCK (3);
+      c2 = pdp10_layout_comparison (check, &f2, &t2);
+      if (!c2 || GET_CODE (c2) != EQ || t->dest != error
+          || f2->dest != error || t2->dest != success
+          || t->probability != f2->probability
+          || !error->succ || error->succ->succ_next || error->succ->dest != ret
+          || !simplejump_p (error->end) || !onlyjump_p (error->end)) return 0;
+      for (p = error->head; p != error->end; p = NEXT_INSN (p))
+        if (INSN_P (p))
+          {
+            if (GET_CODE (p) != INSN || GET_CODE (PATTERN (p)) != SET
+                || !REG_P (SET_DEST (PATTERN (p))) || RTX_FRAME_RELATED_P (p)
+                || recog_memoized (p) < 0 || insn_default_length (p) != 1
+                || ++words != 1) return 0;
+          }
+      if (words != 1) return 0;
+    }
+  if (!success->succ || success->succ->succ_next || success->succ->dest != ret
+      || !(success->succ->flags & EDGE_FALLTHRU)) return 0;
+  return 1;
+}
+
+/* Preserve a compact comparison-diamond layout ending in a one-word
+   failure result and common return.  The original last check can skip
+   that assignment directly.  Only override guessed probabilities;
+   a measured layout remains authoritative. */
+static int
+pdp10_preserve_compare_layout (void)
+{
+  int i, n = n_basic_blocks, preds = 0, probability = -1;
+  basic_block failure, ret, last;
+  edge e, f, t;
+  rtx p, set = NULL_RTX, cond;
+  if (!TARGET_166 || TARGET_EXTENDED || optimize < 2 || optimize_size
+      || flag_branch_probabilities || n < 7) return 0;
+  failure = BASIC_BLOCK (n - 2); ret = BASIC_BLOCK (n - 1);
+  last = BASIC_BLOCK (n - 3);
+  if (!returnjump_p (ret->end) || !ret->succ || ret->succ->succ_next
+      || ret->succ->dest != EXIT_BLOCK_PTR
+      || !failure->succ || failure->succ->succ_next
+      || failure->succ->dest != ret
+      || !(failure->succ->flags & EDGE_FALLTHRU)
+      || (failure->succ->flags & EDGE_COMPLEX)) return 0;
+  for (p = failure->head; ; p = NEXT_INSN (p))
+    {
+      if (INSN_P (p))
+        {
+          if (set || GET_CODE (p) != INSN || GET_CODE (PATTERN (p)) != SET
+              || RTX_FRAME_RELATED_P (p) || recog_memoized (p) < 0
+              || insn_default_length (p) != 1) return 0;
+          set = PATTERN (p);
+        }
+      if (p == failure->end) break;
+    }
+  if (!set || !REG_P (SET_DEST (set)) || SET_SRC (set) != const1_rtx)
+    return 0;
+  cond = pdp10_layout_comparison (last, &f, &t);
+  if (!cond || GET_CODE (cond) != EQ || f->dest != failure
+      || t->dest != ret || GET_CODE (XEXP (cond, 1)) != CONST_INT)
+    return 0;
+  for (e = failure->pred; e; e = e->pred_next)
+    {
+      if (e->src == ENTRY_BLOCK_PTR || e->src->index >= failure->index
+          || !pdp10_layout_comparison (e->src, &f, &t)) return 0;
+      if (probability < 0) probability = e->probability;
+      else if (probability != e->probability) return 0;
+      ++preds;
+    }
+  if (preds < 4) return 0;
+  for (i = 0; i < n - 2; ++i)
+    for (e = BASIC_BLOCK (i)->succ; e; e = e->succ_next)
+      if (e->flags & EDGE_COMPLEX) return 0;
+  for (i = 0; i < n - 6; ++i)
+    if (pdp10_layout_compare_diamond (BASIC_BLOCK (i), failure)) return 1;
+  return 0;
+}
+#endif
+
 /* Reorder basic blocks.  The main entry point to this file.  */
+
+#ifdef TARGET_SIZE_TERMINAL_CHAIN
+static int pdp10_sink_shared_return_constant (void);
+#endif
 
 void
 reorder_basic_blocks ()
@@ -634,15 +896,375 @@ reorder_basic_blocks ()
   if ((* targetm.cannot_modify_jumps_p) ())
     return;
 
+#ifdef TARGET_SIZE_TERMINAL_CHAIN
+  /* Share the error result before laying out speed-oriented blocks. */
+  if (TARGET_166 && !TARGET_EXTENDED && optimize >= 2 && !optimize_size)
+    pdp10_sink_shared_return_constant ();
+#endif
   cfg_layout_initialize ();
 
-  make_reorder_chain ();
+#ifdef TARGET_SIZE_TERMINAL_CHAIN
+  if (pdp10_preserve_compare_layout ()
+      || pdp10_preserve_leaf_return_layout ())
+    {
+      int i;
+      for (i = 0; i < n_basic_blocks - 1; ++i)
+        RBI (BASIC_BLOCK (i))->next = BASIC_BLOCK (i + 1);
+      RBI (BASIC_BLOCK (n_basic_blocks - 1))->next = NULL;
+    }
+  else
+#endif
+    make_reorder_chain ();
 
   if (rtl_dump_file)
     dump_flow_info (rtl_dump_file);
 
   cfg_layout_finalize ();
 }
+
+#ifdef TARGET_SIZE_TERMINAL_CHAIN
+/* Share a constant return assignment that is needed only on a taken
+   check edge.  The existing error block must perform exactly the same
+   assignment and jump to the same epilogue.  Require a dead result AC
+   on the other edge, using fresh post-reload liveness.  No instruction
+   is moved across the comparison or a call. */
+static int
+pdp10_sink_shared_return_constant (void)
+{
+  basic_block ret = BASIC_BLOCK (n_basic_blocks - 1), join, bb;
+  edge e, fall, taken;
+  rtx p, set, common, dst;
+  int i, changed = 0, live = 0;
+
+  if (!returnjump_p (ret->end) || !ret->succ || ret->succ->succ_next
+      || ret->succ->dest != EXIT_BLOCK_PTR)
+    return 0;
+
+  for (i = 0; i < ret->index; ++i)
+    {
+      join = BASIC_BLOCK (i);
+      if (!join->succ || join->succ->succ_next || join->succ->dest != ret
+          || (join->succ->flags & (EDGE_FALLTHRU | EDGE_COMPLEX))
+          || !simplejump_p (join->end) || !onlyjump_p (join->end))
+        continue;
+      common = NULL_RTX;
+      for (p = join->head; p != join->end; p = NEXT_INSN (p))
+        if (INSN_P (p))
+          {
+            if (common || GET_CODE (p) != INSN || RTX_FRAME_RELATED_P (p)
+                || GET_CODE (PATTERN (p)) != SET
+                || recog_memoized (p) < 0 || insn_default_length (p) != 1)
+              { common = NULL_RTX; break; }
+            common = PATTERN (p);
+          }
+      if (!common || !REG_P (SET_DEST (common))
+          || GET_MODE (SET_DEST (common)) != SImode
+          || GET_CODE (SET_SRC (common)) != CONST_INT)
+        continue;
+      dst = SET_DEST (common);
+      if (REGNO (dst) >= FIRST_PSEUDO_REGISTER || fixed_regs[REGNO (dst)]
+          || global_regs[REGNO (dst)])
+        continue;
+      for (e = ret->pred; e; )
+        {
+          edge next = e->pred_next;
+          bb = e->src;
+          taken = e;
+          fall = NULL;
+          if (bb == ENTRY_BLOCK_PTR || bb == join
+              || (taken->flags & (EDGE_FALLTHRU | EDGE_COMPLEX))
+              || taken->probability > REG_BR_PROB_BASE / 2
+              || !any_condjump_p (bb->end) || !onlyjump_p (bb->end)
+              || reg_overlap_mentioned_p (dst, PATTERN (bb->end)))
+            goto next_edge;
+          {
+            edge f;
+            for (f = bb->succ; f; f = f->succ_next)
+              if (f != taken)
+                {
+                  if (fall || !(f->flags & EDGE_FALLTHRU)
+                      || (f->flags & EDGE_COMPLEX))
+                    goto next_edge;
+                  fall = f;
+                }
+          }
+          if (!fall || fall->dest == join || fall->dest == EXIT_BLOCK_PTR)
+            goto next_edge;
+          /* Limit the size fold to comparisons of two registers.  A
+             zero comparison has the separate single-word JUMP family;
+             retain its existing layout and placement policy. */
+          {
+            rtx branch = pc_set (bb->end);
+            rtx cond;
+            if (!branch || GET_CODE (SET_SRC (branch)) != IF_THEN_ELSE)
+              goto next_edge;
+            cond = XEXP (SET_SRC (branch), 0);
+            if ((GET_CODE (cond) != EQ && GET_CODE (cond) != NE)
+                || !REG_P (XEXP (cond, 0)) || !REG_P (XEXP (cond, 1)))
+              goto next_edge;
+          }
+          p = PREV_INSN (bb->end);
+          while (p && p != bb->head && GET_CODE (p) == NOTE)
+            p = PREV_INSN (p);
+          /* Reload and scheduling can place a comparison load between
+             the redundant constant and its branch.  Look past one
+             independent, ordinary scalar load at O2, without moving
+             or changing that load.  Keep the existing Os rule intact. */
+          if (!optimize_size && optimize >= 2 && p && p != bb->head
+              && GET_CODE (p) == INSN && !RTX_FRAME_RELATED_P (p)
+              && GET_CODE (PATTERN (p)) == SET
+              && REG_P (SET_DEST (PATTERN (p)))
+              && GET_CODE (SET_SRC (PATTERN (p))) == MEM
+              && !side_effects_p (SET_SRC (PATTERN (p)))
+              && !reg_overlap_mentioned_p (dst, PATTERN (p))
+              && recog_memoized (p) >= 0 && insn_default_length (p) == 1)
+            {
+              p = PREV_INSN (p);
+              while (p && p != bb->head && GET_CODE (p) == NOTE)
+                p = PREV_INSN (p);
+            }
+          if (!p || p == bb->head || GET_CODE (p) != INSN
+              || RTX_FRAME_RELATED_P (p) || GET_CODE (PATTERN (p)) != SET)
+            goto next_edge;
+          set = PATTERN (p);
+          if (!rtx_equal_p (set, common))
+            goto next_edge;
+          if (!live)
+            {
+              update_life_info (NULL, UPDATE_LIFE_GLOBAL, 0);
+              live = 1;
+            }
+          if (REGNO_REG_SET_P (fall->dest->global_live_at_start, REGNO (dst)))
+            goto next_edge;
+          if (redirect_edge_and_branch (taken, join))
+            {
+              delete_insn (p);
+              changed = 1;
+              if (rtl_dump_file)
+                fprintf (rtl_dump_file, "Share return constant: %d -> %d\n",
+                         bb->index, join->index);
+            }
+        next_edge:
+          e = next;
+        }
+    }
+  if (changed)
+    update_life_info (NULL, UPDATE_LIFE_GLOBAL_RM_NOTES,
+                      PROP_DEATH_NOTES | PROP_LOG_LINKS);
+  return changed;
+}
+#endif
+
+#ifdef TARGET_SIZE_TERMINAL_CHAIN
+/* Put a shared one-word error result after the common return if it
+   interrupts the success edge into a loop latch.  The latch then
+   falls through instead of requiring a taken comparison branch.
+   Use CFG layout to invert the comparison and preserve all edges. */
+static int
+pdp10_size_loop_error_layout (void)
+{
+  basic_block bb, error, latch, ret;
+  edge f, t, e;
+  rtx c, p, set;
+  int i, j, n = n_basic_blocks, preds, words;
+  if (!TARGET_166 || TARGET_EXTENDED || !optimize_size
+      || flag_branch_probabilities || n < 6)
+    return 0;
+  ret = BASIC_BLOCK (n - 1);
+  if (!returnjump_p (ret->end) || !ret->succ || ret->succ->succ_next
+      || ret->succ->dest != EXIT_BLOCK_PTR)
+    return 0;
+  for (i = 0; i < n; ++i)
+    for (e = BASIC_BLOCK (i)->succ; e; e = e->succ_next)
+      if (e->flags & EDGE_COMPLEX) return 0;
+  for (i = 1; i < n - 3; ++i)
+    {
+      bb = BASIC_BLOCK (i);
+      c = pdp10_layout_comparison (bb, &f, &t);
+      if (!c || (GET_CODE (c) != EQ && GET_CODE (c) != NE)
+          || !REG_P (XEXP (c, 0))
+          || GET_CODE (XEXP (c, 1)) != CONST_INT
+          || INTVAL (XEXP (c, 1)) == 0
+          || t->probability <= f->probability)
+        continue;
+      error = f->dest; latch = t->dest;
+      if (error != BASIC_BLOCK (i + 1)
+          || latch != BASIC_BLOCK (i + 2)
+          || !error->succ || error->succ->succ_next
+          || error->succ->dest != ret
+          || !simplejump_p (error->end) || !onlyjump_p (error->end)
+          || !latch->pred || latch->pred->pred_next
+          || latch->pred->src != bb
+          || !any_condjump_p (latch->end))
+        continue;
+      /* The success block is the loop latch, with a back edge and
+         ordinary fallthrough.  It must not be a second error arm. */
+      preds = 0;
+      for (e = latch->succ; e; e = e->succ_next)
+        if (e->dest != EXIT_BLOCK_PTR
+            && e->dest->index < i && !(e->flags & EDGE_FALLTHRU))
+          ++preds;
+      if (preds != 1) continue;
+      words = 0;
+      for (p = error->head; p != error->end; p = NEXT_INSN (p))
+        if (INSN_P (p))
+          {
+            if (GET_CODE (p) != INSN || RTX_FRAME_RELATED_P (p)
+                || GET_CODE (PATTERN (p)) != SET
+                || recog_memoized (p) < 0 || insn_default_length (p) != 1)
+              { words = -1; break; }
+            set = PATTERN (p);
+            if (!REG_P (SET_DEST (set))
+                || GET_CODE (SET_SRC (set)) != CONST_INT)
+              { words = -1; break; }
+            ++words;
+          }
+      if (words != 1) continue;
+      preds = 0;
+      for (e = error->pred; e; e = e->pred_next)
+        {
+          if (e->src == ENTRY_BLOCK_PTR || e->src->index > i
+              || e->probability >= REG_BR_PROB_BASE / 2)
+            { preds = -1; break; }
+          ++preds;
+        }
+      if (preds < 3) continue;
+      cfg_layout_initialize ();
+      for (j = 0; j < n - 1; ++j)
+        RBI (BASIC_BLOCK (j))->next = BASIC_BLOCK (j + 1);
+      RBI (bb)->next = latch;
+      RBI (ret)->next = error;
+      RBI (error)->next = NULL;
+      if (rtl_dump_file)
+        fprintf (rtl_dump_file, "Size loop error layout: %d\n", i);
+      cfg_layout_finalize ();
+      return 1;
+    }
+  return 0;
+}
+#endif
+
+#ifdef TARGET_SIZE_TERMINAL_CHAIN
+/* A one-word halfword immediate need not be held in a separate AC
+   when a short conditional region only copies it into other ACs.
+   Substitute the constant in both copies and remove its definition.
+   Use the existing postreload CFG liveness and recognizer. */
+static void
+pdp10_size_halfword_copies (void)
+{
+  basic_block bb, arm, join;
+  edge f, t, e;
+  rtx p, q, set, reg, value, note, copies[2], sets[2];
+  int i, part, count, ok, k, live = 0;
+  if (!TARGET_166 || TARGET_EXTENDED || !optimize_size)
+    return;
+  for (i = 0; i < n_basic_blocks - 2; ++i)
+    {
+      bb = BASIC_BLOCK (i);
+      if (!any_condjump_p (bb->end) || !onlyjump_p (bb->end))
+        continue;
+      f = t = NULL;
+      for (e = bb->succ; e; e = e->succ_next)
+        {
+          if (e->flags & EDGE_COMPLEX) break;
+          if (e->flags & EDGE_FALLTHRU)
+            { if (f) break; f = e; }
+          else
+            { if (t) break; t = e; }
+        }
+      if (e || !f || !t) continue;
+      arm = f->dest; join = t->dest;
+      if (arm != BASIC_BLOCK (i + 1) || join != BASIC_BLOCK (i + 2)
+          || !arm->pred || arm->pred != f || arm->pred->pred_next
+          || !(e = arm->succ) || e->succ_next || e->dest != join
+          || !(e->flags & EDGE_FALLTHRU) || (e->flags & EDGE_COMPLEX))
+        continue;
+      for (p = bb->head; p != bb->end; p = NEXT_INSN (p))
+        {
+          if (GET_CODE (p) != INSN || RTX_FRAME_RELATED_P (p)
+              || GET_CODE (PATTERN (p)) != SET)
+            continue;
+          set = PATTERN (p); reg = SET_DEST (set); value = SET_SRC (set);
+          if (!REG_P (reg) || GET_MODE (reg) != SImode
+              || REGNO (reg) >= FIRST_PSEUDO_REGISTER
+              || fixed_regs[REGNO (reg)] || global_regs[REGNO (reg)]
+              || GET_CODE (value) != CONST_INT || INTVAL (value) == 0
+              || !CONST_OK_FOR_LETTER_P (INTVAL (value), 'L')
+              || recog_memoized (p) < 0 || insn_default_length (p) != 1)
+            continue;
+          for (note = REG_NOTES (p); note; note = XEXP (note, 1))
+            if ((REG_NOTE_KIND (note) != REG_EQUAL
+                 && REG_NOTE_KIND (note) != REG_EQUIV)
+                || !rtx_equal_p (XEXP (note, 0), value))
+              break;
+          if (note) continue;
+          if (!live)
+            {
+              update_life_info (NULL, UPDATE_LIFE_GLOBAL, 0);
+              live = 1;
+            }
+          if (REGNO_REG_SET_P (join->global_live_at_start, REGNO (reg)))
+            continue;
+          count = 0; ok = 1;
+          for (part = 0; part < 2 && ok; ++part)
+            {
+              rtx end = part ? arm->end : bb->end;
+              for (q = part ? arm->head : NEXT_INSN (p); q; q = NEXT_INSN (q))
+                {
+                  if (INSN_P (q))
+                    {
+                      if (GET_CODE (q) == CALL_INSN
+                          || RTX_FRAME_RELATED_P (q))
+                        { ok = 0; break; }
+                      if (reg_overlap_mentioned_p (reg, PATTERN (q)))
+                        {
+                          if (count == 2 || GET_CODE (q) != INSN
+                              || GET_CODE (PATTERN (q)) != SET)
+                            { ok = 0; break; }
+                          set = PATTERN (q);
+                          if (!rtx_equal_p (SET_SRC (set), reg)
+                              || !REG_P (SET_DEST (set))
+                              || GET_MODE (SET_DEST (set)) != SImode
+                              || reg_overlap_mentioned_p (reg, SET_DEST (set))
+                              || recog_memoized (q) < 0
+                              || insn_default_length (q) != 1)
+                            { ok = 0; break; }
+                          copies[count] = q; sets[count++] = set;
+                        }
+                      for (note = REG_NOTES (q); note; note = XEXP (note, 1))
+                        if (reg_overlap_mentioned_p (reg, XEXP (note, 0))
+                            && (REG_NOTE_KIND (note) != REG_DEAD
+                                || count == 0 || copies[count-1] != q
+                                || !rtx_equal_p (XEXP (note, 0), reg)))
+                          { ok = 0; break; }
+                      if (!ok) break;
+                    }
+                  if (q == end) break;
+                }
+              /* Exactly one copy on the common path and one in the
+                 optional arm.  Neither path may leave the value live. */
+              if (count != part + 1 || q != end) ok = 0;
+            }
+          if (!ok) continue;
+          k = num_validated_changes ();
+          if (!validate_change (copies[0], &SET_SRC (sets[0]), value, 1)
+              || !validate_change (copies[1], &SET_SRC (sets[1]), value, 1))
+            {
+              cancel_changes (k);
+              continue;
+            }
+          if (!apply_change_group ()) continue;
+          if (rtl_dump_file)
+            fprintf (rtl_dump_file, "Size halfword copies: %d\n", INSN_UID (p));
+          delete_insn (p);
+          /* Liveness is stale until the region has been updated. */
+          update_life_info (NULL, UPDATE_LIFE_GLOBAL_RM_NOTES,
+                            PROP_DEATH_NOTES | PROP_LOG_LINKS);
+          break;
+        }
+    }
+}
+#endif
 
 /* Rotate the terminal fallthrough/return chain immediately after an
    earlier unconditional jump to that chain.  All existing fallthrough
@@ -660,6 +1282,15 @@ reorder_terminal_chain_for_size (void)
 
   if (n < 4 || (*targetm.cannot_modify_jumps_p) ())
     return 0;
+#ifdef TARGET_SIZE_TERMINAL_CHAIN
+  {
+    int shared;
+    pdp10_size_halfword_copies ();
+    shared = pdp10_sink_shared_return_constant ();
+    if (pdp10_size_loop_error_layout () || shared)
+      return 1;
+  }
+#endif
   ret = BASIC_BLOCK (n - 1);
   tail = BASIC_BLOCK (n - 2);
   old_prev = BASIC_BLOCK (n - 3);

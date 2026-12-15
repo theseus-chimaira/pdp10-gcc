@@ -1244,7 +1244,8 @@ enum reg_class
 
 #define FUNCTION_OK_FOR_SIBCALL(DECL) \
   !(current_function_stdarg || current_function_varargs \
-    || (optimize_size && current_function_args_size > 0))
+    || (optimize_size && current_function_args_size > 0 \
+        && !(TARGET_166 && !TARGET_EXTENDED)))
 
 
 
