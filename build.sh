@@ -95,6 +95,7 @@ environment:
   PREFIX                 install prefix override, default $PDP10_PREFIX
   PDP10_GCC_AS           assembler override, default $PDP10_PREFIX/bin/$PDP10_GCC_TARGET-as
   CC                     host C compiler, default cc
+  MAKE                   GNU make (default gmake on OpenBSD, make elsewhere)
   PDP10_GCC_BUILD_ALIAS  configure --build value
   PDP10_GCC_HOST_ALIAS   configure --host value
                          octeon-unknown-openbsd7.8/7.9 are treated as mips64 OpenBSD
@@ -294,6 +295,13 @@ TARGET="${PDP10_GCC_TARGET:-pdp10-dec-none}"
 UNAME_S="$(uname -s 2>/dev/null || echo unknown)"
 UNAME_M="$(uname -m 2>/dev/null || echo unknown)"
 UNAME_R="$(uname -r 2>/dev/null || echo unknown)"
+if [ -z "${MAKE:-}" ]; then
+    case "$UNAME_S" in
+        OpenBSD) MAKE=gmake ;;
+        *) MAKE=make ;;
+    esac
+fi
+export MAKE
 
 if [ -z "${PDP10_PREFIX:-}" ]; then
 	echo "error: PDP10_PREFIX must be set" >&2
@@ -356,6 +364,14 @@ if [ "$IS_ANDROID" = yes ]; then
 	fi
 fi
 
+if [ "$REGEN" != only ]; then
+    require_command "$MAKE"
+    case "$("$MAKE" --version 2>/dev/null | sed -n '1p')" in
+        "GNU Make "*) ;;
+        *) echo "error: GCC requires GNU make: $MAKE" >&2; exit 1 ;;
+    esac
+fi
+
 if [ "$REGEN" != no ]; then
 	echo "==> source: $SRC"
 	echo "==> build:  $BUILD"
@@ -411,7 +427,7 @@ else
 fi
 
 make_gcc_args () {
-	make \
+	"$MAKE" \
 		CC="$HOSTCC" \
 		CC_FOR_BUILD="$HOSTCC" \
 		CFLAGS="$HOSTCFLAGS" \
@@ -421,7 +437,7 @@ make_gcc_args () {
 }
 
 make_libiberty_args () {
-	make \
+	"$MAKE" \
 		CC="$HOSTCC" \
 		CFLAGS="$HOSTCFLAGS" "$@"
 }
@@ -452,9 +468,9 @@ mkdir -p "$GCC_STAGE/bin" "$GCC_STAGE/$TARGET/bin" \
     "$GCC_STAGE/info" "$GCC_STAGE/man/man1" "$GCC_STAGE/man/man7" \
     "$GCC_STAGE/share/info" "$GCC_STAGE/share/man/man1" "$GCC_STAGE/share/man/man7"
 if top_make_has_target install; then
-    make install prefix="$GCC_STAGE" exec_prefix="$GCC_STAGE"
+    "$MAKE" install prefix="$GCC_STAGE" exec_prefix="$GCC_STAGE"
 else
-    make -C gcc install prefix="$GCC_STAGE" exec_prefix="$GCC_STAGE"
+    "$MAKE" -C gcc install prefix="$GCC_STAGE" exec_prefix="$GCC_STAGE"
 fi
 
 # During staging use the selected bootstrap assembler. Before publishing
