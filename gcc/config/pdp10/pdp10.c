@@ -8471,6 +8471,61 @@ pdp10_fold_dead_or_test (rtx insn)
   delete_insn (copy);
 }
 
+/* Compare an adjacent volatile full-word read directly with CAM.
+   The original temporary dies at the equality test.  CAM performs
+   one read of the identical MEM, without an intervening operation
+   or a separate load into an accumulator.  Do not fold partial
+   packed-parameter loads or exception-sensitive instruction ranges. */
+static void
+pdp10_fold_volatile_word_compare (rtx insn)
+{
+  rtx pat, cond, a, b, load, set, mem, dead, note;
+  if (GET_CODE (insn) != JUMP_INSN || INSN_DELETED_P (insn)
+      || RTX_FRAME_RELATED_P (insn) || flag_non_call_exceptions
+      || recog_memoized (insn) != CODE_FOR_cbranchsi
+      || GET_CODE (PATTERN (insn)) != SET)
+    return;
+  pat = SET_SRC (PATTERN (insn));
+  if (GET_CODE (pat) != IF_THEN_ELSE) return;
+  cond = XEXP (pat, 0);
+  if (GET_CODE (cond) != EQ && GET_CODE (cond) != NE) return;
+  a = XEXP (cond, 0); b = XEXP (cond, 1);
+  if (!pdp10_pointer_ac_v1065 (a) || !pdp10_pointer_ac_v1065 (b)
+      || rtx_equal_p (a, b))
+    return;
+  load = pdp10_pointer_prev_v1065 (insn);
+  set = pdp10_pointer_set_v1065 (load);
+  if (!set || REG_NOTES (load)) return;
+  if (rtx_equal_p (SET_DEST (set), b))
+    { rtx tmp = a; a = b; b = tmp; }
+  if (!rtx_equal_p (SET_DEST (set), a)
+      || !(dead = find_reg_note (insn, REG_DEAD, a))
+      || !rtx_equal_p (XEXP (dead, 0), a))
+    return;
+  mem = SET_SRC (set);
+  if (GET_CODE (mem) != MEM || GET_MODE (mem) != SImode
+      || !MEM_VOLATILE_P (mem) || side_effects_p (XEXP (mem, 0))
+      /* Prefer the existing live comparison carrier for a fixed
+         word address.  Indexed and two-dead-input comparisons have
+         not consistently retained their measured execution benefit. */
+      || !CONSTANT_P (XEXP (mem, 0))
+      || find_reg_note (insn, REG_DEAD, b)
+      || pdp10_packed_parm_byte_signed_p (mem)
+      || reg_overlap_mentioned_p (a, mem)
+      || recog_memoized (load) < 0 || insn_default_length (load) != 1)
+    return;
+  for (note = REG_NOTES (insn); note; note = XEXP (note, 1))
+    if (note != dead && REG_NOTE_KIND (note) != REG_BR_PROB)
+      return;
+  if (!validate_change (insn, &XEXP (pat, 0),
+                        gen_rtx_fmt_ee (GET_CODE (cond), GET_MODE (cond),
+                                        b, mem), 0))
+    return;
+  remove_note (insn, dead);
+  LOG_LINKS (insn) = NULL_RTX;
+  delete_insn (load);
+}
+
 /* Called by the MACHINE_DEPENDENT_REORG macro.
 
    This is ran as the last optimization pass.  (If there was a delayed
@@ -8515,6 +8570,7 @@ pdp10_machine_dependent_reorg (first)
            raw72 updates retain the qualified layout. */
         pdp10_fold_dead_memory_mask (insn);
         pdp10_fold_dead_or_test (insn);
+        pdp10_fold_volatile_word_compare (insn);
         pdp10_fold_physical_shift_copy (insn);
         if (INSN_DELETED_P (insn)) continue;
         pdp10_fold_coordinate_copy (insn);

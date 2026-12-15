@@ -6168,6 +6168,33 @@ pdp10_indirect_packed_scalar (root, dynamic, byte_stride, pos, width, unsignedp,
       ptr = adjusted;
       short_crossword = 1;
     }
+  else if (TARGET_166 && !TARGET_EXTENDED && optimize_size
+           && dynamic && byte_stride == 1 && !volatilep
+           && TREE_CODE (root) == VAR_DECL && TREE_STATIC (root)
+           && !DECL_EXTERNAL (root)
+           && pdp10_bytesize (TREE_TYPE (root)) == BITS_PER_WORD
+           && width > BITS_PER_UNIT && width <= 2 * BITS_PER_WORD
+           && pos > 0 && pos % BITS_PER_UNIT == 0
+           && pos % BITS_PER_WORD != 0)
+    {
+      int i;
+      rtx adjusted;
+      /* A dereference of a field in a defined local static C object
+         has a native direct byte pointer, not a synthetic raw I/X
+         pointer.  A positive residual stays within the live object.
+         Keep the existing whole-word adjustment and use the native
+         advance for the remaining one to three bytes, as for the
+         continuous indirect-record access above. */
+      if (pos / BITS_PER_WORD)
+        ptr = pdp10_expand_addbp_elements
+          (unsigned_char_type_node, gen_reg_rtx (Pmode), ptr,
+           GEN_INT ((pos / BITS_PER_WORD)
+                    * (BITS_PER_WORD / BITS_PER_UNIT)));
+      adjusted = copy_to_mode_reg (Pmode, ptr);
+      for (i = 0; i < (pos % BITS_PER_WORD) / BITS_PER_UNIT; ++i)
+        emit_insn (gen_IBP (adjusted, adjusted));
+      ptr = adjusted;
+    }
   else if (pos / BITS_PER_UNIT)
     ptr = pdp10_expand_addbp_elements (unsigned_char_type_node, gen_reg_rtx (Pmode),
                                       ptr, GEN_INT (pos / BITS_PER_UNIT));
