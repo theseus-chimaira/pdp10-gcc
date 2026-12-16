@@ -3215,6 +3215,15 @@ expand_builtin_strcmp (exp, target, mode)
       return expand_expr (result, target, mode, EXPAND_NORMAL);
     }
 
+#ifdef __PDP10_H__
+  /* PDP-10 has no enabled cmpstrsi pattern.  For size optimization,
+     keep the smaller string library call rather than adding a length
+     argument and pulling in the larger memcmp implementation.  The
+     constant and empty-string folds above remain available.  */
+  if (optimize_size)
+    return 0;
+#endif
+
   len = c_strlen (arg1);
   len2 = c_strlen (arg2);
 
@@ -3341,6 +3350,13 @@ expand_builtin_strncmp (exp, target, mode)
       tree result = fold (build (MINUS_EXPR, integer_type_node, ind1, ind2));
       return expand_expr (result, target, mode, EXPAND_NORMAL);
     }
+
+#ifdef __PDP10_H__
+  /* For the same size reason, preserve bounded string comparison.
+     Its zero-length and one-character folds have already been tried.  */
+  if (optimize_size)
+    return 0;
+#endif
 
   /* If c_strlen can determine an expression for one of the string
      lengths, and it doesn't have side effects, then call

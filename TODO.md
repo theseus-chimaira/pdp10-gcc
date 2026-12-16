@@ -1,5 +1,13 @@
 ## Consolidated GCC development compiler (2026-12-15)
 
+- [ ] PDP-6 native71 O2 inline constant strcpy: the first complete-word
+  store to buffer_v1 is sunk behind the volatile readback of that word.
+  Existing test pdp10-builtin-string9-constant-v1.c fails at fail_id
+  17 decimal (021 octal), both before and after the Os comparison
+  change, with identical assembly. Trace the memory/alias dataflow
+  before changing the optimizer; this is a release blocker, not a
+  reason to disable strcpy builtins. Evidence HOME/tmp/strcmp-consolidation.BfPnrfyC.
+
 - [x] Six original O2 stack targets met: Indirect Root 15 to 12
   words (four profiles), generic Fixed Parameter 43 to 41 words
   (two profiles). Strict O2 timing and RAM gates pass in both modes.
