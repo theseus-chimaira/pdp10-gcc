@@ -16,7 +16,9 @@ set --
 for name in kcc-libc-memcpy kcc-libc-memmove kcc-libc-memset \
     kcc-libc-memcmp kcc-libc-strlen kcc-libc-strcmp \
     kcc-libc-strncmp kcc-libc-strstr kcc-libc-strpbrk \
-    kcc-libc-strspn p10bytes kcc-libc-string; do
+    kcc-libc-strspn p10bytes \
+    kcc-libc-strcpy kcc-libc-strncpy kcc-libc-strcat kcc-libc-strncat \
+    kcc-libc-strchr kcc-libc-strrchr kcc-libc-strcspn kcc-libc-strtok; do
     "$das" -F -C -O "$work/$name.dobj" "$stage/$name.s"
     set -- "$@" "$work/$name.dobj"
 done
