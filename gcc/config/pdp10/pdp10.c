@@ -12344,53 +12344,29 @@ pdp10_movdi_template (rtx insn, rtx *operands, int which_alternative,
       return "movei %0,0\n\tmovei %Z0,%1";
 
     case 3:
-      if (have_dmove)
-	{
-	  if (unused & 1)
-	    return "movni %Z0,%N1";
-	  if (unused & 2)
-	    return "seto %0,";
-	  return "seto %0,\n\tmovni %Z0,%N1";
-	}
-      else if (TARGET_71BIT && !TARGET_KI10up)
-	{
+      if (!have_dmove && TARGET_71BIT && !TARGET_KI10up)
+        {
           if (unused & 2)
             return "seto %0,";
           *format = 1;
           if (unused & 1)
             return "setz %%Z0,\n\tsubi %%Z0,%lo\n\ttlz %%Z0,400000\n\ttlo %%Z0,400000";
           return "seto %%0,\n\tsetz %%Z0,\n\tsubi %%Z0,%lo\n\ttlz %%Z0,400000\n\ttlo %%Z0,400000";
-	}
-      else
-	{
-	  if (unused & 1)
-	    return "movni %Z0,%N1";
-	  if (unused & 2)
-	    return "seto %0,";
-	  return "seto %0,\n\tmovni %Z0,%N1";
-	}
+        }
+      if (unused & 1)
+        return "movni %Z0,%N1";
+      if (unused & 2)
+        return "seto %0,";
+      return "seto %0,\n\tmovni %Z0,%N1";
 
     case 4:
-      if (have_dmove)
-	{
-	  if (unused & 1)
-	    return "move %Z0,[%B1]";
-	  if (unused & 2)
-	    return "move %0,[%A1]";
-	  /* Do not emit a two-word bracket literal here.  Our target
-	     assembler's bracket literal form is one word wide, so
-	     [hi,lo] is parsed as a single expression instead of a
-	     two-word literal.  Load the two one-word literals separately.  */
-	  return "move %0,[%A1]\n\tmove %Z0,[%B1]";
-	}
-      else
-	{
-	  if (unused & 1)
-	    return "move %Z0,[%B1]";
-	  if (unused & 2)
-	    return "move %0,[%A1]";
-	  return "move %0,[%A1]\n\tmove %Z0,[%B1]";
-	}
+      if (unused & 1)
+        return "move %Z0,[%B1]";
+      if (unused & 2)
+        return "move %0,[%A1]";
+      /* The assembler's bracket literal form is one word wide.
+         Load two separate literals on every CPU.  */
+      return "move %0,[%A1]\n\tmove %Z0,[%B1]";
 
     case 5:
       return "setzm %0\n\tsetzm %Z0";
@@ -12398,6 +12374,42 @@ pdp10_movdi_template (rtx insn, rtx *operands, int which_alternative,
     case 6:
       return have_dmove ? "dmovem %1,%0" : "movem %1,%0\n\tmovem %Z1,%Z0";
 
+    default:
+      abort ();
+    }
+}
+
+/* Select the DFmode output for both CPU classes.  The MD constraints
+   and lengths stay separate: a pair on a CPU without DMOVE requires
+   two offsettable references.  Preserve both words even for a dead
+   destination; DI-specific dead-word and integer-immediate rules do
+   not apply to this floating move.  */
+const char *
+pdp10_output_movdf (rtx *operands, int alternative, int have_dmove)
+{
+  switch (alternative)
+    {
+    case 0:
+      if (have_dmove)
+        return "dmove %0,%1";
+      /* Pair copies are simultaneous; do not overwrite the low source
+         AC or a memory address before fetching the second word.  */
+      if ((GET_CODE (operands[1]) == REG
+           && REGNO (operands[0]) == REGNO (operands[1]) + 1)
+          || pdp10_pair_load_low_first (operands[0], operands[1]))
+        return "move %Z0,%Z1%; movdf\n\tmove %0,%1%; movdf";
+      return "move %0,%1%; movdf\n\tmove %Z0,%Z1%; movdf";
+    case 1:
+      return "setzb %0,%Z0%; movdf";
+    case 2:
+      return "move %0,[%A1]%; movdf\n\tmovei %Z0,0%; movdf";
+    case 3:
+      return "move %0,[%A1]%; movdf\n\tmove %Z0,[%B1]%; movdf";
+    case 4:
+      return "setzm %0%; movdf\n\tsetzm %Z0%; movdf";
+    case 5:
+      return have_dmove ? "dmovem %1,%0"
+        : "movem %1,%0%; movdf\n\tmovem %Z1,%Z0%; movdf";
     default:
       abort ();
     }

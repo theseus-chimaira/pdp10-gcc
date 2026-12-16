@@ -2582,39 +2582,14 @@
   [(set (match_operand:DF 0 "nonimmediate_operand" "=r,r,r,r,o,m")
         (match_operand:DF 1 "general_operand" "rm,R,G,F,R,r"))]
   "TARGET_KI10up"
-  "@
-   dmove %0,%1
-   setzb %0,%Z0%; movdf
-   move %0,[%A1]%; movdf\;movei %Z0,0%; movdf
-   move %0,[%A1]%; movdf\;move %Z0,[%B1]%; movdf
-   setzm %0%; movdf\;setzm %Z0%; movdf
-   dmovem %1,%0"
+  "* return pdp10_output_movdf (operands, which_alternative, 1);"
   [(set_attr "length" "1,1,2,2,2,1")])
 
 (define_insn "*movdf_notKI10up"
   [(set (match_operand:DF 0 "nonimmediate_operand" "=r,r,r,r,o,o")
         (match_operand:DF 1 "general_operand" "ro,R,G,F,R,r"))]
   "!TARGET_KI10up"
-  {
-    switch (which_alternative)
-      {
-      case 0:
-        /* A pair copy is simultaneous in RTL.  When the destination
-           begins in the second source AC, copy the low word first.  */
-        if (GET_CODE (operands[1]) == REG
-            && REGNO (operands[0]) == REGNO (operands[1]) + 1)
-          return "move %Z0,%Z1%; movdf\;move %0,%1%; movdf";
-        if (pdp10_pair_load_low_first (operands[0], operands[1]))
-          return "move %Z0,%Z1%; movdf\;move %0,%1%; movdf";
-        return "move %0,%1%; movdf\;move %Z0,%Z1%; movdf";
-      case 1: return "setzb %0,%Z0%; movdf";
-      case 2: return "move %0,[%A1]%; movdf\;movei %Z0,0%; movdf";
-      case 3: return "move %0,[%A1]%; movdf\;move %Z0,[%B1]%; movdf";
-      case 4: return "setzm %0%; movdf\;setzm %Z0%; movdf";
-      case 5: return "movem %1,%0%; movdf\;movem %Z1,%Z0%; movdf";
-      default: abort ();
-      }
-  }
+  "* return pdp10_output_movdf (operands, which_alternative, 0);"
   [(set_attr "length" "2,1,2,2,2,2")])
 
 (define_expand "movstrsi"
