@@ -342,6 +342,36 @@ pdp10_split_integer_double (x, word0p, word1p)
   *word1p = word1 & WORD_MASK;
 }
 
+/* Extract the physical words of the target floating representation.
+   etardouble supplies three 32-bit chunks, most significant first.
+   Keep the conversion shared by literal output and split moves.  */
+static void
+pdp10_split_float_double (rtx x, unsigned HOST_WIDE_INT *high,
+                          unsigned HOST_WIDE_INT *low)
+{
+  REAL_VALUE_TYPE r;
+  long y[3];
+
+  REAL_VALUE_FROM_CONST_DOUBLE (r, x);
+  REAL_VALUE_TO_TARGET_DOUBLE (r, y);
+  *high = ((unsigned HOST_WIDE_INT) y[0] << 4)
+    + ((y[1] >> 28) & 0xfUL);
+  *low = (((unsigned HOST_WIDE_INT) y[1] << 8)
+          & (unsigned HOST_WIDE_INT) PDP10_WORD36_MASK)
+    + ((y[2] >> 24) & 0xffUL);
+}
+
+/* Split an integer or floating constant for a physical pair move.  */
+static void
+pdp10_split_move_constant (rtx x, unsigned HOST_WIDE_INT *high,
+                           unsigned HOST_WIDE_INT *low)
+{
+  if (GET_CODE (x) == CONST_INT || GET_MODE (x) == VOIDmode)
+    pdp10_split_integer_double (x, high, low);
+  else
+    pdp10_split_float_double (x, high, low);
+}
+
 /* Pack two physical words into the host RTL constant representation.
    Sign extension belongs to the high physical word, independent of
    whether the source expression has an unsigned C type. */
@@ -5576,67 +5606,25 @@ pdp10_print_operand (stream, x, code)
 	  if (code != 'A')
 	    pdp10_print_unsigned (stream, word1);
 	}
-      else if (GET_MODE (x) == SFmode)
-	{
-	  REAL_VALUE_TYPE r;
+      else if (GET_MODE (x) == SFmode || GET_MODE (x) == DFmode)
+        {
+          unsigned HOST_WIDE_INT high, low;
+          int single = GET_MODE (x) == SFmode;
 
-#if 0
-	  char str[30];
-
-	  REAL_VALUE_FROM_CONST_DOUBLE (r, x);
-	  REAL_VALUE_TO_DECIMAL (r,
-				 GET_MODE (x) == SFmode ? "%.9g" : "%.19g",
-				 str);
-	  fputs (str, stream);
-#else
-	  long y[3];
-	  HOST_WIDE_INT z;
-
-	  REAL_VALUE_FROM_CONST_DOUBLE (r, x);
-	  REAL_VALUE_TO_TARGET_DOUBLE (r, y);
-
+          pdp10_split_float_double (x, &high, &low);
 #ifdef __PDP10_GAS_H__
-	  fputs (".long ", stream);
-#endif
-
-	  z = (HWINT (y[0]) << 4)
-	    + HWINT ((y[1] >> 28) & 0xfUL);
-	  pdp10_print_unsigned (stream, z);
-#endif
-	}
-      else if (GET_MODE (x) == DFmode)
-	{
-	  REAL_VALUE_TYPE r;
-	  HOST_WIDE_INT z;
-	  long y[3];
-
-	  REAL_VALUE_FROM_CONST_DOUBLE (r, x);
-	  REAL_VALUE_TO_TARGET_DOUBLE (r, y);
-
-#ifdef __PDP10_GAS_H__
-	  fputs (".long ", stream);
+          fputs (".long ", stream);
 #else
-	  if (code != 'A' && code != 'B')
-	    fputs ("EXP ", stream);
+          if (!single && code != 'A' && code != 'B')
+            fputs ("EXP ", stream);
 #endif
-
-	  if (code != 'B')
-	    {
-	      z = (HWINT (y[0]) << 4)
-		+ HWINT ((y[1] >> 28) & 0xfUL);
-	      pdp10_print_unsigned (stream, z);
-	    }
-
-	  if (code != 'A' && code != 'B')
-	    fputc (',', stream);
-
-	  if (code != 'A')
-	    {
-	      z = ((HWINT (y[1]) << 8) & (HOST_WIDE_INT) PDP10_WORD36_MASK)
-		+ HWINT (((y[2] >> 24) & 0xffUL));
-	      pdp10_print_unsigned (stream, z);
-	    }
-	}
+          if (single || code != 'B')
+            pdp10_print_unsigned (stream, high);
+          if (!single && code != 'A' && code != 'B')
+            fputc (',', stream);
+          if (!single && code != 'A')
+            pdp10_print_unsigned (stream, low);
+        }
       else
 	abort ();
       break;
@@ -6138,6 +6126,16 @@ pdp10_gen_word36_constant (value)
 #endif
 }
 
+/* Interpret a masked physical word as a signed target integer.  */
+static long long
+pdp10_signed_word36 (pdp10_word36 word)
+{
+  long long value = (long long) word;
+  if (word & ((pdp10_word36) 1 << 35))
+    value -= 1LL << 36;
+  return value;
+}
+
 /* Interpret an integer RTL adjustment as a signed 36-bit count, not
    as a host int.  In particular sign-extend CONST_INT on a narrow host
    before masking, and reject floating CONST_DOUBLE operands.  */
@@ -6153,9 +6151,7 @@ pdp10_adjbp_count (rtx x, long long *count)
   else if (GET_CODE (x) != CONST_DOUBLE || GET_MODE (x) != VOIDmode
            || !pdp10_extract_word36_constant (x, &word))
     return 0;
-  *count = (long long) word;
-  if (word & ((pdp10_word36) 1 << 35))
-    *count -= 1LL << 36;
+  *count = pdp10_signed_word36 (word);
   return 1;
 }
 
@@ -6164,9 +6160,7 @@ static rtx
 pdp10_adjbp_count_rtx (long long count)
 {
   pdp10_word36 word = (pdp10_word36) count & PDP10_WORD36_MASK;
-  count = (long long) word;
-  if (word & ((pdp10_word36) 1 << 35))
-    count -= 1LL << 36;
+  count = pdp10_signed_word36 (word);
 #if HOST_BITS_PER_WIDE_INT >= 36
   return GEN_INT ((HOST_WIDE_INT) count);
 #else
@@ -17154,23 +17148,7 @@ pdp10_expand_dmove (destination, source)
     {
       unsigned HOST_WIDE_INT high, low;
 
-      if (GET_CODE (source) == CONST_INT
-	  || (GET_CODE (source) == CONST_DOUBLE
-	      && GET_MODE (source) == VOIDmode))
-	pdp10_split_integer_double (source, &high, &low);
-      else
-	{
-	  REAL_VALUE_TYPE r;
-	  long y[3];
-
-	  REAL_VALUE_FROM_CONST_DOUBLE (r, source);
-	  REAL_VALUE_TO_TARGET_DOUBLE (r, y);
-
-	  high = (((HOST_WIDE_INT)y[0] << 4)
-		  + (HOST_WIDE_INT)((y[1] >> 28) & 0xfUL));
-	  low = ((((HOST_WIDE_INT)y[1] << 8) & (HOST_WIDE_INT) PDP10_WORD36_MASK)
-		 + (HOST_WIDE_INT)((y[2] >> 24) & 0xffUL));
-	}
+      pdp10_split_move_constant (source, &high, &low);
 
       source0 = gen_int_mode (high, SImode);
       source1 = gen_int_mode (low, SImode);
@@ -17253,23 +17231,7 @@ pdp10_expand_move_4 (destination, source)
     {
       unsigned HOST_WIDE_INT high, low;
 
-      if (GET_CODE (source) == CONST_INT
-	  || (GET_CODE (source) == CONST_DOUBLE
-	      && GET_MODE (source) == VOIDmode))
-	pdp10_split_integer_double (source, &high, &low);
-      else
-	{
-	  REAL_VALUE_TYPE r;
-	  long y[3];
-
-	  REAL_VALUE_FROM_CONST_DOUBLE (r, source);
-	  REAL_VALUE_TO_TARGET_DOUBLE (r, y);
-
-	  high = (((HOST_WIDE_INT)y[0] << 4)
-		  + (HOST_WIDE_INT)((y[1] >> 28) & 0xfUL));
-	  low = ((((HOST_WIDE_INT)y[1] << 8) & (HOST_WIDE_INT) PDP10_WORD36_MASK)
-		 + (HOST_WIDE_INT)((y[2] >> 24) & 0xffUL));
-	}
+      pdp10_split_move_constant (source, &high, &low);
 
       sources[0] = const0_rtx;
       sources[1] = const0_rtx;
@@ -19431,8 +19393,7 @@ pdp10_fold_global_scalar_add (pointer, count, subtract)
   width = TYPE_PRECISION (type);
   if (!pdp10_global_scalar_width_p (width)) return NULL_TREE;
   w = pdp10_tree_word36 (count);
-  n = (long long) w;
-  if (w & ((pdp10_word36) 1 << 35)) n -= 1LL << 36;
+  n = pdp10_signed_word36 (w);
   if (subtract) n = -n;
   w = pdp10_tree_word36 (pointer);
   if (width == 16 || width == 32)
