@@ -6021,59 +6021,6 @@ pdp10_print_word_decimal (stream, x)
   fprintf (stream, HOST_WIDE_INT_PRINT_DEC, x & WORD_MASK);
 }
 
-/* Print a word constant without decoding PDP-10 byte-pointer selector
-   bits.  This is for data initializers: a local byte pointer such as
-   Q+02200000000 must be emitted as one .long word, not as POINT syntax.  */
-/* Decompose a symbolic constant into BASE plus OFFSET.
-   Accept SYMBOL_REF, LABEL_REF, CONST, nested PLUS, and CONST_INT leaves.
-   Return nonzero if the expression is representable as at most one
-   symbolic base plus one integer offset.  */
-static int
-pdp10_decompose_symbolic_constant (x, basep, offsetp)
-     rtx x;
-     rtx *basep;
-     HOST_WIDE_INT *offsetp;
-{
-  rtx base0, base1;
-  HOST_WIDE_INT off0, off1;
-
-  if (x == NULL_RTX)
-    return 0;
-
-  if (GET_CODE (x) == CONST)
-    x = XEXP (x, 0);
-
-  switch (GET_CODE (x))
-    {
-    case SYMBOL_REF:
-    case LABEL_REF:
-      *basep = x;
-      *offsetp = 0;
-      return 1;
-
-    case CONST_INT:
-      *basep = NULL_RTX;
-      *offsetp = INTVAL (x);
-      return 1;
-
-    case PLUS:
-      if (!pdp10_decompose_symbolic_constant (XEXP (x, 0), &base0, &off0)
-	  || !pdp10_decompose_symbolic_constant (XEXP (x, 1), &base1, &off1))
-	return 0;
-
-      if (base0 != NULL_RTX && base1 != NULL_RTX)
-	return 0;
-
-      *basep = base0 != NULL_RTX ? base0 : base1;
-      *offsetp = off0 + off1;
-      return 1;
-
-    default:
-      return 0;
-    }
-}
-
-
 /* Extract a 36-bit integer constant from X.  A 32-bit host cannot represent
    PDP-10 byte-pointer P,S bits in a CONST_INT, so static byte-pointer
    initializers use CONST_DOUBLE offsets when necessary.  */
@@ -6215,47 +6162,95 @@ pdp10_plus_constant_word36 (x, value)
                                                Pmode));
 }
 
+/* Accumulate a symbolic constant as one base and an integer addend.
+   The host-offset domain accepts only CONST_INT leaves and retains
+   the full host width.  The physical-word domain also accepts
+   CONST_DOUBLE leaves, using the existing 36-bit decoder.  Unsigned
+   addition preserves the low bits without signed overflow.  Only the
+   wrappers publish the result, after the entire expression is valid.
+
+   Follow the right spine iteratively: nested PLUS expressions need
+   no pair of temporary bases and offsets at each recursion level.  */
 static int
-pdp10_decompose_symbolic_word36 (x, basep, offsetp)
-     rtx x;
-     rtx *basep;
-     pdp10_word36 *offsetp;
+pdp10_accumulate_symbolic (rtx x, rtx *base, pdp10_word36 *offset,
+                           int physical_word)
 {
-  rtx base0, base1;
-  pdp10_word36 off0, off1;
+  pdp10_word36 word;
 
-  if (x == NULL_RTX)
-    return 0;
-
-  if (GET_CODE (x) == CONST)
-    x = XEXP (x, 0);
-
-  switch (GET_CODE (x))
+  while (x != NULL_RTX)
     {
-    case SYMBOL_REF:
-    case LABEL_REF:
-      *basep = x;
-      *offsetp = 0;
-      return 1;
+      if (GET_CODE (x) == CONST)
+        x = XEXP (x, 0);
 
-    case CONST_INT:
-    case CONST_DOUBLE:
-      *basep = NULL_RTX;
-      return pdp10_extract_word36_constant (x, offsetp);
+      switch (GET_CODE (x))
+        {
+        case SYMBOL_REF:
+        case LABEL_REF:
+          if (*base != NULL_RTX)
+            return 0;
+          *base = x;
+          return 1;
 
-    case PLUS:
-      if (!pdp10_decompose_symbolic_word36 (XEXP (x, 0), &base0, &off0)
-          || !pdp10_decompose_symbolic_word36 (XEXP (x, 1), &base1, &off1))
-        return 0;
-      if (base0 != NULL_RTX && base1 != NULL_RTX)
-        return 0;
-      *basep = base0 != NULL_RTX ? base0 : base1;
-      *offsetp = (off0 + off1) & PDP10_WORD36_MASK;
-      return 1;
+        case CONST_INT:
+          if (physical_word)
+            {
+              if (!pdp10_extract_word36_constant (x, &word))
+                return 0;
+            }
+          else
+            word = (unsigned HOST_WIDE_INT) INTVAL (x);
+          *offset += word;
+          return 1;
 
-    default:
-      return 0;
+        case CONST_DOUBLE:
+          if (!physical_word
+              || !pdp10_extract_word36_constant (x, &word))
+            return 0;
+          *offset += word;
+          return 1;
+
+        case PLUS:
+          if (!pdp10_accumulate_symbolic (XEXP (x, 0), base, offset,
+                                          physical_word))
+            return 0;
+          x = XEXP (x, 1);
+          break;
+
+        default:
+          return 0;
+        }
     }
+
+  return 0;
+}
+
+/* Signed host displacement, without target-word truncation.  */
+static int
+pdp10_decompose_symbolic_constant (rtx x, rtx *basep,
+                                  HOST_WIDE_INT *offsetp)
+{
+  rtx base = NULL_RTX;
+  pdp10_word36 offset = 0;
+
+  if (!pdp10_accumulate_symbolic (x, &base, &offset, 0))
+    return 0;
+  *basep = base;
+  *offsetp = (HOST_WIDE_INT) (unsigned HOST_WIDE_INT) offset;
+  return 1;
+}
+
+/* Encoded physical word, with arithmetic modulo 2**36.  */
+static int
+pdp10_decompose_symbolic_word36 (rtx x, rtx *basep, pdp10_word36 *offsetp)
+{
+  rtx base = NULL_RTX;
+  pdp10_word36 offset = 0;
+
+  if (!pdp10_accumulate_symbolic (x, &base, &offset, 1))
+    return 0;
+  *basep = base;
+  *offsetp = offset & PDP10_WORD36_MASK;
+  return 1;
 }
 
 /* Literal halfword construction must not confuse an encoded byte
