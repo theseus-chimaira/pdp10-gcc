@@ -151,9 +151,6 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 #define WORD_MASK (HWINT (-1))
 #endif
 
-typedef unsigned long long pdp10_word36;
-#define PDP10_WORD36_MASK ((((pdp10_word36) 1) << 36) - 1)
-
 #define WORD_MODE_P(MODE) \
   (GET_MODE_SIZE (MODE) >= UNITS_PER_WORD || (MODE) == BLKmode)
 #define BYTE_MODE_P(MODE) (!WORD_MODE_P (MODE))
@@ -206,12 +203,8 @@ static void pdp10_print_wide_global_reloc PARAMS ((FILE *, rtx, int, long long))
 static int pdp10_const_software_pointer_p PARAMS ((rtx x));
 static int	pdp10_extract_word36_constant PARAMS ((rtx x,
 					      pdp10_word36 *valuep));
-static rtx	pdp10_gen_word36_constant PARAMS ((pdp10_word36 value));
-static rtx	pdp10_plus_constant_word36 PARAMS ((rtx x, pdp10_word36 value));
 static int	pdp10_decompose_symbolic_constant PARAMS ((rtx x, rtx *basep,
 					     HOST_WIDE_INT *offsetp));
-static int	pdp10_decompose_symbolic_word36 PARAMS ((rtx x, rtx *basep,
-					   pdp10_word36 *offsetp));
 int	pdp10_const_word36_byte_pointer_p PARAMS ((rtx x));
 
 static int	pdp10_reg_likely_byte_pointer_p PARAMS ((rtx reg, rtx insn));
@@ -6055,7 +6048,7 @@ pdp10_extract_word36_constant (x, valuep)
   return 0;
 }
 
-static rtx
+rtx
 pdp10_gen_word36_constant (value)
      pdp10_word36 value;
 {
@@ -6139,7 +6132,7 @@ pdp10_adjbp_slots (long long *count, int slots, int slot)
   return rest;
 }
 
-static rtx
+rtx
 pdp10_plus_constant_word36 (x, value)
      rtx x;
      pdp10_word36 value;
@@ -6240,7 +6233,7 @@ pdp10_decompose_symbolic_constant (rtx x, rtx *basep,
 }
 
 /* Encoded physical word, with arithmetic modulo 2**36.  */
-static int
+int
 pdp10_decompose_symbolic_word36 (rtx x, rtx *basep, pdp10_word36 *offsetp)
 {
   rtx base = NULL_RTX;

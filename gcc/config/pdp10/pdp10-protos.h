@@ -44,6 +44,16 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 #define Optab_methods int
 #endif
 
+/* Physical target words are independent of HOST_WIDE_INT size.
+   Keep the RTL representation behind the backend interface.  */
+typedef unsigned long long pdp10_word36;
+#define PDP10_WORD36_MASK ((((pdp10_word36) 1) << 36) - 1)
+
+extern rtx pdp10_gen_word36_constant PARAMS ((pdp10_word36));
+extern rtx pdp10_plus_constant_word36 PARAMS ((rtx, pdp10_word36));
+extern int pdp10_decompose_symbolic_word36 PARAMS ((rtx, rtx *,
+                                                   pdp10_word36 *));
+
 int		pdp10_pointer_alignment PARAMS ((rtx x));
 int		pdp10_pointer_offset PARAMS ((rtx x));
 int		pdp10_scalar_mem_p PARAMS ((rtx op));

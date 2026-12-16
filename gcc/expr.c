@@ -340,24 +340,6 @@ static void emit_single_push_insn PARAMS ((enum machine_mode, rtx, tree));
 static void do_tablejump PARAMS ((rtx, enum machine_mode, rtx, rtx, rtx));
 
 
-/* PDP-10: a local byte pointer can use all 36 bits of a word.  When
-   this file is built by a 32-bit host compiler, HOST_WIDE_INT cannot hold
-   the P,S field.  Keep these constants in an explicit 36-bit container and
-   use CONST_DOUBLE where necessary, matching the backend-side handling.
-
-   These declarations live here, not down by the PLUS_EXPR helper code,
-   because expand_assignment also has to build extended byte-pointer P,S
-   constants safely.  */
-typedef unsigned long long pdp10_expr_word36;
-#define PDP10_EXPR_WORD36_MASK ((((pdp10_expr_word36) 1) << 36) - 1)
-
-static int pdp10_expr_extract_word36_constant PARAMS ((rtx,
-                                                       pdp10_expr_word36 *));
-static rtx pdp10_expr_gen_word36_constant PARAMS ((pdp10_expr_word36));
-static rtx pdp10_expr_plus_constant_word36 PARAMS ((rtx,
-                                                    pdp10_expr_word36));
-static int pdp10_expr_decompose_symbolic_word36 PARAMS ((rtx, rtx *,
-                                                         pdp10_expr_word36 *));
 #ifdef __PDP10_H__
 static int pdp10_expr_exact_integer_type_p PARAMS ((tree, int *, int *));
 static int pdp10_expr_exact_integer_operand_p PARAMS ((tree, int *, int *));
@@ -4103,10 +4085,10 @@ pdp10_aggregate_word_mem (mem)
      rtx mem;
 {
   rtx base;
-  pdp10_expr_word36 offset;
+  pdp10_word36 offset;
   if (GET_CODE (mem) != MEM
       || !pdp10_const_word36_byte_pointer_p (XEXP (mem, 0))
-      || !pdp10_expr_decompose_symbolic_word36 (XEXP (mem, 0),
+      || !pdp10_decompose_symbolic_word36 (XEXP (mem, 0),
                                                 &base, &offset)
       || base == NULL_RTX)
     return mem;
@@ -4571,8 +4553,8 @@ pdp10_native_record_mem (root, words, volatilep, direct)
   if (indexed && pdp10_const_word36_byte_pointer_p (XEXP (mem, 0)))
     {
       rtx base;
-      pdp10_expr_word36 offset;
-      if (pdp10_expr_decompose_symbolic_word36 (XEXP (mem, 0), &base, &offset)
+      pdp10_word36 offset;
+      if (pdp10_decompose_symbolic_word36 (XEXP (mem, 0), &base, &offset)
           && base != NULL_RTX)
         {
           addr = plus_constant (base, offset & 0777777ULL);
@@ -7569,8 +7551,8 @@ expand_assignment (to, from, want_value, suggest_reg)
 			    ps = 075;
 			}
 		      addr = expand_binop (Pmode, ior_optab, addr,
-					   pdp10_expr_gen_word36_constant
-					   ((pdp10_expr_word36) ps << 30),
+					   pdp10_gen_word36_constant
+					   ((pdp10_word36) ps << 30),
 					   NULL_RTX, 1, 0);
 		    }
 		}
@@ -10397,126 +10379,6 @@ pdp10_convert_pointer_ps (ps, from, to)
   return ((36 - to * byte - to) << 6) + to;
 }
 
-/* PDP-10 word36 byte-pointer helper implementations.  */
-
-static int
-pdp10_expr_extract_word36_constant (x, valuep)
-     rtx x;
-     pdp10_expr_word36 *valuep;
-{
-  if (GET_CODE (x) == CONST_INT)
-    {
-      *valuep = ((pdp10_expr_word36) (unsigned HOST_WIDE_INT) INTVAL (x)
-                 & PDP10_EXPR_WORD36_MASK);
-      return 1;
-    }
-
-  if (GET_CODE (x) == CONST_DOUBLE)
-    {
-#if HOST_BITS_PER_WIDE_INT >= 36
-      *valuep = ((pdp10_expr_word36) (unsigned HOST_WIDE_INT)
-                 CONST_DOUBLE_LOW (x)) & PDP10_EXPR_WORD36_MASK;
-#else
-      pdp10_expr_word36 low = (pdp10_expr_word36) (unsigned HOST_WIDE_INT)
-        CONST_DOUBLE_LOW (x);
-      pdp10_expr_word36 high = (pdp10_expr_word36) (unsigned HOST_WIDE_INT)
-        CONST_DOUBLE_HIGH (x);
-      *valuep = ((high << HOST_BITS_PER_WIDE_INT) | low)
-        & PDP10_EXPR_WORD36_MASK;
-#endif
-      return 1;
-    }
-
-  return 0;
-}
-
-static rtx
-pdp10_expr_gen_word36_constant (value)
-     pdp10_expr_word36 value;
-{
-  value &= PDP10_EXPR_WORD36_MASK;
-#if HOST_BITS_PER_WIDE_INT >= 36
-  return GEN_INT ((HOST_WIDE_INT) value);
-#else
-  {
-    HOST_WIDE_INT low = (HOST_WIDE_INT)
-      (value & ((((pdp10_expr_word36) 1) << HOST_BITS_PER_WIDE_INT) - 1));
-    HOST_WIDE_INT high = (HOST_WIDE_INT)
-      (value >> HOST_BITS_PER_WIDE_INT);
-    return immed_double_const (low, high, Pmode);
-  }
-#endif
-}
-
-static rtx
-pdp10_expr_plus_constant_word36 (x, value)
-     rtx x;
-     pdp10_expr_word36 value;
-{
-  value &= PDP10_EXPR_WORD36_MASK;
-
-  if (GET_CODE (x) == MEM)
-    {
-      rtx mem = copy_rtx (x);
-      XEXP (mem, 0) = pdp10_expr_plus_constant_word36 (XEXP (x, 0), value);
-      return mem;
-    }
-
-  if (CONSTANT_P (x))
-    return gen_rtx_CONST (Pmode,
-                          gen_rtx_PLUS (Pmode, x,
-                                         pdp10_expr_gen_word36_constant
-                                         (value)));
-
-  return plus_constant (x, trunc_int_for_mode ((HOST_WIDE_INT) value,
-                                               Pmode));
-}
-
-static int
-pdp10_expr_decompose_symbolic_word36 (x, basep, offsetp)
-     rtx x;
-     rtx *basep;
-     pdp10_expr_word36 *offsetp;
-{
-  rtx base0, base1;
-  pdp10_expr_word36 off0, off1;
-
-  if (x == NULL_RTX)
-    return 0;
-
-  if (GET_CODE (x) == CONST)
-    x = XEXP (x, 0);
-
-  switch (GET_CODE (x))
-    {
-    case SYMBOL_REF:
-    case LABEL_REF:
-      *basep = x;
-      *offsetp = 0;
-      return 1;
-
-    case CONST_INT:
-    case CONST_DOUBLE:
-      *basep = NULL_RTX;
-      return pdp10_expr_extract_word36_constant (x, offsetp);
-
-    case PLUS:
-      if (!pdp10_expr_decompose_symbolic_word36 (XEXP (x, 0),
-                                                 &base0, &off0)
-          || !pdp10_expr_decompose_symbolic_word36 (XEXP (x, 1),
-                                                    &base1, &off1))
-        return 0;
-      if (base0 != NULL_RTX && base1 != NULL_RTX)
-        return 0;
-      *basep = base0 != NULL_RTX ? base0 : base1;
-      *offsetp = (off0 + off1) & PDP10_EXPR_WORD36_MASK;
-      return 1;
-
-    default:
-      return 0;
-    }
-}
-
 #ifdef __PDP10_H__
 
 /* Return nonzero if TYPE is a PDP-10 exact-size integer type whose
@@ -12290,8 +12152,8 @@ expand_expr (exp, target, tmode, modifier)
 			    abort ();
 			  }
 			addr = expand_binop (Pmode, ior_optab, addr,
-					   pdp10_expr_gen_word36_constant
-					   ((pdp10_expr_word36) ps << 30),
+					   pdp10_gen_word36_constant
+					   ((pdp10_word36) ps << 30),
 					   NULL_RTX, 1, 0);
 		      }
 		  }
@@ -13360,25 +13222,25 @@ expand_expr (exp, target, tmode, modifier)
 	      && (from = pdp10_bytesize (TREE_TYPE (from_type))) != to)
 	    {
 	      rtx base;
-	      pdp10_expr_word36 offset = 0;
-	      pdp10_expr_word36 addr;
-	      pdp10_expr_word36 new_offset;
+	      pdp10_word36 offset = 0;
+	      pdp10_word36 addr;
+	      pdp10_word36 new_offset;
 	      int ps = 0;
 
-	      if (pdp10_expr_decompose_symbolic_word36 (op0, &base, &offset))
+	      if (pdp10_decompose_symbolic_word36 (op0, &base, &offset))
 		{
 		  ps = (offset >> 24) & (TARGET_EXTENDED ? 07700 : 07777);
 		  if (TARGET_EXTENDED)
-		    addr = offset & ((((pdp10_expr_word36) 1) << 30) - 1);
+		    addr = offset & ((((pdp10_word36) 1) << 30) - 1);
 		  else
 		    addr = offset & 0777777;
 
 		  ps = pdp10_convert_pointer_ps (ps, from, to);
-		  new_offset = (addr + (((pdp10_expr_word36) ps) << 24))
-		    & PDP10_EXPR_WORD36_MASK;
+		  new_offset = (addr + (((pdp10_word36) ps) << 24))
+		    & PDP10_WORD36_MASK;
 		  op0 = base != NULL_RTX
-		    ? pdp10_expr_plus_constant_word36 (base, new_offset)
-		    : pdp10_expr_gen_word36_constant (new_offset);
+		    ? pdp10_plus_constant_word36 (base, new_offset)
+		    : pdp10_gen_word36_constant (new_offset);
 		}
 	    }
 
@@ -13409,9 +13271,9 @@ expand_expr (exp, target, tmode, modifier)
 		  : bytesize == 9 ? 03311
 		  : bytesize == 18 ? 02222
 		  : ((void)abort (), 0);
-	      old = pdp10_expr_plus_constant_word36
-		(op0, (((pdp10_expr_word36) ps) << 24)
-		 & PDP10_EXPR_WORD36_MASK);
+	      old = pdp10_plus_constant_word36
+		(op0, (((pdp10_word36) ps) << 24)
+		 & PDP10_WORD36_MASK);
 	    }
 
           /* A symbolic 9-bit pointer plus a constant C-byte count is
