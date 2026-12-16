@@ -387,18 +387,8 @@ install: all
 	P10_CORE_GCC="$$GCC_STAGE/bin/$$TARGET-gcc"
 	export P10_CORE_GCC
 	sh "$$FREESTANDING_COMMON/build-core.sh" "$$P10C_INSTALL_STAGE"
-	sh "$$FREESTANDING_SRC/build-stdio-buffer.sh" "$$FREESTANDING_COMMON" \
-	    "$$P10C_INSTALL_STAGE/libp10stdio-buffer.a" \
-	    "$$P10C_INSTALL_STAGE/p10stdio-format-buffer.s"
-	sh "$$FREESTANDING_SRC/build-stdio-integer.sh" "$$FREESTANDING_COMMON" \
-	    "$$P10C_INSTALL_STAGE/libp10stdio-integer.a" \
-	    "$$P10C_INSTALL_STAGE/libp10stdio-daimos.a" \
-	    "$$P10C_INSTALL_STAGE"
-	sh "$$FREESTANDING_SRC/build-stdio-float.sh" "$$FREESTANDING_COMMON" \
-	    "$$P10C_INSTALL_STAGE/libp10stdio-float.a" \
-	    "$$P10C_INSTALL_STAGE/p10stdio-format-float.s"
-	sh "$$FREESTANDING_SRC/build-math-archive.sh" "$$FREESTANDING_COMMON" \
-	    "$$P10C_INSTALL_STAGE"
+	sh "$$FREESTANDING_SRC/build-optional-archives.sh" "$$FREESTANDING_COMMON" \
+	    "$$P10C_INSTALL_STAGE" native
 	# Stage both common views only when the KCC view already exists.
 	set -- "$$FREESTANDING_DST"
 	if [ -d "$$PREFIX/lib/kcc/freestanding" ]; then
@@ -414,8 +404,8 @@ install: all
 	    done
 	    sh "$$FREESTANDING_SRC/build-raw72-libc.sh" "$$P10C_INSTALL_STAGE" \
 	        "$$GCC_EXEC_DIR/raw72/freestanding"
-	    sh "$$FREESTANDING_SRC/build-raw72-optional.sh" "$$FREESTANDING_COMMON" \
-	        "$$GCC_EXEC_DIR/raw72/freestanding"
+	    sh "$$FREESTANDING_SRC/build-optional-archives.sh" "$$FREESTANDING_COMMON" \
+	        "$$GCC_EXEC_DIR/raw72/freestanding" raw72
 	fi
 	install -d "$$FREESTANDING_INCLUDE"
 	install -m 644 "$$P10C_INSTALL_STAGE"/libp10stdio*.a \
