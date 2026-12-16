@@ -49,6 +49,10 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 typedef unsigned long long pdp10_word36;
 #define PDP10_WORD36_MASK ((((pdp10_word36) 1) << 36) - 1)
 
+/* Narrow exact-width integer operands before comparison and shifts.  */
+extern int pdp10_exact_integer_operand_p PARAMS ((tree, int *, int *));
+extern rtx pdp10_extend_exact_integer_operand PARAMS ((rtx, int, int));
+
 extern rtx pdp10_gen_word36_constant PARAMS ((pdp10_word36));
 extern rtx pdp10_plus_constant_word36 PARAMS ((rtx, pdp10_word36));
 extern int pdp10_decompose_symbolic_word36 PARAMS ((rtx, rtx *,

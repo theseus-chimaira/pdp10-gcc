@@ -340,11 +340,6 @@ static void emit_single_push_insn PARAMS ((enum machine_mode, rtx, tree));
 static void do_tablejump PARAMS ((rtx, enum machine_mode, rtx, rtx, rtx));
 
 
-#ifdef __PDP10_H__
-static int pdp10_expr_exact_integer_type_p PARAMS ((tree, int *, int *));
-static int pdp10_expr_exact_integer_operand_p PARAMS ((tree, int *, int *));
-static rtx pdp10_expr_extend_exact_integer_operand PARAMS ((rtx, int, int));
-#endif
 
 /* Record for each mode whether we can move a register directly to or
    from an object of that mode in memory.  If we can't, we won't try
@@ -10379,119 +10374,7 @@ pdp10_convert_pointer_ps (ps, from, to)
   return ((36 - to * byte - to) << 6) + to;
 }
 
-#ifdef __PDP10_H__
 
-/* Return nonzero if TYPE is a PDP-10 exact-size integer type whose
-   declared precision is narrower than its GCC machine-mode container.
-   Examples are size(6), size(7), size(8), and size(16) integer types,
-   which otherwise look like ordinary QImode or HImode values during
-   compare expansion.  */
-
-static int
-pdp10_expr_exact_integer_type_p (type, bitsp, unsignedp)
-     tree type;
-     int *bitsp;
-     int *unsignedp;
-{
-  int precision;
-  int mode_bits;
-
-  if (type == NULL_TREE || TREE_CODE (type) != INTEGER_TYPE)
-    return 0;
-
-  precision = TYPE_PRECISION (type);
-  mode_bits = GET_MODE_BITSIZE (TYPE_MODE (type));
-
-  if (precision > 0
-      && precision < BITS_PER_WORD
-      && mode_bits > precision)
-    {
-      *bitsp = precision;
-      *unsignedp = TREE_UNSIGNED (type);
-      return 1;
-    }
-
-  return 0;
-}
-
-/* Return nonzero if EXP itself, or a conversion nested at its root,
-   carries a PDP-10 exact-size integer type.  This catches both raw
-   parameters of such a type and explicit casts that have been wrapped
-   in the usual integer promotions.  */
-
-static int
-pdp10_expr_exact_integer_operand_p (exp, bitsp, unsignedp)
-     tree exp;
-     int *bitsp;
-     int *unsignedp;
-{
-  while (exp != NULL_TREE)
-    {
-      if (pdp10_expr_exact_integer_type_p (TREE_TYPE (exp), bitsp, unsignedp))
-        return 1;
-
-      if (TREE_CODE (exp) == NON_LVALUE_EXPR
-          || TREE_CODE (exp) == NOP_EXPR
-          || TREE_CODE (exp) == CONVERT_EXPR)
-        {
-          exp = TREE_OPERAND (exp, 0);
-          continue;
-        }
-
-      break;
-    }
-
-  return 0;
-}
-
-/* Narrow X to BITSIZE bits and return it as an SImode value.  The PDP-10
-   backend already has unspec patterns for exact sign/zero extension; use
-   them here so store-flag comparison operands obey size(N) semantics
-   instead of QImode/HImode container semantics.  */
-
-static rtx
-pdp10_expr_extend_exact_integer_operand (x, bitsize, unsignedp)
-     rtx x;
-     int bitsize;
-     int unsignedp;
-{
-  int extend_bits = BITS_PER_WORD - bitsize;
-  rtx temp;
-
-  if (GET_CODE (x) == CONST_INT && bitsize < HOST_BITS_PER_WIDE_INT)
-    {
-      HOST_WIDE_INT mask = (((HOST_WIDE_INT) 1) << bitsize) - 1;
-      HOST_WIDE_INT value = INTVAL (x) & mask;
-
-      if (!unsignedp && bitsize > 0
-          && (value & (((HOST_WIDE_INT) 1) << (bitsize - 1))) != 0)
-        value |= ~mask;
-
-      return GEN_INT (value);
-    }
-
-  if (GET_CODE (x) != REG || GET_MODE (x) != SImode)
-    {
-      enum machine_mode xmode = GET_MODE (x);
-
-      if (xmode == VOIDmode)
-        xmode = SImode;
-
-      x = force_reg (xmode, x);
-      if (GET_MODE (x) != SImode)
-        x = gen_rtx_SUBREG (SImode, x, 0);
-    }
-
-  temp = gen_reg_rtx (SImode);
-  if (unsignedp)
-    emit_insn (gen_zero_extendsi (temp, x, GEN_INT (extend_bits)));
-  else
-    emit_insn (gen_sign_extendsi (temp, x, GEN_INT (extend_bits)));
-
-  return temp;
-}
-
-#endif /* __PDP10_H__ */
 
 /* Return the highest power of two that EXP is known to be a multiple of.
    This is used in updating alignment of MEMs in array references.  */
@@ -12820,7 +12703,7 @@ expand_expr (exp, target, tmode, modifier)
 
           op0 = expand_expr (TREE_OPERAND (exp, 0), NULL_RTX,
                              VOIDmode, EXPAND_NORMAL);
-          op0 = pdp10_expr_extend_exact_integer_operand
+          op0 = pdp10_extend_exact_integer_operand
             (op0, TYPE_PRECISION (inner), TREE_UNSIGNED (inner));
           if (target)
             {
@@ -12852,10 +12735,10 @@ expand_expr (exp, target, tmode, modifier)
               op0 = expand_expr (TREE_OPERAND (exp, 0), NULL_RTX,
                                  SImode, EXPAND_NORMAL);
               if (in_bits < out_bits)
-                op0 = pdp10_expr_extend_exact_integer_operand
+                op0 = pdp10_extend_exact_integer_operand
                   (op0, in_bits, TREE_UNSIGNED (inner));
               if (out_bits < BITS_PER_WORD)
-                op0 = pdp10_expr_extend_exact_integer_operand
+                op0 = pdp10_extend_exact_integer_operand
                   (op0, out_bits, TREE_UNSIGNED (type));
               if (target)
                 {
@@ -13712,7 +13595,7 @@ expand_expr (exp, target, tmode, modifier)
 
 #ifdef __PDP10_H__
         pdp10_shift_exact
-          = pdp10_expr_exact_integer_operand_p (TREE_OPERAND (exp, 0),
+          = pdp10_exact_integer_operand_p (TREE_OPERAND (exp, 0),
                                                 &pdp10_shift_bits,
                                                 &pdp10_shift_unsigned);
 #endif
@@ -13812,7 +13695,7 @@ expand_expr (exp, target, tmode, modifier)
 
         if (pdp10_shift_exact)
           {
-            op0 = pdp10_expr_extend_exact_integer_operand (op0,
+            op0 = pdp10_extend_exact_integer_operand (op0,
                                                            pdp10_shift_bits,
                                                            pdp10_shift_unsigned);
             return expand_shift (code, SImode, op0, TREE_OPERAND (exp, 1),
@@ -16071,10 +15954,10 @@ do_compare_and_jump (exp, signed_code, unsigned_code, if_false_label,
     }
 
   pdp10_exact0
-    = pdp10_expr_exact_integer_operand_p (TREE_OPERAND (exp, 0),
+    = pdp10_exact_integer_operand_p (TREE_OPERAND (exp, 0),
                                           &pdp10_bits0, &pdp10_uns0);
   pdp10_exact1
-    = pdp10_expr_exact_integer_operand_p (TREE_OPERAND (exp, 1),
+    = pdp10_exact_integer_operand_p (TREE_OPERAND (exp, 1),
                                           &pdp10_bits1, &pdp10_uns1);
 #endif
 
@@ -16117,10 +16000,10 @@ do_compare_and_jump (exp, signed_code, unsigned_code, if_false_label,
   if (pdp10_exact0 || pdp10_exact1)
     {
       if (pdp10_exact0 && !pdp10_normalized0)
-        op0 = pdp10_expr_extend_exact_integer_operand (op0, pdp10_bits0,
+        op0 = pdp10_extend_exact_integer_operand (op0, pdp10_bits0,
                                                        pdp10_uns0);
       if (pdp10_exact1 && !pdp10_normalized1)
-        op1 = pdp10_expr_extend_exact_integer_operand (op1, pdp10_bits1,
+        op1 = pdp10_extend_exact_integer_operand (op1, pdp10_bits1,
                                                        pdp10_uns1);
 
       mode = SImode;
@@ -16241,9 +16124,9 @@ do_store_flag (exp, target, mode, only_cheap)
   unsignedp = TREE_UNSIGNED (type);
 
 #ifdef __PDP10_H__
-  pdp10_exact0 = pdp10_expr_exact_integer_operand_p (arg0, &pdp10_bits0,
+  pdp10_exact0 = pdp10_exact_integer_operand_p (arg0, &pdp10_bits0,
                                                      &pdp10_uns0);
-  pdp10_exact1 = pdp10_expr_exact_integer_operand_p (arg1, &pdp10_bits1,
+  pdp10_exact1 = pdp10_exact_integer_operand_p (arg1, &pdp10_bits1,
                                                      &pdp10_uns1);
 #endif
 
@@ -16465,10 +16348,10 @@ do_store_flag (exp, target, mode, only_cheap)
   if (pdp10_exact0 || pdp10_exact1)
     {
       if (pdp10_exact0 && !pdp10_normalized0)
-        op0 = pdp10_expr_extend_exact_integer_operand (op0, pdp10_bits0,
+        op0 = pdp10_extend_exact_integer_operand (op0, pdp10_bits0,
                                                        pdp10_uns0);
       if (pdp10_exact1 && !pdp10_normalized1)
-        op1 = pdp10_expr_extend_exact_integer_operand (op1, pdp10_bits1,
+        op1 = pdp10_extend_exact_integer_operand (op1, pdp10_bits1,
                                                        pdp10_uns1);
 
       operand_mode = SImode;

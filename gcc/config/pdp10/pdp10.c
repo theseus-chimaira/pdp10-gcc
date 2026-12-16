@@ -6066,6 +6066,107 @@ pdp10_gen_word36_constant (value)
 #endif
 }
 
+/* Return nonzero if TYPE is a PDP-10 exact-size integer type whose
+   declared precision is narrower than its GCC machine-mode container.
+   Examples are size(6), size(7), size(8), and size(16) integer types,
+   which otherwise look like ordinary QImode or HImode values during
+   compare expansion.  */
+
+static int
+pdp10_exact_integer_type_p (tree type, int *bitsp, int *unsignedp)
+{
+  int precision;
+  int mode_bits;
+
+  if (type == NULL_TREE || TREE_CODE (type) != INTEGER_TYPE)
+    return 0;
+
+  precision = TYPE_PRECISION (type);
+  mode_bits = GET_MODE_BITSIZE (TYPE_MODE (type));
+
+  if (precision > 0
+      && precision < BITS_PER_WORD
+      && mode_bits > precision)
+    {
+      *bitsp = precision;
+      *unsignedp = TREE_UNSIGNED (type);
+      return 1;
+    }
+
+  return 0;
+}
+
+/* Return nonzero if EXP itself, or a conversion nested at its root,
+   carries a PDP-10 exact-size integer type.  This catches both raw
+   parameters of such a type and explicit casts that have been wrapped
+   in the usual integer promotions.  */
+
+int
+pdp10_exact_integer_operand_p (tree exp, int *bitsp, int *unsignedp)
+{
+  while (exp != NULL_TREE)
+    {
+      if (pdp10_exact_integer_type_p (TREE_TYPE (exp), bitsp, unsignedp))
+        return 1;
+
+      if (TREE_CODE (exp) == NON_LVALUE_EXPR
+          || TREE_CODE (exp) == NOP_EXPR
+          || TREE_CODE (exp) == CONVERT_EXPR)
+        {
+          exp = TREE_OPERAND (exp, 0);
+          continue;
+        }
+
+      break;
+    }
+
+  return 0;
+}
+
+/* Narrow X to BITSIZE bits and return it as an SImode value.  The PDP-10
+   backend already has unspec patterns for exact sign/zero extension; use
+   them here so store-flag comparison operands obey size(N) semantics
+   instead of QImode/HImode container semantics.  */
+
+rtx
+pdp10_extend_exact_integer_operand (rtx x, int bitsize, int unsignedp)
+{
+  int extend_bits = BITS_PER_WORD - bitsize;
+  rtx temp;
+
+  if (GET_CODE (x) == CONST_INT && bitsize < HOST_BITS_PER_WIDE_INT)
+    {
+      HOST_WIDE_INT mask = (((HOST_WIDE_INT) 1) << bitsize) - 1;
+      HOST_WIDE_INT value = INTVAL (x) & mask;
+
+      if (!unsignedp && bitsize > 0
+          && (value & (((HOST_WIDE_INT) 1) << (bitsize - 1))) != 0)
+        value |= ~mask;
+
+      return GEN_INT (value);
+    }
+
+  if (GET_CODE (x) != REG || GET_MODE (x) != SImode)
+    {
+      enum machine_mode xmode = GET_MODE (x);
+
+      if (xmode == VOIDmode)
+        xmode = SImode;
+
+      x = force_reg (xmode, x);
+      if (GET_MODE (x) != SImode)
+        x = gen_rtx_SUBREG (SImode, x, 0);
+    }
+
+  temp = gen_reg_rtx (SImode);
+  if (unsignedp)
+    emit_insn (gen_zero_extendsi (temp, x, GEN_INT (extend_bits)));
+  else
+    emit_insn (gen_sign_extendsi (temp, x, GEN_INT (extend_bits)));
+
+  return temp;
+}
+
 /* Interpret a masked physical word as a signed target integer.  */
 static long long
 pdp10_signed_word36 (pdp10_word36 word)
