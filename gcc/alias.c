@@ -1552,6 +1552,18 @@ memrefs_conflict_p (xsize, x, ysize, y, c)
   else
     y = canon_rtx (addr_side_effect_eval (y, ysize, 0));
 
+#ifdef __PDP10_H__
+  /* At the original coordinate boundary, resolve encoded symbolic
+     byte references before generic PLUS subtraction loses their P/S
+     fields.  Recursive offset accumulation is in generic units. */
+  if (c == 0)
+    {
+      int overlap = pdp10_symbolic_mem_overlap (x, xsize, y, ysize);
+      if (overlap >= 0)
+        return overlap;
+    }
+#endif
+
   if (rtx_equal_for_memref_p (x, y))
     {
       if (xsize <= 0 || ysize <= 0)

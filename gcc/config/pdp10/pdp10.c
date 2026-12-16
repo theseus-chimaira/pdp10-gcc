@@ -6401,6 +6401,66 @@ pdp10_const_word36_byte_pointer_p (x)
   return ps != 0;
 }
 
+/* Compare symbolic local memory addresses in physical bit coordinates.
+   Return -1 if this pair is outside the encoded-byte case, 0 if
+   disjoint, or 1 if it can overlap.  A P/S field is not an address
+   displacement.  Use the existing symbolic word and P/S decoders.
+   Unknown selectors and indirect/indexed byte addresses must not
+   be used to prove non-overlap.  The local address space wraps. */
+int
+pdp10_symbolic_mem_overlap (rtx x, int xs, rtx y, int ys)
+{
+  rtx base[2];
+  pdp10_word36 word[2];
+  int size[2], pos[2], width[2], i;
+  unsigned int distance, ring = (0777777U + 1U) * BITS_PER_WORD;
+
+  if (TARGET_EXTENDED)
+    return -1;
+  size[0] = xs; size[1] = ys;
+  if (!pdp10_decompose_symbolic_word36 (x, &base[0], &word[0])
+      || !pdp10_decompose_symbolic_word36 (y, &base[1], &word[1])
+      || !base[0] || !base[1] || !rtx_equal_p (base[0], base[1]))
+    return -1;
+  /* Leave the existing ordinary word-address comparison unchanged.
+     Sign-extended negative word addends are not byte pointers.  */
+  for (i = 0; i < 2; ++i)
+    if ((word[i] >> 18) == 0777777)
+      word[i] &= 0777777;
+  if (!(word[0] >> 18) && !(word[1] >> 18))
+    return -1;
+
+  for (i = 0; i < 2; ++i)
+    {
+      int ps = (word[i] >> 24) & 07777;
+      if (size[i] <= 0 || size[i] > (int) (ring / BITS_PER_UNIT))
+        return 1;
+      pos[i] = 0;
+      width[i] = size[i] * BITS_PER_UNIT;
+      if (word[i] >> 18)
+        {
+          int bits;
+          if (((word[i] >> 18) & 077) || ps >= 04600
+              || decode_ps (ps, &pos[i], &bits) != 0
+              || bits <= 0 || pos[i] < 0
+              || pos[i] + bits > BITS_PER_WORD)
+            return 1;
+          /* Exact-width software pointers and widened accesses do not
+             describe a single ordinary C byte.  Preserve dependence
+             unless their complete access interval is known.  */
+          if (bits != width[i])
+            return 1;
+        }
+    }
+
+  distance = (((unsigned int) (word[1] & 0777777) * BITS_PER_WORD
+               + pos[1] + ring)
+              - ((unsigned int) (word[0] & 0777777) * BITS_PER_WORD
+                 + pos[0])) % ring;
+  return distance < (unsigned int) width[0]
+    || ring - distance < (unsigned int) width[1];
+}
+
 /* Recover the physical word address of a proven local first-byte
    pointer.  Do not guess alignment from a pointer's C type. */
 rtx

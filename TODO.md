@@ -1,12 +1,16 @@
 ## Consolidated GCC development compiler (2026-12-15)
 
-- [ ] PDP-6 native71 O2 inline constant strcpy: the first complete-word
-  store to buffer_v1 is sunk behind the volatile readback of that word.
-  Existing test pdp10-builtin-string9-constant-v1.c fails at fail_id
-  17 decimal (021 octal), both before and after the Os comparison
-  change, with identical assembly. Trace the memory/alias dataflow
-  before changing the optimizer; this is a release blocker, not a
-  reason to disable strcpy builtins. Evidence HOME/tmp/strcmp-consolidation.BfPnrfyC.
+- [x] PDP-6 native71 O2 inline constant strcpy: GCSE store motion
+  misclassified overlapping word and symbolic byte addresses. Decode
+  the local P/S selector and compare physical bit intervals, including
+  address wrap; do not infer disjointness from unknown selectors.
+  Existing failing regression now passes without disabling builtins
+  or store motion. 36 string/halfword, 8 storage-unit alias,
+  150 expanded alias/volatile/string and 12 compiled memory cells
+  pass. All 100 regular GCC userspace DXRs are byte-identical to
+  the preceding comparison build. Private prefix evidence:
+  HOME/tmp/gcc-store-order.q6gVG0vz. Historical hash-bound performance
+  replay and the coordinated four-host installation remain separate.
 
 - [x] Six original O2 stack targets met: Indirect Root 15 to 12
   words (four profiles), generic Fixed Parameter 43 to 41 words
