@@ -522,7 +522,11 @@ validate_pattern (pattern, insn, set, set_code)
 			&& c != MEM
 			&& c != CONCAT
 			&& c != PARALLEL
-			&& c != STRICT_LOW_PART)
+			&& c != STRICT_LOW_PART
+                        /* A CLOBBER may name an unallocated scratch.
+                           A SET destination must still be an lvalue.  */
+                        && !(c == SCRATCH && set
+                             && GET_CODE (set) == CLOBBER))
 		      allows_non_lvalue = 1;
 		  }
 	      }
