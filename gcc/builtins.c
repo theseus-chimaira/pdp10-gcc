@@ -111,16 +111,12 @@ static rtx expand_builtin_strncmp	PARAMS ((tree, rtx,
 static rtx builtin_memcpy_read_str	PARAMS ((PTR, HOST_WIDE_INT,
 						 enum machine_mode));
 #ifdef __PDP10_H__
-#ifndef PDP10_STRING_CST_9BIT_P
-#define PDP10_STRING_CST_9BIT_P(NODE) TREE_LANG_FLAG_1 (NODE)
-#endif
 struct pdp10_builtin_string_data
 {
   const unsigned char *ptr;
   unsigned HOST_WIDE_INT len;
   int host_unit;
 };
-static unsigned HOST_WIDE_INT pdp10_builtin_string_length PARAMS ((tree));
 static int pdp10_builtin_string_data_init PARAMS ((tree, struct pdp10_builtin_string_data *));
 static int pdp10_builtin_string_char PARAMS ((const struct pdp10_builtin_string_data *, unsigned HOST_WIDE_INT));
 static rtx pdp10_builtin_memcpy_read_str PARAMS ((PTR, HOST_WIDE_INT, enum machine_mode));
@@ -277,7 +273,7 @@ c_strlen (src)
   if (PDP10_STRING_WIDE_P (src) || !TREE_READONLY (src))
     return 0;
   host_unit = PDP10_STRING_HOST_UNIT (src);
-  max = pdp10_builtin_string_length (src) - 1;
+  max = ((unsigned HOST_WIDE_INT) PDP10_STRING_ELEMENTS (src)) - 1;
 #else
   max = TREE_STRING_LENGTH (src) - 1;
 #endif
@@ -420,17 +416,6 @@ c_readstr (str, mode)
 
 #ifdef __PDP10_H__
 
-/* Return the logical number of target bytes represented by a STRING_CST.
-   PDP-10 narrow 9-bit string constants are stored as two host bytes per
-   target byte so values 0400..0777 are not truncated by the host char type.  */
-
-static unsigned HOST_WIDE_INT
-pdp10_builtin_string_length (str)
-     tree str;
-{
-  return PDP10_STRING_ELEMENTS (str);
-}
-
 /* Initialize DATA for reading logical target bytes from SRC, which must be
    a string constant or a constant offset into one.  OFFSET is in target-byte
    units; convert it to host storage units only after checking the PDP-10
@@ -460,7 +445,7 @@ pdp10_builtin_string_data_init (src, data)
   else
     offset = tree_low_cst (offset_node, 1);
 
-  len = pdp10_builtin_string_length (str);
+  len = ((unsigned HOST_WIDE_INT) PDP10_STRING_ELEMENTS (str));
   if (offset > len)
     return 0;
 

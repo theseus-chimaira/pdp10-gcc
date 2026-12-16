@@ -75,10 +75,6 @@ static char *print_spelling		PARAMS ((char *));
 static void warning_init		PARAMS ((const char *));
 static tree digest_init			PARAMS ((tree, tree, int));
 #ifdef __PDP10_H__
-#ifndef PDP10_STRING_CST_9BIT_P
-#define PDP10_STRING_CST_9BIT_P(NODE) TREE_LANG_FLAG_1 (NODE)
-#endif
-static HOST_WIDE_INT pdp10_string_cst_logical_length PARAMS ((tree));
 static tree pdp10_char6_string PARAMS ((tree));
 static void pdp10_complete_array_type_from_string PARAMS ((tree, tree));
 static void pdp10_normalize_asm_operands PARAMS ((tree));
@@ -5170,22 +5166,6 @@ warning_init (msgid)
 }
 
 #ifdef __PDP10_H__
-/* Return the logical number of target string elements represented by STR.
-   Most STRING_CSTs use one host byte per target element.  PDP-10 9-bit
-   narrow strings use two host bytes per target element so octal escapes
-   in the range 0400..0777 do not lose their high bit in host char storage.
-
-   This is a front-end size/accounting helper.  It must agree with the
-   PDP-10 string output path in varasm.c, but it intentionally does not
-   emit anything.  */
-
-static HOST_WIDE_INT
-pdp10_string_cst_logical_length (str)
-     tree str;
-{
-  return PDP10_STRING_ELEMENTS (str);
-}
-
 /* Complete an unsized character array from a STRING_CST using the logical
    target element count, not the host storage byte count.  Without this,
    static uchar9 a[] = "..." is given twice the required object size when
@@ -5208,7 +5188,7 @@ pdp10_char6_string (str)
   if (TYPE_PRECISION (TREE_TYPE (TREE_TYPE (str))) == 6)
     return str;
 
-  len = pdp10_string_cst_logical_length (str);
+  len = ((HOST_WIDE_INT) PDP10_STRING_ELEMENTS (str));
   host_unit = PDP10_STRING_CST_9BIT_P (str) ? 2 : 1;
   p = (const unsigned char *) TREE_STRING_POINTER (str);
   buf = (char *) alloca (len ? len : 1);
@@ -5247,7 +5227,7 @@ pdp10_complete_array_type_from_string (type, str)
   if (TREE_CODE (type) != ARRAY_TYPE || TYPE_DOMAIN (type) != 0)
     return;
 
-  len = pdp10_string_cst_logical_length (str);
+  len = ((HOST_WIDE_INT) PDP10_STRING_ELEMENTS (str));
   TYPE_DOMAIN (type) = build_index_type (build_int_2 (len - 1, 0));
   layout_type (type);
 }

@@ -297,10 +297,6 @@ static unsigned min_align		PARAMS ((unsigned, unsigned));
 static void output_constructor		PARAMS ((tree, HOST_WIDE_INT,
 						 unsigned int));
 #ifdef __PDP10_H__
-#ifndef PDP10_STRING_CST_9BIT_P
-#define PDP10_STRING_CST_9BIT_P(NODE) TREE_LANG_FLAG_1 (NODE)
-#endif
-static HOST_WIDE_INT pdp10_string_cst_logical_length PARAMS ((tree));
 static int pdp10_array_string_element_bits PARAMS ((tree));
 static HOST_WIDE_INT pdp10_output_string_initializer
   PARAMS ((tree, HOST_WIDE_INT, unsigned int));
@@ -4912,17 +4908,6 @@ initializer_constant_valid_p (value, endtype)
 }
 
 #ifdef __PDP10_H__
-/* Return the logical number of target string elements represented by EXP.
-   PDP-10 9-bit STRING_CST nodes may use two host bytes per target element
-   so octal escapes 0400..0777 survive the host char type.  */
-
-static HOST_WIDE_INT
-pdp10_string_cst_logical_length (exp)
-     tree exp;
-{
-  return PDP10_STRING_ELEMENTS (exp);
-}
-
 /* Return the PDP-10 byte size of the elements of ARRAY_TYPE.  The generic
    varasm code measures object sizes in target storage units, but the
    PDP-10 port also has first-class 6-, 7-, 8-, and 9-bit character
@@ -4994,10 +4979,9 @@ pdp10_output_string_initializer (exp, size, align)
      HOST_WIDE_INT size;
      unsigned int align;
 {
-  const unsigned char *p;
-  HOST_WIDE_INT len, out, max;
+  HOST_WIDE_INT out, max;
   int old_bits_per_unit;
-  int elem_bits, host_unit;
+  int elem_bits;
 
   if (PDP10_STRING_WIDE_P (exp))
     {
@@ -5020,16 +5004,7 @@ pdp10_output_string_initializer (exp, size, align)
       && elem_bits != 8 && elem_bits != 9)
     elem_bits = BITS_PER_UNIT;
 
-  p = (const unsigned char *) TREE_STRING_POINTER (exp);
-  len = TREE_STRING_LENGTH (exp);
-
-  /* The STRING_CST records whether the lexer used two host bytes per
-     target byte to preserve 9-bit values.  Do not infer this from the
-     destination element size: a 9-bit literal can initialize uchar6/7/8
-     arrays, and a genuine 6/7/8-bit literal may have an even host length.  */
-  host_unit = PDP10_STRING_CST_9BIT_P (exp) ? 2 : 1;
-
-  max = pdp10_string_cst_logical_length (exp);
+  max = ((HOST_WIDE_INT) PDP10_STRING_ELEMENTS (exp));
   if (max > size)
     max = size;
 
@@ -5038,15 +5013,7 @@ pdp10_output_string_initializer (exp, size, align)
 
   for (out = 0; out < max; out++)
     {
-      int c;
-
-      if (host_unit == 2)
-	{
-	  c = (p[0] << 8) | p[1];
-	  p += 2;
-	}
-      else
-	c = *p++;
+      int c = pdp10_string_element (exp, out);
 
       if (elem_bits < HOST_BITS_PER_INT)
 	c &= ((1 << elem_bits) - 1);
@@ -5271,7 +5238,7 @@ array_size_for_constructor (val)
      doing it here.  */
   if (TREE_CODE (val) == STRING_CST)
 #ifdef __PDP10_H__
-    return pdp10_string_cst_logical_length (val);
+    return ((HOST_WIDE_INT) PDP10_STRING_ELEMENTS (val));
 #else
     return TREE_STRING_LENGTH (val);
 #endif

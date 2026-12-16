@@ -242,13 +242,6 @@ extern tree c_global_trees[CTI_MAX];
    warning if they undergo concatenation.  */
 #define C_ARTIFICIAL_STRING_P(NODE) TREE_LANG_FLAG_0 (NODE)
 
-#ifdef __PDP10_H__
-/* Narrow PDP-10 string constants whose elements are stored as two host
-   bytes, high byte first, so 9-bit character values 0400..0777 survive
-   the host char type.  This is storage metadata, not a type qualifier.  */
-#define PDP10_STRING_CST_9BIT_P(NODE) TREE_LANG_FLAG_1 (NODE)
-#endif
-
 typedef enum c_language_kind
 {
   clk_c,           /* A dialect of C: K&R C, ANSI/ISO C89, C2000,
