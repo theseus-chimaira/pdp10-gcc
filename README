@@ -15,3 +15,21 @@ includes) for usage and porting information.  An online readable
 version of the manual is in the files gcc/doc/gcc.info*.
 
 See http://gcc.gnu.org/bugs.html for how to report bugs usefully.
+
+
+PDP-10 host build (GNU make; gmake on OpenBSD)
+---------------------------------------------
+
+  make help
+  make
+  make install
+
+Set PDP10_PREFIX to the installed PDP-10 tools directory. The default
+build directory is TMPDIR/pdp10-gcc-build (TMPDIR defaults to HOME/tmp).
+For a separate build, set BUILD_DIR to an empty out-of-tree directory.
+Use REGEN=no to reuse generated configure scripts, make regen for core
+regeneration, and make regen-all for the retained secondary libraries.
+PREFIX overrides the destination without changing the bootstrap tools.
+Only publication may use doas/sudo; PDP10_INSTALL_PRIV controls it.
+The compiler build still uses the historical configured Makefiles and
+the canonical KCC common freestanding runtime sources.
