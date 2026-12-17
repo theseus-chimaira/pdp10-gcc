@@ -3217,7 +3217,7 @@ int
 pdp10_reload_frame_address (rtx x)
 {
   rtx a;
-  if (!TARGET_166 || TARGET_EXTENDED || optimize < 2
+  if (!(TARGET_166 || (TARGET_KA10 && optimize_size)) || TARGET_EXTENDED || optimize < 2
       || GET_CODE (x) != UNSPEC || GET_MODE (x) != Pmode
       || XINT (x, 1) != UNSPEC_ADDRESS || XVECLEN (x, 0) != 1)
     return 0;

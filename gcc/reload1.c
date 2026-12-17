@@ -1043,7 +1043,11 @@ reload (first, global)
                      for a spilled frame+constant equivalence.  Do not
                      broaden function_invariant_p: elimination_effects
                      must still visit the base register. */
-                  else if (TARGET_RELOAD_FRAME_ADDRESS (x))
+                  else if (TARGET_RELOAD_FRAME_ADDRESS (x)
+#ifdef TARGET_RELOAD_FRAME_ADDRESS_PROFITABLE
+                           && TARGET_RELOAD_FRAME_ADDRESS_PROFITABLE (i)
+#endif
+                           )
                     {
                       reg_equiv_constant[i] = copy_rtx (x);
                       num_eliminable_invariants++;

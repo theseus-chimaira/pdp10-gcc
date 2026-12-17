@@ -1723,6 +1723,11 @@ do {								\
 #define TARGET_COMBINE_SINGLE_GIV() \
   (TARGET_166 && !TARGET_EXTENDED && optimize >= 2)
 #define TARGET_RELOAD_FRAME_ADDRESS(X) pdp10_reload_frame_address (X)
+/* For KA10 size optimization, bound duplication of the effective
+   address calculation. One definition and at most two uses. Keep
+   the shape predicate independent for subsequent elimination. */
+#define TARGET_RELOAD_FRAME_ADDRESS_PROFITABLE(R) \
+  (!TARGET_KA10 || (REG_N_SETS (R) == 1 && REG_N_REFS (R) <= 3))
 
 /* The proved narrow-compare fold is independent of pointer expiry. */
 #define TARGET_CSE_TRUNC_COMPARE() \
