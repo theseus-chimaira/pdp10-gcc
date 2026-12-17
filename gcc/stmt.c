@@ -3132,8 +3132,31 @@ expand_return (retval)
 	= MIN (TYPE_ALIGN (TREE_TYPE (retval_rhs)), BITS_PER_WORD);
       rtx *result_pseudos = (rtx *) alloca (sizeof (rtx) * n_regs);
       rtx result_reg, src = NULL_RTX, dst = NULL_RTX;
-      rtx result_val = expand_expr (retval_rhs, NULL_RTX, VOIDmode, 0);
+      rtx result_val;
+#if REAL_BITS_PER_UNIT == 36
+      rtx packed_pointer = NULL_RTX;
+#endif
       enum machine_mode tmpmode, result_reg_mode;
+
+#if REAL_BITS_PER_UNIT == 36
+      /* The value's C byte coordinate need not start on a physical
+         word.  Evaluate the lvalue address once before decomposing it
+         into return registers.  Named memory homes retain word origin. */
+      if (TARGET_EXTENDED && pdp10_continuous_record_p (TREE_TYPE (retval_rhs))
+          && (TREE_CODE (retval_rhs) == INDIRECT_REF
+              || TREE_CODE (retval_rhs) == COMPONENT_REF
+              || TREE_CODE (retval_rhs) == ARRAY_REF))
+        {
+          tree address = build1 (ADDR_EXPR,
+                            build_pointer_type (TREE_TYPE (retval_rhs)),
+                            retval_rhs);
+          packed_pointer = expand_expr (address, NULL_RTX, Pmode, 0);
+          packed_pointer = force_reg (Pmode, protect_from_queue (packed_pointer, 0));
+          result_val = NULL_RTX;
+        }
+      else
+#endif
+        result_val = expand_expr (retval_rhs, NULL_RTX, VOIDmode, 0);
 
       if (bytes == 0)
 	{
@@ -3151,6 +3174,21 @@ expand_return (retval)
 	big_endian_correction = (BITS_PER_WORD - ((bytes % UNITS_PER_WORD)
 						  * BITS_PER_UNIT));
 
+#if REAL_BITS_PER_UNIT == 36
+      if (packed_pointer)
+        pdp10_load_global_record_words (packed_pointer, 1, bytes,
+                                       big_endian_correction,
+                                       TREE_THIS_VOLATILE (retval_rhs),
+                                       result_pseudos);
+      else if (TARGET_EXTENDED
+               && pdp10_continuous_record_p (TREE_TYPE (retval_rhs))
+               && GET_CODE (result_val) == MEM)
+        pdp10_load_global_record_words (result_val, 0, bytes,
+                                       big_endian_correction,
+                                       MEM_VOLATILE_P (result_val),
+                                       result_pseudos);
+      else
+#endif
       /* Copy the structure BITSIZE bits at a time.  */
       for (bitpos = 0, xbitpos = big_endian_correction;
 	   bitpos < bytes * BITS_PER_UNIT;

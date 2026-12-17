@@ -275,6 +275,9 @@ extern rtx pdp10_global_void_compare PARAMS ((rtx));
 extern void pdp10_gas_file_end PARAMS ((FILE *));
 extern rtx pdp10_global_exact_address PARAMS ((tree, int));
 extern int pdp10_continuous_record_p PARAMS ((tree));
+extern void pdp10_load_global_record_words PARAMS ((rtx, int, unsigned HOST_WIDE_INT,
+                                                     unsigned HOST_WIDE_INT,
+                                                     int, rtx *));
 extern int pdp10_aligned_native_record_p PARAMS ((tree));
 extern int pdp10_native_scalar_record_p PARAMS ((tree));
 extern int pdp10_narrow_array_record_p PARAMS ((tree));
