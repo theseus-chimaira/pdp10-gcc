@@ -4212,6 +4212,13 @@ pdp10_packed_decl_ref (exp, pos, width, dynamic, byte_stride)
               || !host_integerp (DECL_FIELD_BIT_OFFSET (field), 1))
             return NULL_TREE;
           packed |= TYPE_PACKED (TREE_TYPE (parent)) || DECL_PACKED (field);
+          /* A partial wide integer bit-field has physical bit
+             coordinates even in an unpacked record.  Generic local
+             byte deposits cannot preserve an extended word address. */
+          if (t == exp && TARGET_EXTENDED && TYPE_MODE (type) == DImode
+              && *width > BITS_PER_WORD && *width < 2 * BITS_PER_WORD
+              && DECL_BIT_FIELD (field))
+            packed = 1;
           *pos += int_bit_position (field);
           t = parent;
         }
