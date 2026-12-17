@@ -4171,9 +4171,9 @@ pdp10_packed_decl_ref (exp, pos, width, dynamic, byte_stride)
   tree type = TREE_TYPE (exp);
   tree t = exp;
   int packed = 0;
-  int pair = !TARGET_EXTENDED && (TYPE_MODE (type) == DFmode
-                                  || TYPE_MODE (type) == SCmode
-                                  || TYPE_MODE (type) == DImode);
+  int pair = TYPE_MODE (type) == DFmode
+    || (!TARGET_EXTENDED && (TYPE_MODE (type) == SCmode
+                             || TYPE_MODE (type) == DImode));
   int scalar_float = !TARGET_EXTENDED && TYPE_MODE (type) == SFmode;
   int word_stride = 1;
   tree word_delta = NULL_TREE;
@@ -4268,7 +4268,7 @@ pdp10_packed_decl_ref (exp, pos, width, dynamic, byte_stride)
              as memory. */
           && !(TREE_CODE (t) == PARM_DECL
                && (!TARGET_EXTENDED
-                   || (*width <= BITS_PER_WORD
+                   || ((*width <= BITS_PER_WORD || pair)
                        && pdp10_bytesize (TREE_TYPE (t)) == BITS_PER_WORD))
                && (*width <= BITS_PER_WORD || pair)
                && DECL_RTL_SET_P (t)
@@ -4279,7 +4279,7 @@ pdp10_packed_decl_ref (exp, pos, width, dynamic, byte_stride)
                        && pdp10_bytesize (TREE_TYPE (t)) == BITS_PER_WORD)))
           && !(TREE_CODE (t) == INDIRECT_REF
                && (!TARGET_EXTENDED
-                   || (*width <= BITS_PER_WORD
+                   || ((*width <= BITS_PER_WORD || pair)
                        && pdp10_bytesize (TREE_TYPE (t)) == BITS_PER_WORD))
                && (pdp10_continuous_record_p (TREE_TYPE (t))
                    || ((pair || TREE_CODE (TREE_TYPE (t)) == RECORD_TYPE
@@ -4287,6 +4287,22 @@ pdp10_packed_decl_ref (exp, pos, width, dynamic, byte_stride)
                        && pdp10_bytesize (TREE_TYPE (t))
                           == BITS_PER_WORD)))))
     return NULL_TREE;
+  /* Sectioned D-format pairs require a proved word origin. Keep
+     continuous record pointers outside this path until their ABI
+     supplies the byte coordinate. Dynamic byte strides from an
+     enclosing word-addressed object use the physical pair transfer. */
+  if (TARGET_EXTENDED && pair)
+    {
+      tree base_type = TREE_TYPE (t);
+      while (TREE_CODE (base_type) == ARRAY_TYPE)
+        base_type = TREE_TYPE (base_type);
+      if ((word_stride && *pos % BITS_PER_WORD == 0)
+          || pdp10_bytesize (base_type) != BITS_PER_WORD
+          || pdp10_continuous_record_p (base_type)
+          || (TREE_CODE (t) == VAR_DECL && DECL_RTL_SET_P (t)
+              && GET_CODE (DECL_RTL (t)) != MEM))
+        return NULL_TREE;
+    }
   if (*dynamic)
     {
       tree base_type = TREE_TYPE (t);
@@ -4297,7 +4313,7 @@ pdp10_packed_decl_ref (exp, pos, width, dynamic, byte_stride)
          preserve the byte coordinate for physical slice expansion. */
       if (TARGET_EXTENDED)
         {
-          if (*width > BITS_PER_WORD
+          if ((*width > BITS_PER_WORD && !pair)
               || pdp10_bytesize (base_type) != BITS_PER_WORD
               || (TREE_CODE (t) == VAR_DECL && DECL_RTL_SET_P (t)
                   && GET_CODE (DECL_RTL (t)) != MEM))
@@ -4402,7 +4418,7 @@ pdp10_packed_access_ref (exp, pos, width, dynamic, byte_stride)
       /* The coordinate walker has already checked dynamic byte strides
          and the parameter's memory home.  Scalar pairs use the same
          physical coordinates as single-word fields. */
-      if (TARGET_EXTENDED && *width <= BITS_PER_WORD
+      if (TARGET_EXTENDED && (*width <= BITS_PER_WORD || TYPE_MODE (TREE_TYPE (exp)) == DFmode)
           && pdp10_bytesize (type) == BITS_PER_WORD
           && (TREE_CODE (root) == INDIRECT_REF
               || TREE_CODE (root) == PARM_DECL
@@ -5816,7 +5832,8 @@ pdp10_indirect_packed_scalar (root, dynamic, byte_stride, pos, width, unsignedp,
      Divide the combined byte coordinate into word and residual, then
      retain the original one- or two-word volatile access contract. */
   if ((TARGET_EXTENDED && dynamic && byte_stride == 1
-       && width <= BITS_PER_WORD
+       && (width <= BITS_PER_WORD
+           || (width == 2 * BITS_PER_WORD && mode == DFmode))
        && (TREE_CODE (root) == VAR_DECL || TREE_CODE (root) == PARM_DECL
            || TREE_CODE (root) == INDIRECT_REF))
       || (TARGET_166 && optimize && dynamic
