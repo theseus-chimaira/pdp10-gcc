@@ -1390,7 +1390,7 @@
                         (const_int RIGHT_HALF))
                 (and:SI (match_operand:SI 2 "register_operand" "r")
                         (const_int LEFT_HALF))))]
-  "TARGET_166 && optimize"
+  "(TARGET_166 || (TARGET_KA10 && optimize_size)) && optimize"
   "hll %0,%2")
 
 ;; Construct a proved first-slot symbolic native9 pointer.  Only the

@@ -18719,7 +18719,7 @@ pdp10_end_typed_ibp (rtx pointer, rtx carrier)
      pointer is dead here, so an intermediate sum pseudo and a final
      copy only obstruct destructive ADD allocation. */
   emit_insn (gen_addsi3 (pointer, pointer, carrier));
-  if (TARGET_166 && optimize)
+  if ((TARGET_166 || (TARGET_KA10 && optimize_size)) && optimize)
     emit_insn (gen_pdp10_merge_lh (pointer, pointer, carrier));
   else
     emit_insn (gen_rtx_SET (VOIDmode,
