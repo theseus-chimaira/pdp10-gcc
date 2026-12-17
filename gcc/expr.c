@@ -4231,7 +4231,7 @@ pdp10_packed_decl_ref (exp, pos, width, dynamic, byte_stride)
             {
               HOST_WIDE_INT stride = tree_low_cst (size, 1);
               tree units;
-              if (TARGET_EXTENDED || stride % BITS_PER_UNIT)
+              if (stride % BITS_PER_UNIT)
                 return NULL_TREE;
               units = size_diffop (convert (sizetype, index),
                                     convert (sizetype, low));
@@ -4292,6 +4292,22 @@ pdp10_packed_decl_ref (exp, pos, width, dynamic, byte_stride)
       tree base_type = TREE_TYPE (t);
       while (TREE_CODE (base_type) == ARRAY_TYPE)
         base_type = TREE_TYPE (base_type);
+      /* In extended mode only admit a proved word-addressed root.
+         Keep variable displacements in words when possible, otherwise
+         preserve the byte coordinate for physical slice expansion. */
+      if (TARGET_EXTENDED)
+        {
+          if (*width > BITS_PER_WORD
+              || pdp10_bytesize (base_type) != BITS_PER_WORD
+              || (TREE_CODE (t) == VAR_DECL && DECL_RTL_SET_P (t)
+                  && GET_CODE (DECL_RTL (t)) != MEM))
+            return NULL_TREE;
+          if (word_stride)
+            *dynamic = word_delta;
+          else
+            *byte_stride = 1;
+          return t;
+        }
       /* A single record allocation or incoming aggregate memory home
          starts at a physical word.  For an integer-only record with an
          even byte stride, retain the shared two-position coordinates. */
@@ -4386,7 +4402,7 @@ pdp10_packed_access_ref (exp, pos, width, dynamic, byte_stride)
       /* The coordinate walker has already checked dynamic byte strides
          and the parameter's memory home.  Scalar pairs use the same
          physical coordinates as single-word fields. */
-      if (TARGET_EXTENDED && !*dynamic && *width <= BITS_PER_WORD
+      if (TARGET_EXTENDED && *width <= BITS_PER_WORD
           && pdp10_bytesize (type) == BITS_PER_WORD
           && (TREE_CODE (root) == INDIRECT_REF
               || TREE_CODE (root) == PARM_DECL
@@ -5799,7 +5815,11 @@ pdp10_indirect_packed_scalar (root, dynamic, byte_stride, pos, width, unsignedp,
      strides needs no architectural byte pointer for physical slices.
      Divide the combined byte coordinate into word and residual, then
      retain the original one- or two-word volatile access contract. */
-  if (TARGET_166 && optimize && dynamic
+  if ((TARGET_EXTENDED && dynamic && byte_stride == 1
+       && width <= BITS_PER_WORD
+       && (TREE_CODE (root) == VAR_DECL || TREE_CODE (root) == PARM_DECL
+           || TREE_CODE (root) == INDIRECT_REF))
+      || (TARGET_166 && optimize && dynamic
       && ((byte_stride == 1 && TREE_CODE (root) == INDIRECT_REF
            && pdp10_bytesize (TREE_TYPE (root)) == BITS_PER_WORD
            && pdp10_integer_record (TREE_TYPE (root))
@@ -5862,7 +5882,7 @@ pdp10_indirect_packed_scalar (root, dynamic, byte_stride, pos, width, unsignedp,
               && (!DECL_RTL_SET_P (root) || GET_CODE (DECL_RTL (root)) == MEM)
               && width <= BITS_PER_WORD
               && !(width == BITS_PER_UNIT && pos % BITS_PER_UNIT == 0)
-              && (volatilep || pos % BITS_PER_UNIT != 0))))
+              && (volatilep || pos % BITS_PER_UNIT != 0)))))
     {
       rtx delta, base_mem = NULL_RTX;
       rtx words = gen_reg_rtx (Pmode);
@@ -5887,7 +5907,8 @@ pdp10_indirect_packed_scalar (root, dynamic, byte_stride, pos, width, unsignedp,
          may use the physical coordinate directly. Keep its explicit
          preserving read/write operations rather than replacing them
          by the constant-slice DPB transaction. */
-      if (width <= BITS_PER_WORD && highest_pow2_factor (dynamic) >= 2
+      if (!TARGET_EXTENDED && width <= BITS_PER_WORD
+          && highest_pow2_factor (dynamic) >= 2
           && !(base_mem && width < BITS_PER_WORD)
           && !(!value && (!optimize_size || !volatilep)
                && width == BITS_PER_WORD
