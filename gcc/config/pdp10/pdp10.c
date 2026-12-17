@@ -17841,6 +17841,9 @@ expand_movslj (destination, source, length)
 }
 #endif
 
+static rtx	convert_global_pointer PARAMS ((rtx op0, int from,
+						int to, int stack));
+
 /* Copy a constant number of 9-bit C storage units using native byte
    pointers.  This is the packed-object counterpart to BLT: BLT is only
    correct for whole-word-aligned blocks, while a packed BLKmode object may
@@ -17859,7 +17862,54 @@ pdp10_block_copy_byte_pointer (address)
   else
     emit_move_insn (pointer, address);
 
-  if (!TARGET_EXTENDED)
+  if (TARGET_EXTENDED)
+    {
+      rtx base;
+      int tag;
+      long long addend;
+      int known_word = pdp10_frame_address_p (address)
+        && address_operand (address, Pmode);
+
+      /* The copy count is in 9-bit storage units. A global word
+         address needs selector 070; a native halfword pointer needs
+         the existing 18-to-9 conversion. Preserve the full section
+         address and the starting byte position. */
+      if (known_word)
+        return convert_global_pointer (pointer, 36, 9, 0);
+      if (pdp10_global_reloc_parts (address, &base, &tag, &addend))
+        {
+          if (tag == 0)
+            return convert_global_pointer (pointer, 36, 9, 0);
+          if (tag == 075 || tag == 076)
+            return convert_global_pointer (pointer, 18, 9, 0);
+          return pointer;
+        }
+      else
+        {
+          rtx selector = gen_reg_rtx (Pmode);
+          rtx tagged = gen_label_rtx ();
+          rtx halfword = gen_label_rtx ();
+          rtx ready = gen_label_rtx ();
+          emit_insn (gen_andsi3 (selector, pointer,
+                                 gen_int_mode (HWINT (077) << 30, Pmode)));
+          emit_cmp_and_jump_insn_1 (selector, CONST0_RTX (Pmode), Pmode,
+                                    NE, 0, tagged);
+          convert_global_pointer (pointer, 36, 9, 0);
+          emit_jump_insn (gen_jump (ready));
+          emit_barrier ();
+          emit_label (tagged);
+          emit_cmp_and_jump_insn_1 (selector,
+                                    gen_int_mode (HWINT (075) << 30, Pmode),
+                                    Pmode, EQ, 0, halfword);
+          emit_cmp_and_jump_insn_1 (selector,
+                                    gen_int_mode (HWINT (076) << 30, Pmode),
+                                    Pmode, NE, 0, ready);
+          emit_label (halfword);
+          convert_global_pointer (pointer, 18, 9, 0);
+          emit_label (ready);
+        }
+    }
+  else
     {
       int known_word_address = GET_CODE (address) == SYMBOL_REF
         || (pdp10_frame_address_p (address)
@@ -21275,8 +21325,7 @@ static rtx	pdp10_strip_byte_pointer_address PARAMS ((rtx x));
 static rtx	pdp10_initializer_byte_pointer PARAMS ((tree exp));
 static rtx	convert_local_pointer PARAMS ((rtx op0, int from,
 					       int to, int stack));
-static rtx	convert_global_pointer PARAMS ((rtx op0, int from,
-						int to, int stack));
+
 static int	noconv_charp PARAMS ((int bytesize, tree exp));
 #if XKL_STUFF
 static void	maybe_warn_about_pointer_conversion PARAMS ((tree, int, int));
