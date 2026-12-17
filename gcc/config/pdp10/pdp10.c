@@ -5898,7 +5898,9 @@ print_byte_pointer (stream, x, size, pos)
 	  /* Output a two-word global byte pointer.  */
 
 #ifdef __PDP10_GAS_H__
-	  fprintf (stream, ".long %02o%02o40000000,", 36 - pos - size, size);
+	  /* DAS bracket literals accept a raw pair of words, not
+             a multi-operand .long directive inside the brackets. */
+          fprintf (stream, "%02o%02o40000000,", 36 - pos - size, size);
 	  pdp10_print_operand (stream, x,
 			       'W' | PRINT_OP_NO_BRACKETS | PRINT_OP_GIW);
 #else
@@ -16778,7 +16780,7 @@ pdp10_output_addsi (insn, operands, which_alternative)
    can denote a field crossing two physical words.  It must become
    two preserving stores before the optimizer or reload can treat
    it as one ordinary word SET.  Keep the established metadata
-   contract and exclude the extended-address mode.  */
+   contract in both addressing modes.  */
 int
 pdp10_packed_word_store_position (mem)
      rtx mem;
@@ -16786,7 +16788,7 @@ pdp10_packed_word_store_position (mem)
   tree expr, field;
   HOST_WIDE_INT pos;
 
-  if (TARGET_EXTENDED || GET_CODE (mem) != MEM
+  if (GET_CODE (mem) != MEM
       || GET_MODE (mem) != SImode)
     return 0;
   expr = MEM_EXPR (mem);
@@ -16834,8 +16836,25 @@ pdp10_expand_packed_word_store_at (dest, src, pos)
   if (GET_CODE (addr) == MEM)
     {
       base = gen_reg_rtx (Pmode);
-      emit_insn (gen_HRRZ (base, addr));
-      addr = plus_constant (base, offset & 0777777);
+      if (TARGET_EXTENDED)
+        {
+          /* Preserve the full section-qualified word address. */
+          emit_move_insn (base, addr);
+          addr = plus_constant (base, offset);
+        }
+      else
+        {
+          emit_insn (gen_HRRZ (base, addr));
+          addr = plus_constant (base, offset & 0777777);
+        }
+    }
+  else if (TARGET_EXTENDED)
+    {
+      int tag;
+      long long addend;
+      /* Remove an encoded global byte selector, not section bits. */
+      if (pdp10_global_reloc_parts (addr, &base, &tag, &addend) && tag)
+        addr = pdp10_make_global_reloc (base, 0, addend);
     }
   else if (pdp10_const_byte_pointer_p (addr)
            && pdp10_decompose_symbolic_word36 (addr, &base, &encoded)
