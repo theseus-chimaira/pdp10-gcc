@@ -3182,7 +3182,7 @@ pdp10_register_move_cost (enum machine_mode mode)
 int
 pdp10_cse_typed_residual_p (rtx x)
 {
-  return TARGET_166 && !TARGET_EXTENDED && optimize
+  return (TARGET_166 || (TARGET_KA10 && optimize_size)) && !TARGET_EXTENDED && optimize
     && GET_CODE (x) == UNSPEC && GET_MODE (x) == Pmode
     && XINT (x, 1) == UNSPEC_TYPED_RESIDUAL;
 }
@@ -19328,7 +19328,8 @@ maybe_expand_ibp (int byte_size, rtx op0, rtx op1, long long increment)
       /* Expose the complete pure operation to CSE without changing
          the original sequence or its scratch constraints.  OP1 must
          still denote the unmodified input when the final SET executes. */
-      if (TARGET_166 && !TARGET_EXTENDED && optimize && !no_carry
+      if ((TARGET_166 || (TARGET_KA10 && optimize_size))
+          && !TARGET_EXTENDED && optimize && !no_carry
           && byte_size == BITS_PER_UNIT && words == 0 && rest <= 3
           && REG_P (op1) && REG_P (op0)
           && !reg_overlap_mentioned_p (op0, op1))
