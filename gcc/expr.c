@@ -4266,7 +4266,10 @@ pdp10_packed_decl_ref (exp, pos, width, dynamic, byte_stride)
              a named local.  The byte-stride checks below also cover
              dynamic subobjects.  Do not reinterpret register aggregates
              as memory. */
-          && !(TREE_CODE (t) == PARM_DECL && !TARGET_EXTENDED
+          && !(TREE_CODE (t) == PARM_DECL
+               && (!TARGET_EXTENDED
+                   || (*width <= BITS_PER_WORD
+                       && pdp10_bytesize (TREE_TYPE (t)) == BITS_PER_WORD))
                && (*width <= BITS_PER_WORD || pair)
                && DECL_RTL_SET_P (t)
                && GET_CODE (DECL_RTL (t)) == MEM
@@ -4274,7 +4277,10 @@ pdp10_packed_decl_ref (exp, pos, width, dynamic, byte_stride)
                    || ((TREE_CODE (TREE_TYPE (t)) == RECORD_TYPE
                         || TREE_CODE (TREE_TYPE (t)) == UNION_TYPE)
                        && pdp10_bytesize (TREE_TYPE (t)) == BITS_PER_WORD)))
-          && !(TREE_CODE (t) == INDIRECT_REF && !TARGET_EXTENDED
+          && !(TREE_CODE (t) == INDIRECT_REF
+               && (!TARGET_EXTENDED
+                   || (*width <= BITS_PER_WORD
+                       && pdp10_bytesize (TREE_TYPE (t)) == BITS_PER_WORD))
                && (pdp10_continuous_record_p (TREE_TYPE (t))
                    || ((pair || TREE_CODE (TREE_TYPE (t)) == RECORD_TYPE
                              || TREE_CODE (TREE_TYPE (t)) == UNION_TYPE)
@@ -4380,6 +4386,12 @@ pdp10_packed_access_ref (exp, pos, width, dynamic, byte_stride)
       /* The coordinate walker has already checked dynamic byte strides
          and the parameter's memory home.  Scalar pairs use the same
          physical coordinates as single-word fields. */
+      if (TARGET_EXTENDED && !*dynamic && *width <= BITS_PER_WORD
+          && pdp10_bytesize (type) == BITS_PER_WORD
+          && (TREE_CODE (root) == INDIRECT_REF
+              || TREE_CODE (root) == PARM_DECL
+              || TREE_CODE (root) == VAR_DECL))
+        return root;
       if (!TARGET_EXTENDED && pdp10_continuous_record_p (type)
           && (TREE_CODE (root) == INDIRECT_REF
               || ((*width <= BITS_PER_WORD
