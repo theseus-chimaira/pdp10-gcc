@@ -5906,6 +5906,10 @@ finish_struct (t, fieldlist, attributes)
     {
       TYPE_FIELDS (x) = TYPE_FIELDS (t);
       TYPE_LANG_SPECIFIC (x) = TYPE_LANG_SPECIFIC (t);
+      /* Packing is a property of the completed aggregate, not of its
+         qualifiers. Forward-declared qualified variants must have the
+         same physical layout and pointer representation as the tag. */
+      TYPE_PACKED (x) = TYPE_PACKED (t);
       TYPE_ALIGN (x) = TYPE_ALIGN (t);
       TYPE_USER_ALIGN (x) = TYPE_USER_ALIGN (t);
     }
