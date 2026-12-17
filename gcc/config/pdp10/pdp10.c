@@ -18499,7 +18499,7 @@ pdp10_bytesize (type)
 
       /* Match KCC's packed-record pointer ABI.  Even a whole-word
          extent may start in the middle of a word when embedded. */
-      if (!TARGET_EXTENDED && pdp10_continuous_record_p (type))
+      if (pdp10_continuous_record_p (type))
         return BITS_PER_UNIT;
 
       /* A record containing any word-sized field is addressed as a
@@ -24876,7 +24876,7 @@ pdp10_native_ref_address (object)
      aggregate value materialized by generic EXPAND_CONST_ADDRESS. */
   while (TREE_CODE (type) == ARRAY_TYPE)
     type = TREE_TYPE (type);
-  continuous = !TARGET_EXTENDED && pdp10_continuous_record_p (type);
+  continuous = pdp10_continuous_record_p (type);
 
   /* Local native member arrays use their declared storage coordinates.
      A named record with a dynamic member subscript needs the same
@@ -24956,7 +24956,7 @@ pdp10_native_ref_address (object)
         }
       t = parent;
     }
-  if ((continuous && (count == NULL_TREE || integer_zerop (count)))
+  if ((!TARGET_EXTENDED && continuous && (count == NULL_TREE || integer_zerop (count)))
       || (!TARGET_EXTENDED && !continuous && !indexed_record
        && (count == NULL_TREE || integer_zerop (count)
            || (TREE_CODE (t) != VAR_DECL && TREE_CODE (t) != PARM_DECL)

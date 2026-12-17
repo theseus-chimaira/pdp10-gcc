@@ -4269,7 +4269,8 @@ pdp10_packed_decl_ref (exp, pos, width, dynamic, byte_stride)
           && !(TREE_CODE (t) == PARM_DECL
                && (!TARGET_EXTENDED
                    || ((*width <= BITS_PER_WORD || pair)
-                       && pdp10_bytesize (TREE_TYPE (t)) == BITS_PER_WORD))
+                       && (pdp10_bytesize (TREE_TYPE (t)) == BITS_PER_WORD
+                           || pdp10_continuous_record_p (TREE_TYPE (t)))))
                && (*width <= BITS_PER_WORD || pair)
                && DECL_RTL_SET_P (t)
                && GET_CODE (DECL_RTL (t)) == MEM
@@ -4280,25 +4281,28 @@ pdp10_packed_decl_ref (exp, pos, width, dynamic, byte_stride)
           && !(TREE_CODE (t) == INDIRECT_REF
                && (!TARGET_EXTENDED
                    || ((*width <= BITS_PER_WORD || pair)
-                       && pdp10_bytesize (TREE_TYPE (t)) == BITS_PER_WORD))
+                       && (pdp10_bytesize (TREE_TYPE (t)) == BITS_PER_WORD
+                           || pdp10_continuous_record_p (TREE_TYPE (t)))))
                && (pdp10_continuous_record_p (TREE_TYPE (t))
                    || ((pair || TREE_CODE (TREE_TYPE (t)) == RECORD_TYPE
                              || TREE_CODE (TREE_TYPE (t)) == UNION_TYPE)
                        && pdp10_bytesize (TREE_TYPE (t))
                           == BITS_PER_WORD)))))
     return NULL_TREE;
-  /* Sectioned D-format pairs require a proved word origin. Keep
-     continuous record pointers outside this path until their ABI
-     supplies the byte coordinate. Dynamic byte strides from an
-     enclosing word-addressed object use the physical pair transfer. */
+  /* Sectioned D-format pairs use a physical word origin or a native
+     nine-bit continuous record pointer. Even a field at a whole-word
+     offset can cross words when the incoming pointer has a byte slot.
+     Keep ordinary aligned pairs on the existing word-transfer path. */
   if (TARGET_EXTENDED && pair)
     {
       tree base_type = TREE_TYPE (t);
       while (TREE_CODE (base_type) == ARRAY_TYPE)
         base_type = TREE_TYPE (base_type);
-      if ((word_stride && *pos % BITS_PER_WORD == 0)
-          || pdp10_bytesize (base_type) != BITS_PER_WORD
-          || pdp10_continuous_record_p (base_type)
+      if ((word_stride && *pos % BITS_PER_WORD == 0
+           && !(TREE_CODE (t) == INDIRECT_REF
+                && pdp10_continuous_record_p (base_type)))
+          || (pdp10_bytesize (base_type) != BITS_PER_WORD
+              && !pdp10_continuous_record_p (base_type))
           || (TREE_CODE (t) == VAR_DECL && DECL_RTL_SET_P (t)
               && GET_CODE (DECL_RTL (t)) != MEM))
         return NULL_TREE;
@@ -4308,18 +4312,25 @@ pdp10_packed_decl_ref (exp, pos, width, dynamic, byte_stride)
       tree base_type = TREE_TYPE (t);
       while (TREE_CODE (base_type) == ARRAY_TYPE)
         base_type = TREE_TYPE (base_type);
-      /* In extended mode only admit a proved word-addressed root.
-         Keep variable displacements in words when possible, otherwise
-         preserve the byte coordinate for physical slice expansion. */
+      /* Named allocations and parameter memory homes have a word
+         origin. Indirect continuous records retain their incoming
+         byte coordinate, even when the variable stride is word sized. */
       if (TARGET_EXTENDED)
         {
           if ((*width > BITS_PER_WORD && !pair)
-              || pdp10_bytesize (base_type) != BITS_PER_WORD
+              || (pdp10_bytesize (base_type) != BITS_PER_WORD
+                  && !pdp10_continuous_record_p (base_type))
               || (TREE_CODE (t) == VAR_DECL && DECL_RTL_SET_P (t)
                   && GET_CODE (DECL_RTL (t)) != MEM))
             return NULL_TREE;
+          if (TREE_CODE (t) == INDIRECT_REF
+              && pdp10_continuous_record_p (base_type))
+            return t;
           if (word_stride)
-            *dynamic = word_delta;
+            {
+              *dynamic = word_delta;
+              *byte_stride = 2;
+            }
           else
             *byte_stride = 1;
           return t;
@@ -4424,7 +4435,7 @@ pdp10_packed_access_ref (exp, pos, width, dynamic, byte_stride)
               || TREE_CODE (root) == PARM_DECL
               || TREE_CODE (root) == VAR_DECL))
         return root;
-      if (!TARGET_EXTENDED && pdp10_continuous_record_p (type)
+      if (pdp10_continuous_record_p (type)
           && (TREE_CODE (root) == INDIRECT_REF
               || ((*width <= BITS_PER_WORD
                    || TYPE_MODE (TREE_TYPE (exp)) == DFmode
@@ -5020,6 +5031,86 @@ pdp10_physical_scalar (mem, bit, width, unsignedp, value)
 {
   return pdp10_physical_scalar_impl (mem, bit, width, unsignedp,
                                       value, NULL_RTX, 0, 0);
+}
+
+/* Decode a native nine-bit global pointer into a physical word and
+   a residual bit coordinate.  Keep the section in the address. */
+static rtx
+pdp10_global_native9_mem (ptr, volatilep, bit)
+     rtx ptr, *bit;
+     int volatilep;
+{
+  rtx addr = gen_reg_rtx (Pmode);
+  rtx first, mem;
+  ptr = force_reg (Pmode, ptr);
+  emit_insn (gen_andsi3 (addr, ptr, GEN_INT (07777777777ULL)));
+  mem = gen_rtx_MEM (SImode, addr);
+  MEM_VOLATILE_P (mem) = volatilep;
+  *bit = gen_reg_rtx (SImode);
+  first = gen_reg_rtx (SImode);
+  emit_insn (gen_lshrsi3 (*bit, ptr, GEN_INT (30)));
+  emit_insn (gen_subsi3 (*bit, *bit, GEN_INT (070)));
+  emit_insn (gen_ashlsi3 (first, *bit, GEN_INT (3)));
+  emit_insn (gen_addsi3 (*bit, first, *bit));
+  return mem;
+}
+
+/* Pack the bytes of a continuous record into the existing register
+   return layout.  Only the initial fragment changes the byte slot;
+   subsequent full words share one physical origin and residual. */
+void
+pdp10_load_global_record_words (origin, byte_pointer, bytes, correction, volatilep, words)
+     rtx origin, *words;
+     unsigned HOST_WIDE_INT bytes, correction;
+     int byte_pointer, volatilep;
+{
+  rtx mem, bit, ptr;
+  unsigned HOST_WIDE_INT remaining = bytes * BITS_PER_UNIT;
+  unsigned HOST_WIDE_INT width, offset = 0;
+  int i = 0;
+  if (!byte_pointer)
+    {
+      mem = pdp10_aggregate_word_mem (origin);
+      while (remaining)
+        {
+          rtx part;
+          width = MIN (remaining, BITS_PER_WORD - correction);
+          part = pdp10_packed_scalar_load (mem, offset, width, 1);
+          if (width < BITS_PER_WORD - correction)
+            emit_insn (gen_ashlsi3 (part, part,
+                         GEN_INT (BITS_PER_WORD - correction - width)));
+          words[i++] = part;
+          remaining -= width;
+          offset += width;
+          correction = 0;
+        }
+      return;
+    }
+  ptr = force_reg (Pmode, origin);
+  if (correction)
+    {
+      width = BITS_PER_WORD - correction;
+      mem = pdp10_global_native9_mem (ptr, volatilep, &bit);
+      words[i++] = pdp10_physical_scalar (mem, bit, width, 1, NULL_RTX);
+      remaining -= width;
+      if (!remaining)
+        return;
+      ptr = pdp10_expand_addbp_units (BITS_PER_UNIT, gen_reg_rtx (Pmode),
+                                    ptr, GEN_INT (width / BITS_PER_UNIT));
+    }
+  mem = pdp10_global_native9_mem (ptr, volatilep, &bit);
+  while (remaining)
+    {
+      rtx part;
+      width = MIN (remaining, BITS_PER_WORD);
+      part = pdp10_physical_scalar (pdp10_slice_word (mem, offset), bit,
+                                    width, 1, NULL_RTX);
+      if (width < BITS_PER_WORD)
+        emit_insn (gen_ashlsi3 (part, part, GEN_INT (BITS_PER_WORD - width)));
+      words[i++] = part;
+      remaining -= width;
+      ++offset;
+    }
 }
 
 /* Shift both physical words, without native71 sign normalization. */
@@ -6217,7 +6308,7 @@ pdp10_indirect_packed_scalar (root, dynamic, byte_stride, pos, width, unsignedp,
   /* A constant field offset from a proven native byte origin has a
      fixed physical position.  Reuse the constant slice implementation
      instead of reconstructing and then decoding another byte pointer. */
-  if (!dynamic && width > BITS_PER_UNIT && width <= BITS_PER_WORD)
+  if (!TARGET_EXTENDED && !dynamic && width > BITS_PER_UNIT && width <= BITS_PER_WORD)
     {
       int origin = pdp10_known_byte_origin (ptr);
       if (origin >= 0)
@@ -6404,6 +6495,17 @@ pdp10_indirect_packed_scalar (root, dynamic, byte_stride, pos, width, unsignedp,
           && TREE_CODE (root) != PARM_DECL && TREE_CODE (root) != VAR_DECL))
       && volatilep && width == 18 && pos % BITS_PER_UNIT == 0)
     return pdp10_volatile_halfword (ptr, unsignedp, value);
+  if (TARGET_EXTENDED)
+    {
+      mem = pdp10_global_native9_mem (ptr, volatilep, &bit);
+      if (pos % BITS_PER_UNIT)
+        emit_insn (gen_addsi3 (bit, bit, GEN_INT (pos % BITS_PER_UNIT)));
+      if (width == 2 * BITS_PER_WORD)
+        return pdp10_packed_pair_access (mem, 0, bit, value, mode);
+      if (width > BITS_PER_WORD)
+        return pdp10_packed_wide_field_access (mem, 0, bit, width, unsignedp, value);
+      return pdp10_physical_scalar (mem, bit, width, unsignedp, value);
+    }
   addr = gen_reg_rtx (Pmode);
   emit_insn (gen_HRRZ (addr, ptr));
   mem = gen_rtx_MEM (SImode, addr);
