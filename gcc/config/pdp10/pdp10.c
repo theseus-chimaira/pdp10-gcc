@@ -14815,7 +14815,7 @@ pdp10_elide_extensions (rtx first)
          all bits changed by this extension.  Do not cross a label,
          call, jump or intervening instruction.  Retain the successor
          for the ordinary extension proof on the surviving definition. */
-      if (TARGET_166 && optimize && sign && bits == 18
+      if ((TARGET_166 || TARGET_KA10) && optimize && sign && bits == 18
           && GET_CODE (src) == UNSPEC)
         {
           rtx p = next_nonnote_insn (insn);
