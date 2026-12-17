@@ -2637,13 +2637,16 @@
   ""
   "blt %0,%1")
 
+;; EXTEND consumes a descriptor word, not an ordinary instruction.
+;; Encode opcode 020 in its high nine bits; DAS treats a bare mnemonic
+;; in a literal as a symbol, not as an EXTEND descriptor.
 (define_insn "XBLT"
   [(unspec_volatile:BLK
     [(match_operand:TI 0 "register_operand" "+r")] VUNSPEC_XBLT)
    (clobber (match_dup 0))
    (clobber (mem:BLK (scratch)))]
   "TARGET_KL10up"
-  "extend %0,[xblt]")
+  "extend %0,[020000000000]")
 
 ; (define_insn "MOVSLJ"
 ;   [(unspec_volatile:BLK [(match_operand:SI 0 "register_operand" "+r")]
