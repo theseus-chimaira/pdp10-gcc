@@ -19023,9 +19023,26 @@ expand_adjust_byte_pointer_size_impl (int byte_size, rtx target, rtx op0,
                                                NULL, NULL, &frame)
             && frame && frame_lh == lh))
         {
+          rtx base;
+          pdp10_word36 encoded;
           frame = NULL_RTX;
-          coordinate = gen_reg_rtx (Pmode);
-          emit_insn (gen_andsi3 (coordinate, op0, GEN_INT (ADDRESS_MASK)));
+          /* A symbolic local byte pointer already separates P/S from
+             its relocatable word coordinate. Do not emit a logical
+             operation with a symbolic constant as its register input. */
+          if (CONSTANT_P (op0)
+              && pdp10_const_word36_byte_pointer_p (op0)
+              && pdp10_decompose_symbolic_word36 (op0, &base, &encoded)
+              && base)
+            coordinate = plus_constant (base,
+                (HOST_WIDE_INT) (encoded & ADDRESS_MASK));
+          else if (pdp10_extract_word36_constant (op0, &encoded))
+            coordinate = GEN_INT (encoded & ADDRESS_MASK);
+          else
+            {
+              coordinate = gen_reg_rtx (Pmode);
+              emit_insn (gen_andsi3 (coordinate, force_reg (Pmode, op0),
+                                    GEN_INT (ADDRESS_MASK)));
+            }
         }
     }
 
