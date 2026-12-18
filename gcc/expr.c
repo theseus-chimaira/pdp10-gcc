@@ -4192,6 +4192,13 @@ pdp10_packed_decl_ref (exp, pos, width, dynamic, byte_stride)
         return NULL_TREE;
       *width = tree_low_cst (DECL_SIZE (field), 1);
     }
+  else if (TREE_CODE (t) == BIT_FIELD_REF)
+    {
+      tree size = TREE_OPERAND (t, 1);
+      if (!INTEGRAL_TYPE_P (type) || !host_integerp (size, 1))
+        return NULL_TREE;
+      *width = tree_low_cst (size, 1);
+    }
   if ((TARGET_EXTENDED && TYPE_MODE (type) == DImode
        && *width == 2 * BITS_PER_WORD)
       || (pair && *width != 2 * BITS_PER_WORD
@@ -4220,6 +4227,16 @@ pdp10_packed_decl_ref (exp, pos, width, dynamic, byte_stride)
               && DECL_BIT_FIELD (field))
             packed = 1;
           *pos += int_bit_position (field);
+          t = parent;
+        }
+      else if (TREE_CODE (t) == BIT_FIELD_REF)
+        {
+          tree parent = TREE_OPERAND (t, 0);
+          tree position = TREE_OPERAND (t, 2);
+          if (!host_integerp (position, 1))
+            return NULL_TREE;
+          packed |= TYPE_PACKED (TREE_TYPE (parent));
+          *pos += tree_low_cst (position, 1);
           t = parent;
         }
       else if (TREE_CODE (t) == ARRAY_REF)
@@ -4267,6 +4284,14 @@ pdp10_packed_decl_ref (exp, pos, width, dynamic, byte_stride)
       else
         break;
     }
+  /* The folder combines comparisons of adjacent bitfields into a
+     BIT_FIELD_REF.  For an indirect continuous record, that reference
+     must retain the incoming byte coordinate just like a COMPONENT_REF.
+     Direct word-origin references already use physical bit positions. */
+  if (TREE_CODE (exp) == BIT_FIELD_REF
+      && (TREE_CODE (t) != INDIRECT_REF
+          || !pdp10_continuous_record_p (TREE_TYPE (t))))
+    return NULL_TREE;
   if (!packed || *pos < 0
       || (TREE_CODE (t) != VAR_DECL
           /* A by-value continuous record already in its incoming
@@ -11819,12 +11844,16 @@ expand_expr (exp, target, tmode, modifier)
                     }
                 }
               else if (dynamic || TREE_CODE (root) == INDIRECT_REF)
-                return pdp10_packed_scalar_value (mode,
-                         pdp10_indirect_packed_scalar (root, dynamic, byte_stride, p, w,
-                                                    TREE_UNSIGNED (type), NULL_RTX,
-                                                    TREE_THIS_VOLATILE (exp) || TREE_THIS_VOLATILE (root),
-                                                    SImode),
-                         TREE_UNSIGNED (type));
+                {
+                  int unsignedp = code == BIT_FIELD_REF
+                    ? TREE_UNSIGNED (exp) : TREE_UNSIGNED (type);
+                  return pdp10_packed_scalar_value (mode,
+                           pdp10_indirect_packed_scalar
+                             (root, dynamic, byte_stride, p, w, unsignedp,
+                              NULL_RTX,
+                              TREE_THIS_VOLATILE (exp) || TREE_THIS_VOLATILE (root),
+                              SImode), unsignedp);
+                }
               mem = expand_expr (root, NULL_RTX, VOIDmode,
                     TARGET_166 && !TARGET_EXTENDED && optimize_size
                     && w == BITS_PER_WORD && p % BITS_PER_WORD == 18

@@ -5756,12 +5756,15 @@
 ;; IOR -- iorsi3
 
 ;; Replace a complete left half with an immediate, retaining Y.
+;; Recognize only left-half constants: combine may form this RTL with a
+;; right-half OR after a narrow promotion.  Reload cannot satisfy L then.
 (define_insn "*pdp10_replace_lh"
   [(set (match_operand:SI 0 "register_operand" "=r")
         (ior:SI (and:SI (match_operand:SI 1 "register_operand" "0")
                         (const_int RIGHT_HALF))
                 (match_operand:SI 2 "const_int_operand" "L")))]
-  "TARGET_166 && !TARGET_EXTENDED && optimize"
+  "TARGET_166 && !TARGET_EXTENDED && optimize
+   && pdp10_const_ok_for_letter_p (INTVAL (operands[2]), 'L')"
   "hrli %0,%S2")
 
 ;; Reload has exposed the two tied operations.  Preserve their final
