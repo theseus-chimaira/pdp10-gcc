@@ -11765,6 +11765,8 @@ pdp10_gas_print_symbolic_local_word (x)
   pdp10_word36 left;
   pdp10_word36 right;
   long signed_right;
+  int point_word = 0;
+  int bitpos, bitsize;
 
   if (TARGET_EXTENDED
       || !pdp10_decompose_symbolic_word36 (x, &base, &encoded)
@@ -11777,12 +11779,23 @@ pdp10_gas_print_symbolic_local_word (x)
   if ((right & 0400000) != 0)
     signed_right -= 01000000L;
 
-  fprintf (asm_out_file, "\t.word\t%lu,,", (unsigned long) left);
+  /* A missing weak byte object must produce a null pointer, not a byte
+     selector with a zero address. POINT explicitly conveys that intent. */
+  if ((left & 077) == 0 && left != 0
+      && decode_ps ((int) (left >> 6), &bitpos, &bitsize) == 0)
+    {
+      point_word = 1;
+      fprintf (asm_out_file, "\tPOINT %d,", bitsize);
+    }
+  else
+    fprintf (asm_out_file, "\t.word\t%lu,,", (unsigned long) left);
   print_symbolic_ref (asm_out_file, base);
   if (signed_right > 0)
     fprintf (asm_out_file, "+%ld", signed_right);
   else if (signed_right < 0)
     fprintf (asm_out_file, "%ld", signed_right);
+  if (point_word)
+    fprintf (asm_out_file, ",%d", bitpos + bitsize - 1);
   return 1;
 }
 

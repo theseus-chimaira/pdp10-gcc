@@ -2157,7 +2157,19 @@ do {								\
 #define ASM_OUTPUT_DEF(FILE, LABEL, VALUE)
 */
 
-/* This works for GAS.  */
+/* DAS fixed aliases are distinct from source-ordered .set assignments. */
+#define ASM_OUTPUT_DEF(FILE, LABEL, VALUE) \
+  do { fputs ("\t.equ\t", (FILE)); \
+       assemble_name ((FILE), (LABEL)); \
+       fputc (',', (FILE)); \
+       assemble_name ((FILE), (VALUE)); \
+       fputc ('\n', (FILE)); } while (0)
+
+#define ASM_WEAKEN_LABEL(FILE, NAME) \
+  do { fputs ("\t.weak\t", (FILE)); \
+       assemble_name ((FILE), (NAME)); \
+       fputc ('\n', (FILE)); } while (0)
+
 #define SET_ASM_OP "\t.set\t"
 
 /*
