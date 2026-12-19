@@ -21405,7 +21405,7 @@ pdp10_print_number (stream, x, div, bits, zero)
   mask = ~(unsigned HOST_WIDE_INT) 0 << bits;
   value = (unsigned HOST_WIDE_INT) x;
   if ((value & mask) != 0 && (value & mask) != mask)
-    fprintf (stream, "pdp10.c:%d:TOOBIG:", __LINE__);
+    error ("PDP-10 operand does not fit in %d bits", bits);
 
   x = (HOST_WIDE_INT) (value & ~mask);
 

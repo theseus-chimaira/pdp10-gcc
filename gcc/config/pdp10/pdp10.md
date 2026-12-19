@@ -7078,7 +7078,8 @@
      }
    else if (GET_CODE (operands[0]) == CONST
 	    && GET_CODE (XEXP (operands[0], 0)) == PLUS
-	    && GET_CODE (XEXP (XEXP (operands[0], 0), 0)) == SYMBOL_REF
+	    && (GET_CODE (XEXP (XEXP (operands[0], 0), 0)) == SYMBOL_REF
+	        || GET_CODE (XEXP (XEXP (operands[0], 0), 0)) == LABEL_REF)
 	    && GET_CODE (XEXP (XEXP (operands[0], 0), 1)) == CONST_INT)
      {
        HOST_WIDE_INT offset = INTVAL (XEXP (XEXP (operands[0], 0), 1));
