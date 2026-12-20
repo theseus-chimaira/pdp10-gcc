@@ -66,6 +66,7 @@ extern int	pdp10_halfword_constant PARAMS ((rtx, int));
 int		pdp10_qi_mem_expr_bitpos PARAMS ((rtx mem, int *bitposp));
 
 extern rtx pdp10_reuse_pointer PARAMS ((rtx *, int));
+extern int pdp10_reuse_adjusted_native9 PARAMS ((rtx));
 
 /* Run-time Target Specification.  */
 extern void	pdp10_override_options PARAMS ((void));
@@ -193,6 +194,8 @@ extern const char *
 		pdp10_output_movhi PARAMS ((rtx *operands, int sign_extend));
 extern int	pdp10_signed_qi_word_load_p PARAMS ((rtx mem));
 extern int	pdp10_loadhi_length PARAMS ((rtx mem));
+extern const char *pdp10_output_constant_hi_store PARAMS ((rtx *));
+extern int pdp10_constant_storehi_length PARAMS ((rtx, rtx));
 extern int	pdp10_signed_storehi_length PARAMS ((rtx mem, int store,
 						 int low_alignment));
 extern const char *

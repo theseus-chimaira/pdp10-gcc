@@ -1558,6 +1558,15 @@ do {								\
    && !rtx_equal_p (SET_DEST (SET), XEXP (SET_SRC (SET), 0)) \
    ? COSTS_N_INSNS (1) : 0)
 
+/* Native 71-bit signed doubleword division has no direct instruction
+   expander.  Price its typical call site as the six argument/result
+   copies and PUSHJ used by the wide division timing model.  Do not
+   charge the shared libgcc text repeatedly at each call site; its
+   first-reference resident cost is measured after linking.  */
+#define PDP10_SIGNED_DIV_SIZE_COST(MODE) \
+  (TARGET_71BIT && (MODE) == DImode \
+   ? COSTS_N_INSNS (7) : COSTS_N_INSNS (3) / 2)
+
 /* Like CONST_COSTS but applies to nonconstant RTL expressions.  This
    can be used, for example, to indicate how costly a multiply
    instruction is.  In writing this macro, you can use the construct
@@ -1674,9 +1683,8 @@ do {								\
     { int price = pdp10_speed_cost ((X), (OUTER_CODE));       \
       if (price >= 0) return price; }                          \
     if (optimize_size)							     \
-      /* Shift instructions are preferred, so divisions are slightly	     \
-	 more costly than one instruction.  */				     \
-      return COSTS_N_INSNS (3) / 2;					     \
+      /* Distinguish the native pair helper from a word divide.  */	     \
+      return PDP10_SIGNED_DIV_SIZE_COST (GET_MODE (X));			     \
     else								     \
       return COSTS_N_INSNS (20);					     \
   case NE:								     \

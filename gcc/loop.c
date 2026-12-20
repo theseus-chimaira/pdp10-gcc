@@ -5889,6 +5889,36 @@ loop_givs_rescan (loop, bl, reg_map)
 }
 
 
+/* A unit-scale constant bias can be recomputed by a copy and one
+   word add.  It does not warrant a separate carried recurrence
+   if its only gain is at most one copy and the class already
+   exhausts the call-preserved accumulator set. */
+static int
+pdp10_unit_bias_giv (struct induction *v)
+{
+  return v->giv_type == DEST_REG && v->mode == SImode
+    && v->mult_val == const1_rtx && GET_CODE (v->add_val) == CONST_INT
+    && INTVAL (v->add_val) != 0
+    && INTVAL (v->add_val) >= -0777777
+    && INTVAL (v->add_val) <= 0777777
+    && !v->combined_with && !v->same && !v->ext_dependent
+    && !REG_USERVAR_P (v->dest_reg) && !REG_POINTER (v->dest_reg);
+}
+
+static int
+pdp10_unit_bias_pressure (struct iv_class *bl)
+{
+  struct induction *v;
+  int i, preserved = 0, count = 1; /* The retained basic IV. */
+  for (i = 0; i < FIRST_PSEUDO_REGISTER; ++i)
+    if (!fixed_regs[i] && !call_used_regs[i] && !global_regs[i])
+      ++preserved;
+  for (v = bl->giv; v; v = v->next_iv)
+    if (pdp10_unit_bias_giv (v))
+      ++count;
+  return count > preserved;
+}
+
 static int
 loop_giv_reduce_benefit (loop, bl, v, test_reg)
      struct loop *loop ATTRIBUTE_UNUSED;
@@ -6061,6 +6091,19 @@ loop_giv_reduce_benefit (loop, bl, v, test_reg)
               break;
           }
     }
+
+  /* A call forces every independent carried value to a preserved
+     accumulator or memory.  Once this class alone exceeds the
+     preserved set, charge one copy (a lower bound on a reload)
+     for a cheap unit-bias recurrence.  Leave high-benefit GIVs,
+     eliminable BIVs and call-free loops to the existing policy. */
+  if (pdp10_pdp6_speed_active () && optimize >= 2
+      && LOOP_INFO (loop)->has_call && !bl->eliminable && !bl->reversed
+      && bl->biv_count == 1
+      && (bl->biv->add_val == const1_rtx || bl->biv->add_val == constm1_rtx)
+      && pdp10_unit_bias_giv (v) && benefit <= copy_cost
+      && pdp10_unit_bias_pressure (bl))
+    benefit = 0;
 
   return benefit;
 }

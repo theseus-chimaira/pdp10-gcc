@@ -520,6 +520,7 @@
    (UNSPEC_FRAME_NATIVE9 31)
    (UNSPEC_SYMBOLIC_NATIVE9_DESTRUCTIVE 32)
    (UNSPEC_FRAME_NATIVE9_DEAD 33)
+   (UNSPEC_CONSTANT_HI_STORE 34)
    (UNSPEC_NATIVE_BYTE 25)]) ; Known architectural byte access.
 
 (define_constants
@@ -1891,6 +1892,16 @@
   "*return pdp10_output_movhi (operands, 0);"
   [(set (attr "length")
         (symbol_ref "pdp10_signed_storehi_length (operands[0], 1, 0)"))])
+
+(define_insn "constant_hi_store"
+  [(set (match_operand:HI 0 "memory_operand" "=m")
+        (unspec:HI [(match_operand:HI 1 "register_operand" "r")
+                    (match_operand:SI 2 "const_int_operand" "i")]
+                   UNSPEC_CONSTANT_HI_STORE))]
+  "TARGET_166 && !TARGET_EXTENDED && optimize"
+  "*return pdp10_output_constant_hi_store (operands);"
+  [(set (attr "length")
+        (symbol_ref "pdp10_constant_storehi_length (operands[0], operands[2])"))])
 
 (define_insn "*zstorehi"
   [(set (match_operand:SI 0 "memory_operand" "=m")
@@ -4790,9 +4801,8 @@
   [(set (match_operand:DI 0 "register_operand" "")
 	(div:DI (match_operand:DI 1 "register_operand" "")
 		(match_operand:DI 2 "general_operand" "")))]
-  ""
-  "if (!TARGET_71BIT)
-     {
+  "!TARGET_71BIT"
+  "{
        HOST_WIDE_INT divisor = 0;
        int have_divisor = 0;
        int shift = 0;
@@ -4829,8 +4839,8 @@
 	   emit_insn (gen_ashrdi3 (operands[0], operands[0], GEN_INT (shift)));
 	   DONE;
 	 }
-     }
-   FAIL;")
+     FAIL;
+   }")
 
 (define_insn "divdi3_pow2_bias"
   [(set (match_operand:DI 0 "register_operand" "=r")
@@ -9576,15 +9586,26 @@
 ;; The signed DIV pair followed by Euclidean remainder normalization.
 ;; Positive divisors greater than one: even MIN is handled by DIV.
 ;; Keep the two independent SI results in the architectural pair.
+;; Like pdp10_sdivmodsi4_const, consume the original SI dividend:
+;; the result pair is fully defined, not a partially initialized input.
 (define_insn "pdp10_floor_divmod"
-  [(set (subreg:SI (match_operand:DI 0 "register_operand" "=&r") 0)
-        (unspec:SI [(match_operand:SI 1 "register_operand" "0")
+  [(set (subreg:SI (match_operand:DI 0 "register_operand" "=r") 0)
+        (unspec:SI [(match_operand:SI 1 "register_operand" "r")
                     (match_operand:SI 2 "const_int_operand" "I")]
                    UNSPEC_FLOOR_QUOTIENT))
    (set (subreg:SI (match_dup 0) 4)
         (unspec:SI [(match_dup 1) (match_dup 2)]
                    UNSPEC_FLOOR_REMAINDER))]
   "TARGET_166 && INTVAL (operands[2]) > 1"
-  "move %Z0,%0\;ash %0,-43\;divi %0,%2\;jumpge %Z0,.+3\;subi %0,1\;addi %Z0,%2"
-  [(set_attr "length" "6")])
+  {
+    int pair = true_regnum (operands[0]);
+    int input = true_regnum (operands[1]);
+    if (pair != input)
+      output_asm_insn ("move %0,%1", operands);
+    if (input != pair + 1)
+      output_asm_insn ("move %Z0,%0", operands);
+    return "ash %0,-43\;divi %0,%2\;jumpge %Z0,.+3\;subi %0,1\;addi %Z0,%2";
+  }
+  [(set (attr "length")
+        (symbol_ref "reload_completed && (true_regnum (operands[0]) == true_regnum (operands[1]) || true_regnum (operands[0]) + 1 == true_regnum (operands[1])) ? 6 : 7"))])
 

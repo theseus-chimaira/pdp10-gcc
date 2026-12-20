@@ -81,7 +81,7 @@ static void pdp10_normalize_asm_operands PARAMS ((tree));
 static void pdp10_normalize_asm_clobbers PARAMS ((tree));
 static int pdp10_preserve_component_address_p PARAMS ((tree));
 static int pdp10_preserve_array_ref_address_p PARAMS ((tree));
-static int pdp10_component_address_parts PARAMS ((tree, tree *, tree *));
+static int pdp10_component_address_parts PARAMS ((tree, tree *, tree *, int));
 #endif
 static void output_init_element		PARAMS ((tree, tree, tree, int));
 static void output_pending_init_elements PARAMS ((int));
@@ -2834,8 +2834,10 @@ pointer_diff (op0, op1)
   {
     tree pbase0, pbase1, poff0, poff1;
 
-    if (pdp10_component_address_parts (op0, &pbase0, &poff0)
-	&& pdp10_component_address_parts (op1, &pbase1, &poff1)
+    if (((pdp10_component_address_parts (op0, &pbase0, &poff0, 0)
+	  && pdp10_component_address_parts (op1, &pbase1, &poff1, 0))
+	 || (pdp10_component_address_parts (op0, &pbase0, &poff0, 1)
+	     && pdp10_component_address_parts (op1, &pbase1, &poff1, 1)))
 	&& operand_equal_p (pbase0, pbase1, 0))
       {
 	op0 = poff0;
@@ -2935,26 +2937,59 @@ pdp10_preserve_component_address_p (arg)
    PDP-10 address-of-component preservation hook deliberately keeps these
    as COMPONENT_REF addresses for byte-pointer correctness, but pointer
    subtraction in static initializers must still reduce same-base component
-   differences to integer constants before varasm sees them.  */
+   differences to integer constants before varasm sees them.
+
+   If WHOLE_OBJECT is nonzero, also accept the address of a declared
+   record or union as offset zero.  This additional case is limited to
+   native byte coordinates and components with exact storage-unit offsets.  */
 static int
-pdp10_component_address_parts (expr, basep, offsetp)
+pdp10_component_address_parts (expr, basep, offsetp, whole_object)
      tree expr;
      tree *basep;
      tree *offsetp;
+     int whole_object;
 {
   tree field;
   tree index;
 
+  /* For a whole-object cancellation, require a native nine-bit byte
+     address throughout the final subtraction.  Only conversions that
+     retain the original coordinate may be stripped. */
+  if (whole_object
+      && (!POINTER_TYPE_P (TREE_TYPE (expr))
+          || pdp10_bytesize (TREE_TYPE (TREE_TYPE (expr))) != BITS_PER_UNIT))
+    return 0;
+
   while (TREE_CODE (expr) == NOP_EXPR
 	 || TREE_CODE (expr) == CONVERT_EXPR
 	 || TREE_CODE (expr) == NON_LVALUE_EXPR)
-    expr = TREE_OPERAND (expr, 0);
+    {
+      tree inner = TREE_OPERAND (expr, 0);
+      if (whole_object
+          && (!POINTER_TYPE_P (TREE_TYPE (inner))
+              || !POINTER_TYPE_P (TREE_TYPE (expr))
+              || !pdp10_offset_cast_preserves_units (TREE_TYPE (inner),
+                                                     TREE_TYPE (expr))))
+        return 0;
+      expr = inner;
+    }
 
   if (TREE_CODE (expr) == ADDR_EXPR)
     expr = TREE_OPERAND (expr, 0);
+  else if (whole_object)
+    return 0;
 
   while (TREE_CODE (expr) == NON_LVALUE_EXPR)
     expr = TREE_OPERAND (expr, 0);
+
+  if (whole_object && TREE_CODE (expr) == VAR_DECL
+      && (TREE_CODE (TREE_TYPE (expr)) == RECORD_TYPE
+          || TREE_CODE (TREE_TYPE (expr)) == UNION_TYPE))
+    {
+      *basep = expr;
+      *offsetp = size_zero_node;
+      return 1;
+    }
 
   /* Some array-to-pointer conversions are represented as &array[0].  */
   if (TREE_CODE (expr) == ARRAY_REF)
@@ -2979,6 +3014,14 @@ pdp10_component_address_parts (expr, basep, offsetp)
 
   field = TREE_OPERAND (expr, 1);
   if (DECL_C_BIT_FIELD (field))
+    return 0;
+
+  if (whole_object
+      && (TREE_CODE (TREE_OPERAND (expr, 0)) != VAR_DECL
+          || pdp10_bytesize (TREE_TYPE (field)) != BITS_PER_UNIT
+          || !host_integerp (DECL_FIELD_OFFSET (field), 1)
+          || !host_integerp (DECL_FIELD_BIT_OFFSET (field), 1)
+          || tree_low_cst (DECL_FIELD_BIT_OFFSET (field), 1) % BITS_PER_UNIT))
     return 0;
 
   *basep = TREE_OPERAND (expr, 0);

@@ -1280,6 +1280,66 @@ pdp10_matching_selector (rtx insn, rtx source, rtx expr)
           && rtx_equal_p (XVECEXP (expr, 0, 2), XVECEXP (other, 0, 2)));
 }
 
+/* Shared with the size PRE profitability bound below. */
+#define PDP10_NATIVE9_PRE_MIN_DELETIONS 8
+
+/* Expose a substantial repeated destructive-selector chain as pure
+   expressions to GCSE.  A private index clobber conceals equality
+   from PRE, although the original index, symbol and table suffice
+   to reconstruct the pointer.  A long chain can pay for a saved
+   accumulator, as in the size PRE profitability rule.  Keep the
+   destructive form for isolated and short chains.  This changes
+   representation only; GCSE still proves every actual reuse. */
+static void
+pdp10_expose_repeated_native9 (rtx first)
+{
+  rtx p, q, end, source, copy, set, expr, oldcopy;
+  basic_block bb;
+  int count, calls, last_calls, budget;
+  if (!pdp10_pdp6_speed_active () || optimize < 2)
+    return;
+  for (p = first; p; p = NEXT_INSN (p))
+    {
+      if (GET_CODE (p) != INSN || REG_NOTES (p)
+          || !(bb = BLOCK_FOR_INSN (p))
+          || !(source = pdp10_native9_copy_source (p, bb->head, &copy)))
+        continue;
+      set = single_set (p);
+      expr = SET_SRC (set);
+      count = 1; calls = last_calls = 0; budget = 1024;
+      for (q = NEXT_INSN (p); q && budget-- > 0; q = NEXT_INSN (q))
+        {
+          if (INSN_P (q) && reg_set_p (source, q))
+            break;
+          if (GET_CODE (q) == CALL_INSN) ++calls;
+          /* Multiple selectors within one call-free region can be
+             locally eliminated already.  Count only new regions,
+             so a short call chain cannot inflate the saving. */
+          if (calls != last_calls && pdp10_matching_selector (q, source, expr))
+            {
+              ++count;
+              last_calls = calls;
+            }
+        }
+      if (count <= PDP10_NATIVE9_PRE_MIN_DELETIONS
+          || last_calls > 2 * (count - 1) - 3)
+        continue;
+      end = q;
+      for (q = p; q != end; q = NEXT_INSN (q))
+        {
+          if (!pdp10_matching_selector (q, source, expr)) continue;
+          set = single_set (q);
+          oldcopy = SET_SRC (set);
+          if (validate_change (q, &PATTERN (q),
+                  gen_pdp10_symbolic_native9_scratch (SET_DEST (set), source,
+                      XVECEXP (oldcopy, 0, 1), XVECEXP (oldcopy, 0, 2)), 0)
+              && gcse_file)
+            fprintf (gcse_file, "Expose repeated native9 selector at %d\n",
+                     INSN_UID (q));
+        }
+    }
+}
+
 /* Find a third identical selector in the same call-free region.  Use
    the same bounded all-path availability proof as for the second use. */
 static rtx
@@ -1845,9 +1905,19 @@ gcse_main (f, file)
   max_gcse_regno = max_reg_num ();
   pdp10_reuse_affine (f, 0);
   pdp10_reuse_affine (f, 1);
+  pdp10_expose_repeated_native9 (f);
   pdp10_reuse_local_selector (f);
   pdp10_reuse_native9_pointer ();
   pdp10_reuse_read_selector ();
+  if (TARGET_166 && !TARGET_EXTENDED && optimize >= 2)
+    {
+      rtx p;
+      for (p = f; p; p = NEXT_INSN (p))
+        if (pdp10_reuse_adjusted_native9 (p) && gcse_file)
+          fprintf (gcse_file, "Reuse adjusted native9 pointer at %d\n",
+                   INSN_UID (p));
+    }
+
 
   /* See what modes support reg/reg copy operations.  */
   if (! can_copy_init_p)
@@ -6278,6 +6348,7 @@ pre_size_profitable (struct expr *expr, const int *first_call,
   struct occr *o, *a, *d;
   int i, head = 0, tail = 0, deletes = 0, calls = 0, span = 0, joined = 0;
   int index = expr->bitmap_index;
+  int call_limit = 1;
 
   /* A fresh reaching pseudo needs a copy and may raise pressure.
      Prefer repeated elimination.  For a single deletion, require a
@@ -6289,6 +6360,20 @@ pre_size_profitable (struct expr *expr, const int *first_call,
   if (!deletes)
     return 0;
 
+  /* A complete native9 selector costs at least five instruction
+     words.  Even allowing a replacement MOVE, two spill/reload
+     words per crossed call and two words to preserve an accumulator,
+     repeated elimination can pay for carrying the single pointer.
+     Require a substantial chain (at least eight deleted selectors)
+     and a four-word safety margin: smaller chains can add a saved
+     accumulator even when their text is smaller.
+     Keep the old one-call pressure limit for all other expressions.
+     The existing PRE availability test still establishes legality. */
+  if (deletes >= PDP10_NATIVE9_PRE_MIN_DELETIONS
+      && GET_CODE (expr->expr) == UNSPEC
+      && XINT (expr->expr, 1) == UNSPEC_SYMBOLIC_NATIVE9_SCRATCH)
+    call_limit = 2 * deletes - 3;
+
   sbitmap_zero (visited);
   for (o = expr->antic_occr; o; o = o->next)
     {
@@ -6297,7 +6382,7 @@ pre_size_profitable (struct expr *expr, const int *first_call,
         continue;
       calls += pre_size_calls (first_call[i],
                       MIN (last_call[i], INSN_CUID (o->insn) - 1));
-      if (calls > 1)
+      if (calls > call_limit)
         return 0;
       if (deletes == 1)
         {
@@ -6332,7 +6417,7 @@ pre_size_profitable (struct expr *expr, const int *first_call,
               if (last_call[i] > INSN_CUID (a->insn))
                 calls += pre_size_calls (MAX (first_call[i],
                                   INSN_CUID (a->insn) + 1), last_call[i]);
-              if (calls > 1)
+              if (calls > call_limit)
                 return 0;
               if (deletes == 1)
                 {
@@ -6347,7 +6432,7 @@ pre_size_profitable (struct expr *expr, const int *first_call,
         continue;
 
       calls += pre_size_calls (first_call[i], last_call[i]);
-      if (calls > 1)
+      if (calls > call_limit)
         return 0;
       if (deletes == 1)
         {

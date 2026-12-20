@@ -8189,7 +8189,14 @@ nonzero_bits (x, mode)
 	    alignment = MIN (PUSH_ROUNDING (1), alignment);
 #endif
 
-	  nonzero &= ~(alignment - 1);
+#ifdef __PDP10_H__
+          /* SP, FP and AP are word addresses even though GCC's
+             alignment metadata and PUSH_ROUNDING use 9-bit units.
+             One aligned word does not imply any zero address bits.  */
+          alignment /= UNITS_PER_WORD;
+#endif
+          if (alignment > 1)
+            nonzero &= ~(alignment - 1);
 	}
 
       /* If X is a register whose nonzero bits value is current, use it.
