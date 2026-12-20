@@ -7118,18 +7118,83 @@ c_expand_deferred_function (fndecl)
    generation of RTL.  */
 
 #ifdef __PDP10_H__
-/* Prove that a local cursor cannot hold a legacy register-phase value.
-   A direct start/end and va_arg are the only allowed references.  Any
-   copy, assignment, escaped address or unknown use falls back to the
-   general target lowering.  This is deliberately a whole-tree proof,
-   not a dependence on statement order or the enclosing function type.
-   Run after inlining so newly introduced uses are included. */
+/* Prove that local cursors cannot hold a legacy register-phase value.
+   A direct start/end, va_arg and a copy between proved local cursors
+   are the only allowed references.  Examine the entire connected copy
+   group: a legacy start, assignment, escaped address or unknown use
+   anywhere in the group invalidates the proof.  This is deliberately
+   independent of statement order.  Run after inlining so newly
+   introduced uses are included. */
 struct pdp10_va_proof
 {
   tree decl;
+  tree members;
+  tree *next_member;
   int legacy_stack_only;
   int starts;
 };
+
+static int
+pdp10_va_private_decl_p (decl, fndecl)
+     tree decl, fndecl;
+{
+  return decl && TREE_CODE (decl) == VAR_DECL
+    && DECL_CONTEXT (decl) == fndecl
+    && !TREE_STATIC (decl) && !DECL_EXTERNAL (decl)
+    && !TREE_THIS_VOLATILE (decl) && !DECL_NONLOCAL (decl)
+    && TYPE_MAIN_VARIANT (TREE_TYPE (decl))
+       == TYPE_MAIN_VARIANT (va_list_type_node);
+}
+
+/* Strip only type-preserving wrappers.  A PDP-10 pointer conversion
+   can change its encoded value even when its RTL mode is unchanged. */
+static tree
+pdp10_va_copy_decl (arg, ref_p)
+     tree arg;
+     int ref_p;
+{
+  while (TREE_CODE (arg) == NOP_EXPR
+         || TREE_CODE (arg) == CONVERT_EXPR
+         || TREE_CODE (arg) == NON_LVALUE_EXPR)
+    {
+      tree inner = TREE_OPERAND (arg, 0);
+      tree outer_type = TREE_TYPE (arg), inner_type = TREE_TYPE (inner);
+      if (inner == error_mark_node)
+        return NULL_TREE;
+      if (TYPE_MAIN_VARIANT (outer_type) != TYPE_MAIN_VARIANT (inner_type)
+          && !(ref_p && POINTER_TYPE_P (outer_type)
+               && POINTER_TYPE_P (inner_type)
+               && TYPE_MAIN_VARIANT (TREE_TYPE (outer_type))
+                  == TYPE_MAIN_VARIANT (va_list_type_node)
+               && TYPE_MAIN_VARIANT (TREE_TYPE (inner_type))
+                  == TYPE_MAIN_VARIANT (va_list_type_node)))
+        return NULL_TREE;
+      arg = inner;
+    }
+  if (ref_p)
+    {
+      if (TREE_CODE (arg) != ADDR_EXPR)
+        return NULL_TREE;
+      arg = TREE_OPERAND (arg, 0);
+    }
+  return arg;
+}
+
+/* Append a newly discovered member.  The list is also the work queue;
+   a cycle or repeated copy does not require another tree scan. */
+static void
+pdp10_va_add_member (proof, decl)
+     struct pdp10_va_proof *proof;
+     tree decl;
+{
+  tree member;
+  for (member = proof->members; member; member = TREE_CHAIN (member))
+    if (TREE_VALUE (member) == decl)
+      return;
+  member = tree_cons (NULL_TREE, decl, NULL_TREE);
+  *proof->next_member = member;
+  proof->next_member = &TREE_CHAIN (member);
+}
 
 static tree
 pdp10_va_proof_use (tp, walk_subtrees, data)
@@ -7178,6 +7243,23 @@ pdp10_va_proof_use (tp, walk_subtrees, data)
       if (fn && args && DECL_BUILT_IN_CLASS (fn) == BUILT_IN_NORMAL)
         {
           enum built_in_function code = DECL_FUNCTION_CODE (fn);
+          if (code == BUILT_IN_VA_COPY && TREE_CHAIN (args)
+              && !TREE_CHAIN (TREE_CHAIN (args)))
+            {
+              tree dst = pdp10_va_copy_decl (TREE_VALUE (args), 1);
+              tree src = pdp10_va_copy_decl
+                (TREE_VALUE (TREE_CHAIN (args)), 0);
+              if (dst == proof->decl || src == proof->decl)
+                {
+                  if (!pdp10_va_private_decl_p (dst, current_function_decl)
+                      || !pdp10_va_private_decl_p (src, current_function_decl))
+                    return t;
+                  pdp10_va_add_member (proof, dst);
+                  pdp10_va_add_member (proof, src);
+                  *walk_subtrees = 0;
+                  return NULL_TREE;
+                }
+            }
           if (code == BUILT_IN_STDARG_START || code == BUILT_IN_VA_END
               || (code == BUILT_IN_VARARGS_START && proof->legacy_stack_only))
             {
@@ -7231,7 +7313,7 @@ pdp10_va_classify_use (tp, walk_subtrees, data)
      void *data;
 {
   tree t = *tp;
-  tree decl;
+  tree decl, member;
   struct pdp10_va_proof proof;
 
   if (DECL_P (t))
@@ -7240,25 +7322,36 @@ pdp10_va_classify_use (tp, walk_subtrees, data)
     return NULL_TREE;
 
   decl = TREE_OPERAND (t, 0);
-  if (TREE_CODE (decl) != VAR_DECL
-      || DECL_CONTEXT (decl) != (tree) data
-      || TREE_STATIC (decl) || DECL_EXTERNAL (decl)
-      || TREE_THIS_VOLATILE (decl) || DECL_NONLOCAL (decl)
-      || C_PDP10_VA_SCANNED (decl)
-      || TYPE_MAIN_VARIANT (TREE_TYPE (decl))
-         != TYPE_MAIN_VARIANT (va_list_type_node))
+  if (!pdp10_va_private_decl_p (decl, (tree) data)
+      || C_PDP10_VA_SCANNED (decl))
     return NULL_TREE;
 
   C_PDP10_VA_SCANNED (decl) = 1;
-  proof.decl = decl;
+  proof.members = NULL_TREE;
+  proof.next_member = &proof.members;
   proof.legacy_stack_only = current_function_varargs
     && current_function_args_info >= pdp10_regparm;
   proof.starts = 0;
+  pdp10_va_add_member (&proof, decl);
 
-  if (!walk_tree_without_duplicates (&DECL_SAVED_TREE ((tree) data),
-                                     pdp10_va_proof_use, &proof)
-      && proof.starts)
-    C_PDP10_VA_STACK_ONLY (decl) = 1;
+  for (member = proof.members; member; member = TREE_CHAIN (member))
+    {
+      proof.decl = TREE_VALUE (member);
+      if (walk_tree_without_duplicates (&DECL_SAVED_TREE ((tree) data),
+                                       pdp10_va_proof_use, &proof))
+        return NULL_TREE;
+    }
+
+  /* Every defined cursor value originates from an accepted start or
+     a copy of another group member.  Using an uninitialized va_list
+     is not a valid input.  Never mark only a subset of the group. */
+  if (proof.starts)
+    for (member = proof.members; member; member = TREE_CHAIN (member))
+      {
+        tree cursor = TREE_VALUE (member);
+        C_PDP10_VA_SCANNED (cursor) = 1;
+        C_PDP10_VA_STACK_ONLY (cursor) = 1;
+      }
   return NULL_TREE;
 }
 
