@@ -10959,6 +10959,17 @@ pdp10_expand_stack_va_arg (valist, type)
   return addr;
 }
 
+/* Decode the stack position of a tagged legacy cursor.  BASE is
+   its address field, also needed by the register-argument path. */
+static rtx
+pdp10_va_tagged_stack (old, base)
+     rtx old, base;
+{
+  rtx distance = pdp10_va_binop (LSHIFTRT, old, GEN_INT (30));
+  distance = pdp10_va_binop (AND, distance, GEN_INT (7));
+  return pdp10_va_binop (MINUS, base, distance);
+}
+
 /* Expand a va_arg without changing the externally visible argument
    convention.  The stack path is shared by ANSI lists and exhausted
    legacy lists.  Within the saved register window only an argument
@@ -10975,7 +10986,7 @@ pdp10_expand_builtin_va_arg (valist, type)
   HOST_WIDE_INT nwords = rounded_size / UNITS_PER_WORD;
   tree type_size = TYPE_SIZE_UNIT (TYPE_MAIN_VARIANT (type));
   enum machine_mode mode = TYPE_MODE (type);
-  rtx old, words, base, remain, distance, stack, regaddr, next, addr;
+  rtx old, words, base, remain, stack, regaddr, next, addr;
   rtx stack_path = gen_label_rtx ();
   rtx end = gen_label_rtx ();
   rtx exhausted = gen_label_rtx ();
@@ -11009,6 +11020,26 @@ pdp10_expand_builtin_va_arg (valist, type)
   stack_only = size < 0 || mode == BLKmode
     || MUST_PASS_IN_STACK (mode, type);
 
+  /* A fixed stack argument at least as large as the register
+     window always exhausts that window.  Its next cursor is an
+     untagged stack address regardless of the initial cursor phase.
+     Normalize the position first and share the argument subtraction
+     rather than computing the remaining register count and testing
+     a condition which cannot be false. */
+  if (stack_only && size >= 0 && nwords >= PDP10_DEFAULT_REGPARM)
+    {
+      rtx cursor = gen_reg_rtx (Pmode);
+      emit_move_insn (cursor, old);
+      emit_cmp_and_jump_insns (old, const0_rtx, GE, NULL_RTX, SImode, 0,
+                               stack_path);
+      base = pdp10_va_binop (AND, old, GEN_INT (ADDRESS_MASK));
+      emit_move_insn (cursor, pdp10_va_tagged_stack (old, base));
+      emit_label (stack_path);
+      addr = pdp10_va_binop (MINUS, cursor, words);
+      pdp10_va_assign (valist, addr);
+      return addr;
+    }
+
   emit_cmp_and_jump_insns (old, const0_rtx, GE, NULL_RTX, SImode, 0,
                            stack_path);
 
@@ -11016,9 +11047,7 @@ pdp10_expand_builtin_va_arg (valist, type)
   remain = pdp10_va_binop (LSHIFTRT, old, GEN_INT (33));
   remain = pdp10_va_binop (AND, remain, GEN_INT (3));
   remain = pdp10_va_binop (PLUS, remain, const1_rtx);
-  distance = pdp10_va_binop (LSHIFTRT, old, GEN_INT (30));
-  distance = pdp10_va_binop (AND, distance, GEN_INT (7));
-  stack = pdp10_va_binop (MINUS, base, distance);
+  stack = pdp10_va_tagged_stack (old, base);
 
   if (stack_only)
     {
