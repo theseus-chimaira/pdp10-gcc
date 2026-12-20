@@ -7529,8 +7529,10 @@ cse_end_of_basic_block (insn, data, follow_jumps, after_loop, skip_blocks)
 
 #ifdef TARGET_CSE_TYPED_RESIDUAL_P
 /* Supply a constant to the existing CSE typed-residual fold when the
-   unique definition dominates the note.  Run with the initial CFG
-   intact, before CSE changes it.  Do not enable global CSE at -O1.
+   unique value-changing definition dominates the note.  Run with the
+   initial CFG intact, before CSE changes it.  A literal register
+   self-assignment does not change that definition; the higher-level
+   sibling-call pass can leave such moves until the first CSE.
    Cache only the queried definitions; no quadratic block bitmap.  */
 void
 cse_fold_invariant_typed_residuals (rtx first, int nregs)
@@ -7540,7 +7542,7 @@ cse_fold_invariant_typed_residuals (rtx first, int nregs)
   unsigned char *checked = NULL;
   int *idom = NULL;
   int i;
-  if (optimize != 1 || !basic_block_for_insn || n_basic_blocks <= 1
+  if (!optimize || !basic_block_for_insn || n_basic_blocks <= 1
       || current_function_calls_setjmp || current_function_has_nonlocal_label
       || current_function_has_nonlocal_goto)
     return;
@@ -7557,7 +7559,7 @@ cse_fold_invariant_typed_residuals (rtx first, int nregs)
       reg = XVECEXP (expr, 0, 0);
       if (!REG_P (reg) || GET_MODE (reg) != Pmode
           || (r = REGNO (reg)) < FIRST_PSEUDO_REGISTER || r >= (unsigned)nregs
-          || REG_N_SETS (r) != 1)
+          || REG_N_SETS (r) == 0)
         continue;
       if (!defs)
         {
@@ -7572,6 +7574,12 @@ cse_fold_invariant_typed_residuals (rtx first, int nregs)
           for (p = first; p; p = NEXT_INSN (p))
             if (INSN_P (p) && reg_set_p (reg, p))
               {
+                if (GET_CODE (p) == INSN
+                    && GET_CODE (PATTERN (p)) == SET
+                    && rtx_equal_p (SET_DEST (PATTERN (p)), reg)
+                    && rtx_equal_p (SET_SRC (PATTERN (p)), reg)
+                    && !FIND_REG_INC_NOTE (p, reg))
+                  continue;
                 if (defs[r] || GET_CODE (PATTERN (p)) != SET
                     || !rtx_equal_p (SET_DEST (PATTERN (p)), reg)
                     || !CONSTANT_P (SET_SRC (PATTERN (p)))
