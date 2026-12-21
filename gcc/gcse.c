@@ -6463,7 +6463,7 @@ pre_size_profitable (struct expr *expr, const int *first_call,
    those consumers can reuse a saved pointer without an argument copy.
    Follow only a local chain of copies and immediate pointer masks.  */
 static int
-pdp10_pre_frame_argument (rtx insn)
+pdp10_pre_local_argument (rtx insn, int offset)
 {
   basic_block bb = BLOCK_FOR_INSN (insn);
   rtx p, set, reg, src, dest;
@@ -6485,7 +6485,8 @@ pdp10_pre_frame_argument (rtx insn)
       dest = SET_DEST (set);
       src = SET_SRC (set);
       if (!rtx_equal_p (src, reg)
-          && !((GET_CODE (src) == AND || GET_CODE (src) == IOR)
+          && !((GET_CODE (src) == AND || GET_CODE (src) == IOR
+               || (offset && GET_CODE (src) == PLUS))
                && rtx_equal_p (XEXP (src, 0), reg)
                && GET_CODE (XEXP (src, 1)) == CONST_INT))
         return 0;
@@ -6521,7 +6522,7 @@ pdp10_pre_call_cheap (struct expr *expr)
         if (use) return 0;
         use = o;
       }
-  if (!use || (frame && !pdp10_pre_frame_argument (use->insn))) return 0;
+  if (!use || (frame && !pdp10_pre_local_argument (use->insn, 0))) return 0;
   bb = BLOCK_FOR_INSN (use->insn);
   calls = pre_size_calls (INSN_CUID (bb->head),
                                INSN_CUID (use->insn) - 1);
@@ -6544,6 +6545,45 @@ pdp10_pre_call_cheap (struct expr *expr)
       calls += pre_size_calls (INSN_CUID (bb->head), INSN_CUID (bb->end));
     }
   return 0;
+}
+
+/* A repeated direct load into a call argument need not be hoisted
+   into a saved accumulator.  Require each redundant occurrence to
+   follow a single predecessor that supplies the value and calls with
+   it, so each local load substitutes for an argument copy.  Do not
+   change PRE insertion decisions.  */
+static int
+pdp10_pre_repeated_argument_load (struct expr *expr)
+{
+  rtx x = expr->expr;
+  struct occr *o, *a;
+  basic_block bb, pred;
+  int index = expr->bitmap_index, count = 0;
+
+  if (GET_CODE (x) != MEM || GET_MODE (x) != SImode
+      || MEM_VOLATILE_P (x) || GET_CODE (XEXP (x, 0)) != SYMBOL_REF)
+    return 0;
+  for (o = expr->antic_occr; o; o = o->next)
+    {
+      bb = BLOCK_FOR_INSN (o->insn);
+      if (!TEST_BIT (pre_delete_map[bb->index], index))
+        continue;
+      if (!pdp10_pre_local_argument (o->insn, 1)
+          || !bb->pred || bb->pred->pred_next
+          || (bb->pred->flags & EDGE_COMPLEX))
+        return 0;
+      pred = bb->pred->src;
+      if (pred == ENTRY_BLOCK_PTR || pred->index >= bb->index
+          || !TEST_BIT (comp[pred->index], index))
+        return 0;
+      for (a = expr->avail_occr; a; a = a->next)
+        if (BLOCK_FOR_INSN (a->insn) == pred)
+          break;
+      if (!a || !pdp10_pre_local_argument (a->insn, 1))
+        return 0;
+      ++count;
+    }
+  return count > 1;
 }
 
 /* A cheap expression with a single redundant occurrence at a CFG
@@ -6643,6 +6683,7 @@ pdp10_filter_call_loads (struct edge_list *edges)
     for (expr = expr_hash_table[i]; expr; expr = expr->next_same_hash)
       if (!TEST_BIT (inserted, expr->bitmap_index)
           && (pdp10_pre_call_cheap (expr)
+              || pdp10_pre_repeated_argument_load (expr)
               || pdp10_pre_cheap_join (expr, inserted)))
         SET_BIT (excluded, expr->bitmap_index);
   for (bb = 0; bb < n_basic_blocks; ++bb)
