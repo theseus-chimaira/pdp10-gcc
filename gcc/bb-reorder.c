@@ -308,6 +308,113 @@ pdp10_shared_terminal_checks (basic_block bb, basic_block join)
 #endif
 
 #ifdef TARGET_SIZE_TERMINAL_CHAIN
+/* Keep a contiguous terminal fan-in in its original order.  Each
+   interior block has exactly one incoming fallthrough; its optional
+   conditional jump targets the shared terminal block or its adjacent
+   return.  Moving that shared block ahead of the chain breaks the
+   existing fallthrough and needs a compensation jump.  The PDP-6
+   has no instruction cache benefit to offset the extra word.
+
+   This is independent of the meaning of the guards and does not
+   assume that diagnostics are never taken.  Calls may return within
+   the chain.  Restrict the rule to an isolated, non-loop region and
+   leave measured branch probabilities to the generic layout. */
+static int
+pdp10_contiguous_terminal_fanin (basic_block bb, basic_block join)
+{
+  basic_block cur, ret;
+  edge e, fall, taken, incoming;
+  int i, first = bb->index, guards = 0, last_fall = 0;
+
+  if (join == EXIT_BLOCK_PTR || join->index <= bb->index + 1
+      || RBI (join)->visited || bb->loop_depth || join->loop_depth
+      || !join->succ || join->succ->succ_next
+      || (join->succ->flags & EDGE_COMPLEX))
+    return 0;
+  ret = join;
+  if (!returnjump_p (join->end))
+    {
+      if (!(join->succ->flags & EDGE_FALLTHRU))
+        return 0;
+      ret = join->succ->dest;
+      if (ret == EXIT_BLOCK_PTR || ret->index != join->index + 1
+          || ret->loop_depth || RBI (ret)->visited
+          || !returnjump_p (ret->end) || !ret->succ
+          || ret->succ->succ_next || (ret->succ->flags & EDGE_COMPLEX))
+        return 0;
+    }
+  if (ret->succ->dest != EXIT_BLOCK_PTR)
+    return 0;
+
+  for (e = join->pred; e; e = e->pred_next)
+    {
+      if ((e->flags & EDGE_COMPLEX) || e->src == ENTRY_BLOCK_PTR
+          || e->src->index >= join->index)
+        return 0;
+      if (e->flags & EDGE_FALLTHRU)
+        {
+          if (e->src->index != join->index - 1 || last_fall)
+            return 0;
+          last_fall = 1;
+        }
+      else
+        ++guards;
+      if (e->src->index < first)
+        first = e->src->index;
+    }
+  if (!last_fall || guards < 2)
+    return 0;
+
+  /* The other exit must be part of the same isolated region. */
+  if (ret != join)
+    for (e = ret->pred; e; e = e->pred_next)
+      if ((e->flags & EDGE_COMPLEX) || e->src == ENTRY_BLOCK_PTR
+          || (e->src != join
+              && (e->src->index < first || e->src->index >= join->index
+                  || (e->flags & EDGE_FALLTHRU))))
+        return 0;
+
+  for (i = first; i < join->index; ++i)
+    {
+      cur = BASIC_BLOCK (i);
+      if (cur->loop_depth || (i > bb->index && RBI (cur)->visited))
+        return 0;
+      if (i != first)
+        {
+          incoming = cur->pred;
+          if (!incoming || incoming->pred_next
+              || incoming->src != BASIC_BLOCK (i - 1)
+              || !(incoming->flags & EDGE_FALLTHRU)
+              || (incoming->flags & EDGE_COMPLEX))
+            return 0;
+        }
+      fall = taken = NULL;
+      for (e = cur->succ; e; e = e->succ_next)
+        {
+          if (e->flags & EDGE_COMPLEX) return 0;
+          if (e->flags & EDGE_FALLTHRU)
+            {
+              if (fall) return 0;
+              fall = e;
+            }
+          else
+            {
+              if (taken) return 0;
+              taken = e;
+            }
+        }
+      if (!fall || fall->dest != BASIC_BLOCK (i + 1))
+        return 0;
+      if (taken
+          && (!any_condjump_p (cur->end) || !onlyjump_p (cur->end)
+              || (taken->dest != join && taken->dest != ret)))
+        return 0;
+      if (!taken && i != join->index - 1)
+        return 0;
+    }
+  return 1;
+}
+
 /* Preserve a forward check chain ending in a one-word Boolean result
    assignment.  The last condition can skip this assignment directly
    into the common return, avoiding a compensating branch.  Unlike the
@@ -831,6 +938,7 @@ make_reorder_chain_1 (bb, prev)
           && optimize >= 2 && !optimize_size && !flag_branch_probabilities
           && (pdp10_short_skip_chain (bb, e_taken->dest)
               || pdp10_shared_terminal_checks (bb, e_taken->dest)
+              || pdp10_contiguous_terminal_fanin (bb, e_taken->dest)
               || pdp10_terminal_result_chain (bb, e_taken->dest)
               || pdp10_forward_error_chain (bb, e_taken->dest)
               || pdp10_error_call_chain (bb, e_taken->dest)
