@@ -9609,3 +9609,23 @@
   [(set (attr "length")
         (symbol_ref "reload_completed && (true_regnum (operands[0]) == true_regnum (operands[1]) || true_regnum (operands[0]) + 1 == true_regnum (operands[1])) ? 6 : 7"))])
 
+;; ADD A,B; MOVE B,A can use B as the accumulator when A dies.
+;; Preserve B's destination RTL (including the return-value marker).
+;; Both operands must be ordinary distinct ACs; the arithmetic and flags
+;; are unchanged, and the removed MOVE has no other effects.
+(define_peephole2
+  [(set (match_operand:SI 0 "register_operand" "")
+        (plus:SI (match_dup 0)
+                 (match_operand:SI 1 "register_operand" "")))
+   (set (match_operand:SI 2 "register_operand" "") (match_dup 0))]
+  "TARGET_166 && !TARGET_EXTENDED
+   && REG_P (operands[0]) && REG_P (operands[1]) && REG_P (operands[2])
+   && REGNO (operands[0]) > 0 && REGNO (operands[1]) > 0
+   && REGNO (operands[0]) < FIRST_PSEUDO_REGISTER
+   && REGNO (operands[1]) < FIRST_PSEUDO_REGISTER
+   && REGNO (operands[1]) == REGNO (operands[2])
+   && REGNO (operands[0]) != REGNO (operands[1])
+   && !fixed_regs[REGNO (operands[0])] && !global_regs[REGNO (operands[0])]
+   && !fixed_regs[REGNO (operands[1])] && !global_regs[REGNO (operands[1])]
+   && peep2_reg_dead_p (2, operands[0])"
+  [(set (match_dup 2) (plus:SI (match_dup 2) (match_dup 0)))])
