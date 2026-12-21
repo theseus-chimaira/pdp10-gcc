@@ -94,6 +94,7 @@
 #include "insn-config.h"
 #include "recog.h"
 #include "insn-attr.h"
+#include "tm_p.h"
 #endif
 
 /* Local function prototypes.  */
@@ -616,32 +617,19 @@ pdp10_forward_error_chain (basic_block bb, basic_block join)
 #endif
 
 #ifdef TARGET_SIZE_TERMINAL_CHAIN
-/* Preserve a compact sequence of checks sharing a forward failure
-   call.  The call may return: its fallthrough must be the same normal
-   continuation as the last successful check.  Prefer this structural
-   saving to guessed hot-edge placement, never measured probabilities. */
+/* A returning diagnostic arm consists of constant setup, exactly
+   one memory store and one final call.  No instruction is moved
+   through the call; this describes the control-flow layout only. */
 static int
-pdp10_error_call_chain (basic_block bb, basic_block join)
+pdp10_error_call_block (basic_block arm)
 {
-  basic_block cur, after;
-  edge e, fall, taken;
   rtx p, set;
-  int count = 0, stores = 0, calls = 0;
-  /* The final two checks also need to stay adjacent when the
-     common continuation is a terminal return. */
-  if (join == EXIT_BLOCK_PTR || join->index < bb->index + 2
-      || RBI (join)->visited || !join->succ || join->succ->succ_next
-      || (join->succ->flags & EDGE_COMPLEX)
-      || !(join->succ->flags & EDGE_FALLTHRU)) return 0;
-  after = join->succ->dest;
-  if (after == EXIT_BLOCK_PTR || after->index != join->index + 1
-      || RBI (after)->visited || GET_CODE (join->end) != CALL_INSN)
-    return 0;
-  for (p = join->head; ; p = NEXT_INSN (p))
+  int stores = 0, calls = 0;
+  for (p = arm->head; ; p = NEXT_INSN (p))
     {
       if (GET_CODE (p) == CALL_INSN)
         {
-          if (++calls != 1 || p != join->end) return 0;
+          if (++calls != 1 || p != arm->end) return 0;
         }
       else if (INSN_P (p))
         {
@@ -655,9 +643,33 @@ pdp10_error_call_chain (basic_block bb, basic_block join)
           else if (!REG_P (SET_DEST (set))
                    || GET_CODE (SET_SRC (set)) != CONST_INT) return 0;
         }
-      if (p == join->end) break;
+      if (p == arm->end) break;
     }
-  if (calls != 1 || stores != 1) return 0;
+  return calls == 1 && stores == 1;
+}
+
+/* Preserve a compact sequence of checks sharing a forward failure
+   call.  The call may return: its fallthrough must be the same normal
+   continuation as the last successful check.  Prefer this structural
+   saving to guessed hot-edge placement, never measured probabilities. */
+static int
+pdp10_error_call_chain (basic_block bb, basic_block join)
+{
+  basic_block cur, after;
+  edge e, fall, taken;
+  rtx p;
+  int count = 0;
+  /* The final two checks also need to stay adjacent when the
+     common continuation is a terminal return. */
+  if (join == EXIT_BLOCK_PTR || join->index < bb->index + 2
+      || RBI (join)->visited || !join->succ || join->succ->succ_next
+      || (join->succ->flags & EDGE_COMPLEX)
+      || !(join->succ->flags & EDGE_FALLTHRU)) return 0;
+  after = join->succ->dest;
+  if (after == EXIT_BLOCK_PTR || after->index != join->index + 1
+      || RBI (after)->visited || GET_CODE (join->end) != CALL_INSN)
+    return 0;
+  if (!pdp10_error_call_block (join)) return 0;
   for (cur = bb; cur->index < join->index; cur = fall->dest)
     {
       if (!any_condjump_p (cur->end) || !onlyjump_p (cur->end)) return 0;
@@ -685,6 +697,57 @@ pdp10_error_call_chain (basic_block bb, basic_block join)
         if (GET_CODE (p) == CALL_INSN) return 0;
     }
   return 0;
+}
+#endif
+
+#ifdef TARGET_SIZE_TERMINAL_CHAIN
+/* Keep a contiguous conditional diagnostic call and its rejoining
+   continuation.  Moving the call out of line creates a compensation
+   JRST, while the PDP-6 has no instruction cache locality benefit.
+   A direct one-word conditional jump costs the same for either
+   outcome; a compare-and-skip plus JRST does not.  Preserve only
+   the direct form, a single-entry arm and its two-edge join, and
+   never override a measured branch profile. */
+static int
+pdp10_error_call_diamond (basic_block bb, edge fall, edge taken)
+{
+  basic_block arm = fall->dest, join = taken->dest;
+  edge e, exit;
+  rtx set, cond, reg;
+  enum machine_mode mode;
+  int preds = 0;
+  /* The default length of a conditional is the maximum over its
+     alternatives, even when reload chose a one-word register jump.
+     Use the actual skip attribute and require a register/zero test. */
+  if (!onlyjump_p (bb->end) || !(set = pc_set (bb->end))
+      || GET_CODE (SET_SRC (set)) != IF_THEN_ELSE)
+    return 0;
+  cond = XEXP (SET_SRC (set), 0);
+  if (GET_RTX_CLASS (GET_CODE (cond)) != '<'
+      || !REG_P (reg = XEXP (cond, 0)))
+    return 0;
+  mode = GET_MODE (reg);
+  if ((mode != SImode && mode != SFmode && mode != DFmode)
+      || !rtx_equal_p (XEXP (cond, 1), CONST0_RTX (mode))
+      || recog_memoized (bb->end) < 0
+      || get_attr_skip (bb->end) != SKIP_NO
+      || arm == EXIT_BLOCK_PTR
+      || join == EXIT_BLOCK_PTR || arm->index != bb->index + 1
+      || join->index != arm->index + 1
+      || RBI (arm)->visited || RBI (join)->visited
+      || bb->loop_depth != arm->loop_depth
+      || bb->loop_depth != join->loop_depth
+      || (fall->flags & EDGE_COMPLEX) || (taken->flags & EDGE_COMPLEX)
+      || arm->pred != fall || fall->pred_next
+      || !(exit = arm->succ) || exit->succ_next || exit->dest != join
+      || !(exit->flags & EDGE_FALLTHRU) || (exit->flags & EDGE_COMPLEX))
+    return 0;
+  for (e = join->pred; e; e = e->pred_next)
+    {
+      if (e != exit && e != taken) return 0;
+      ++preds;
+    }
+  return preds == 2 && pdp10_error_call_block (arm);
 }
 #endif
 
@@ -770,7 +833,8 @@ make_reorder_chain_1 (bb, prev)
               || pdp10_shared_terminal_checks (bb, e_taken->dest)
               || pdp10_terminal_result_chain (bb, e_taken->dest)
               || pdp10_forward_error_chain (bb, e_taken->dest)
-              || pdp10_error_call_chain (bb, e_taken->dest)))
+              || pdp10_error_call_chain (bb, e_taken->dest)
+              || pdp10_error_call_diamond (bb, e_fall, e_taken)))
         {
           taken = 0;
           if (rtl_dump_file)
