@@ -5919,6 +5919,203 @@ pdp10_unit_bias_pressure (struct iv_class *bl)
   return count > preserved;
 }
 
+/* Enqueue an instruction once.  Unlike the first/last LUID ranges,
+   this worklist follows actual direct control-flow edges.  */
+static void
+pdp10_call_live_enqueue (rtx insn, sbitmap seen, rtx *work, int *n,
+                         int limit, sbitmap region)
+{
+  if (insn && INSN_UID (insn) < limit
+      && (!region || TEST_BIT (region, INSN_UID (insn)))
+      && !TEST_BIT (seen, INSN_UID (insn)))
+    {
+      SET_BIT (seen, INSN_UID (insn));
+      work[(*n)++] = insn;
+    }
+}
+
+/* A partial or conditional definition is not proof of a kill.  */
+static int
+pdp10_full_reg_set (rtx reg, rtx insn)
+{
+  rtx set = single_set (insn);
+  return set && GET_CODE (PATTERN (insn)) != COND_EXEC
+    && rtx_equal_p (SET_DEST (set), reg);
+}
+
+/* Find a use of the incoming REG value, or a particular WANTED
+   instruction, on a normal continuation of CALL.  Return 1 for a
+   witnessed path, 0 for no such path, and -1 if a path could not be
+   analyzed.  Never interpret an unknown path as a proven dead value.
+   A shared search budget bounds compile-time work per candidate.  */
+static int
+pdp10_call_path (rtx call, rtx reg, rtx wanted, sbitmap region,
+                 sbitmap seen, rtx *work, int limit,
+                 unsigned HOST_WIDE_INT *budget)
+{
+  int n = 0, unknown = 0;
+  rtx note;
+
+  note = find_reg_note (call, REG_EH_REGION, NULL_RTX);
+  if ((note && INTVAL (XEXP (note, 0)) > 0)
+      || GET_CODE (PATTERN (call)) == CALL_PLACEHOLDER)
+    unknown = 1;
+  if (reg && reg_set_p (reg, call))
+    return !unknown && pdp10_full_reg_set (reg, call) ? 0 : -1;
+  if (SIBLING_CALL_P (call) || find_reg_note (call, REG_NORETURN, NULL_RTX))
+    return unknown ? -1 : 0;
+  sbitmap_zero (seen);
+  pdp10_call_live_enqueue (NEXT_INSN (call), seen, work, &n, limit, region);
+  while (n)
+    {
+      rtx p;
+      if (!*budget)
+        return -1;
+      --*budget;
+      p = work[--n];
+      if (p == wanted)
+        return 1;
+      if (INSN_P (p))
+        {
+          if (reg && (reg_referenced_p (reg, PATTERN (p))
+                      || (GET_CODE (p) == CALL_INSN
+                          && find_reg_fusage (p, USE, reg))))
+            return 1;
+          note = find_reg_note (p, REG_EH_REGION, NULL_RTX);
+          if ((note && INTVAL (XEXP (note, 0)) > 0)
+              || GET_CODE (PATTERN (p)) == CALL_PLACEHOLDER)
+            unknown = 1;
+          if (reg && reg_set_p (reg, p))
+            {
+              if (!pdp10_full_reg_set (reg, p))
+                unknown = 1;
+              continue;
+            }
+        }
+      if (GET_CODE (p) == JUMP_INSN)
+        {
+          int conditional = any_condjump_p (p);
+          if ((conditional || any_uncondjump_p (p))
+              && JUMP_LABEL (p) && GET_CODE (JUMP_LABEL (p)) == CODE_LABEL)
+            pdp10_call_live_enqueue (JUMP_LABEL (p), seen, work, &n,
+                                     limit, region);
+          else if (!returnjump_p (p))
+            unknown = 1;
+          if (!conditional)
+            continue;
+        }
+      if (GET_CODE (p) == BARRIER
+          || (GET_CODE (p) == CALL_INSN
+              && (SIBLING_CALL_P (p)
+                  || find_reg_note (p, REG_NORETURN, NULL_RTX))))
+        continue;
+      pdp10_call_live_enqueue (NEXT_INSN (p), seen, work, &n, limit, region);
+    }
+  return unknown ? -1 : 0;
+}
+
+/* A loop-invariant input whose only loop-body use is the eliminated
+   calculation moves to the recurrence initializer.  It does not need
+   a second live-through AC.  The recorded single use is a quick
+   filter; verify it against the current RTL after earlier reductions.  */
+static int
+pdp10_giv_replaces_input (struct loop *loop, struct induction *v,
+                          int regno)
+{
+  struct loop_regs *regs = LOOP_REGS (loop);
+  rtx reg = regno_reg_rtx[regno];
+  rtx p;
+
+  if (regno >= regs->num || regs->array[regno].single_usage != v->insn
+      || loop_invariant_p (loop, reg) != 1
+      || !reg_referenced_p (reg, PATTERN (v->insn)))
+    return 0;
+  for (p = NEXT_INSN (loop->start); p && p != loop->end; p = NEXT_INSN (p))
+    if (p != v->insn && INSN_P (p)
+        && (reg_referenced_p (reg, PATTERN (p))
+            || (GET_CODE (p) == CALL_INSN
+                && (GET_CODE (PATTERN (p)) == CALL_PLACEHOLDER
+                    || find_reg_fusage (p, USE, reg)))))
+      return 0;
+  return 1;
+}
+
+/* Estimate the marginal pressure of an independent recurrence.
+   Count real pseudos with a live continuation inside the loop, not
+   the virtual frame/stack registers or values needed only on exit
+   (which can be spilled once around the loop).  Exclude GIVs which
+   may be replaced during this pass and invariant inputs that will
+   become dead inside the loop.  Require a path to the retained BIV
+   update: the new recurrence will need its previous value there.  */
+static int
+pdp10_giv_needs_spill (struct loop *loop, struct iv_class *bl,
+                       struct induction *v)
+{
+  struct loop_ivs *ivs = LOOP_IVS (loop);
+  int preserved = 0, i, count, limit = get_max_uid (), result = 0;
+  unsigned HOST_WIDE_INT budget;
+  rtx p, *work;
+  sbitmap seen, region;
+
+  /* Nonlocal transfers need CFG information not available here.  */
+  if (indirect_jump_in_function || current_function_has_nonlocal_label
+      || current_function_has_nonlocal_goto || current_function_calls_setjmp)
+    return 0;
+
+  for (i = 0; i < FIRST_PSEUDO_REGISTER; ++i)
+    if (!fixed_regs[i] && !call_used_regs[i] && !global_regs[i])
+      ++preserved;
+  budget = (unsigned HOST_WIDE_INT) limit * (preserved + 3) * 16;
+  seen = sbitmap_alloc (limit);
+  region = sbitmap_alloc (limit);
+  sbitmap_zero (region);
+  work = (rtx *) xmalloc (limit * sizeof (*work));
+  for (p = NEXT_INSN (loop->start); p && p != loop->end; p = NEXT_INSN (p))
+    SET_BIT (region, INSN_UID (p));
+  for (p = NEXT_INSN (loop->start); p && p != loop->end && budget;
+       p = NEXT_INSN (p))
+    if (GET_CODE (p) == CALL_INSN
+        && pdp10_call_path (p, v->dest_reg, NULL_RTX, NULL, seen, work,
+                            limit, &budget) == 0
+        && pdp10_call_path (p, v->src_reg, NULL_RTX, region, seen, work,
+                            limit, &budget) == 1
+        && pdp10_call_path (p, NULL_RTX, bl->biv->insn, region, seen, work,
+                            limit, &budget) == 1)
+      {
+        count = 0;
+        for (i = LAST_VIRTUAL_REGISTER + 1;
+             i < max_reg_before_loop && budget; ++i)
+          if (i != REGNO (v->dest_reg) && regno_reg_rtx[i]
+              && REG_P (regno_reg_rtx[i]) && REGNO (regno_reg_rtx[i]) == i
+              && !pdp10_giv_replaces_input (loop, v, i)
+              && (i >= ivs->n_regs || REG_IV_TYPE (ivs, i) != GENERAL_INDUCT)
+              && (GET_MODE (regno_reg_rtx[i]) == SImode
+                  || GET_MODE (regno_reg_rtx[i]) == SFmode
+                  || GET_MODE (regno_reg_rtx[i]) == DImode
+                  || GET_MODE (regno_reg_rtx[i]) == DFmode)
+              && pdp10_call_path (p, regno_reg_rtx[i], NULL_RTX, region,
+                                  seen, work, limit, &budget) == 1)
+            {
+              count += (GET_MODE_SIZE (GET_MODE (regno_reg_rtx[i]))
+                        + UNITS_PER_WORD - 1) / UNITS_PER_WORD;
+              if (count >= preserved)
+                break;
+            }
+        if (loop_dump_stream)
+          fprintf (loop_dump_stream, "PDP-6 GIV %d call %d live %d/%d\n",
+                   INSN_UID (v->insn), INSN_UID (p), count, preserved);
+        if (count >= preserved)
+          {
+            result = 1;
+            break;
+          }
+      }
+  free (work);
+  sbitmap_free (region);
+  sbitmap_free (seen);
+  return result;
+}
+
 static int
 loop_giv_reduce_benefit (loop, bl, v, test_reg)
      struct loop *loop ATTRIBUTE_UNUSED;
@@ -6104,6 +6301,20 @@ loop_giv_reduce_benefit (loop, bl, v, test_reg)
       && pdp10_unit_bias_giv (v) && benefit <= copy_cost
       && pdp10_unit_bias_pressure (bl))
     benefit = 0;
+
+  /* Do not create a cheap call-live recurrence when even the
+     conservative loop-local pressure estimate saturates the preserved
+     ACs.  A complete word spill costs more than its remaining benefit.
+     Keep high-benefit recurrences under the existing profitability
+     policy; the pressure estimate is not an allocator simulation.  */
+  if (pdp10_pdp6_speed_active () && optimize >= 2
+      && LOOP_INFO (loop)->has_call && !bl->eliminable && !bl->reversed
+      && bl->biv_count == 1
+      && v->giv_type == DEST_REG && v->mode == SImode
+      && !v->combined_with && !v->same && !v->ext_dependent
+      && benefit > 0 && benefit <= pdp10_pdp6_word_spill_cost ()
+      && pdp10_giv_needs_spill (loop, bl, v))
+    benefit -= pdp10_pdp6_word_spill_cost ();
 
   return benefit;
 }
@@ -6577,6 +6788,39 @@ check_insn_for_bivs (loop, p, not_every_iteration, maybe_multiple)
   return p;
 }
 
+/* A REG_EQUAL note describes the value, not the computation.  Price
+   the actual subtraction and credit an input GIV only when removing
+   this use also removes the input's sole use, as simplify_giv_expr
+   does for directly recognized expressions.  */
+static int
+pdp10_giv_note_cost (const struct loop *loop, rtx insn, rtx set,
+                     rtx note, int benefit)
+{
+  rtx x, actual;
+  if (!note || !pdp10_pdp6_speed_active ())
+    return benefit;
+  x = XEXP (note, 0);
+  actual = SET_SRC (set);
+  if (GET_MODE (x) == SImode && GET_CODE (x) == MULT
+      && GET_CODE (XEXP (x, 1)) == CONST_INT
+      && GET_CODE (actual) == MINUS
+      && GET_MODE (actual) == SImode
+      && REG_P (XEXP (actual, 0)) && REG_P (XEXP (actual, 1))
+      && rtx_equal_p (XEXP (actual, 1), XEXP (x, 0)))
+    {
+      struct loop_ivs *ivs = LOOP_IVS (loop);
+      struct loop_regs *regs = LOOP_REGS (loop);
+      unsigned int r = REGNO (XEXP (actual, 0));
+      int cost = rtx_cost (actual, SET);
+      if (r < ivs->n_regs && r < regs->num
+          && REG_IV_TYPE (ivs, r) == GENERAL_INDUCT
+          && regs->array[r].single_usage == insn)
+        cost += REG_IV_INFO (ivs, r)->benefit;
+      return cost;
+    }
+  return benefit;
+}
+
 /* Record all givs calculated in the insn.
    A register is a giv if: it is only set once, it is a function of a
    biv and a constant (or invariant), and it is not a biv.  */
@@ -6616,7 +6860,9 @@ check_insn_for_givs (loop, p, not_every_iteration, maybe_multiple)
 	   || ((regnote = find_reg_note (p, REG_EQUAL, NULL_RTX))
 	       && general_induction_var (loop, XEXP (regnote, 0), &src_reg,
 					 &add_val, &mult_val, &ext_val, 0,
-					 &benefit, VOIDmode)))
+					 &benefit, VOIDmode)
+	       && (benefit = pdp10_giv_note_cost (loop, p, set,
+                                                    regnote, benefit), 1)))
 	  /* Don't try to handle any regs made by loop optimization.
 	     We have nothing on them in regno_first_uid, etc.  */
 	  && REGNO (dest_reg) < max_reg_before_loop
@@ -8238,7 +8484,8 @@ consec_sets_giv (loop, first_benefit, p, src_reg, dest_reg,
 	      || ((temp = find_reg_note (p, REG_EQUAL, NULL_RTX))
 		  && general_induction_var (loop, XEXP (temp, 0), &src_reg,
 					    add_val, mult_val, ext_val, 0,
-					    &benefit, VOIDmode)))
+					    &benefit, VOIDmode)
+		  && (benefit = pdp10_giv_note_cost (loop, p, set, temp, benefit), 1)))
 	  && src_reg == v->src_reg)
 	{
 	  if (find_reg_note (p, REG_RETVAL, NULL_RTX))

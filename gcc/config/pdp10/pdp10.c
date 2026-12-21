@@ -3160,6 +3160,15 @@ pdp10_memory_move_cost (enum machine_mode mode, int in)
   return (ticks + PDP6_MOVE_AC - 1) / PDP6_MOVE_AC;
 }
 
+/* A complete word spill in RTL cost units.  Round the complete
+   load/store pair once, not the two allocator move prices separately. */
+int
+pdp10_pdp6_word_spill_cost (void)
+{
+  return ((PDP6_LOAD_CORE + PDP6_STORE_CORE) * COSTS_N_INSNS (1)
+          + PDP6_MOVE_AC - 1) / PDP6_MOVE_AC;
+}
+
 /* Allocator costs are in units of one AC-to-AC MOVE.  Type 166
    copies a DI or DF pair with two MOVEs, even when the pairs
    overlap.  Keep the original policy for size and other CPUs. */

@@ -119,6 +119,7 @@ extern int pdp10_mul_shift_add PARAMS ((rtx, int *, int *));
 extern int pdp10_mul_shift_sub PARAMS ((rtx, int *, int *));
 extern int	pdp10_pdp6_speed_active PARAMS ((void));
 extern int	pdp10_memory_move_cost PARAMS ((enum machine_mode, int));
+extern int pdp10_pdp6_word_spill_cost PARAMS ((void));
 extern int	pdp10_register_move_cost PARAMS ((enum machine_mode));
 extern int	pdp10_speed_cost PARAMS ((rtx x, Rcode outer_code));
 extern int pdp10_cse_typed_residual_p PARAMS ((rtx));
