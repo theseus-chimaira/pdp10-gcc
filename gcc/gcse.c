@@ -6456,6 +6456,44 @@ pre_size_profitable (struct expr *expr, const int *first_call,
   return deletes > 1 || joined;
 }
 
+/* A frame coordinate used to construct a call argument can usually
+   be rematerialized directly in the argument accumulator.  A PRE copy
+   instead extends the reaching value across calls.  Do not assume the
+   same cost for a coordinate used by a comparison or memory operand:
+   those consumers can reuse a saved pointer without an argument copy.
+   Follow only a local chain of copies and immediate pointer masks.  */
+static int
+pdp10_pre_frame_argument (rtx insn)
+{
+  basic_block bb = BLOCK_FOR_INSN (insn);
+  rtx p, set, reg, src, dest;
+  int budget = 32;
+
+  set = single_set (insn);
+  if (!set || !REG_P (SET_DEST (set))) return 0;
+  reg = SET_DEST (set);
+  for (p = NEXT_INSN (insn); p && BLOCK_FOR_INSN (p) == bb
+         && budget-- > 0; p = NEXT_INSN (p))
+    {
+      if (GET_CODE (p) == CALL_INSN)
+        return REGNO (reg) < FIRST_PSEUDO_REGISTER
+          && FUNCTION_ARG_REGNO_P (REGNO (reg))
+          && reg_mentioned_p (reg, CALL_INSN_FUNCTION_USAGE (p));
+      if (!INSN_P (p) || !reg_mentioned_p (reg, PATTERN (p))) continue;
+      set = single_set (p);
+      if (!set || !REG_P (SET_DEST (set))) return 0;
+      dest = SET_DEST (set);
+      src = SET_SRC (set);
+      if (!rtx_equal_p (src, reg)
+          && !((GET_CODE (src) == AND || GET_CODE (src) == IOR)
+               && rtx_equal_p (XEXP (src, 0), reg)
+               && GET_CODE (XEXP (src, 1)) == CONST_INT))
+        return 0;
+      reg = dest;
+    }
+  return 0;
+}
+
 /* Keep a single direct reload when PRE would carry its value across
    a call.  Both the original and the replacement occupy one word;
    a longer pseudo lifetime can require another saved accumulator.
@@ -6463,14 +6501,19 @@ pre_size_profitable (struct expr *expr, const int *first_call,
    intervals.  Restrict to one reaching computation and one deletion,
    with no edge insertion.  This is a profitability filter only. */
 static int
-pdp10_pre_call_load (struct expr *expr)
+pdp10_pre_call_cheap (struct expr *expr)
 {
   struct occr *o, *use = NULL;
   basic_block bb, pred;
   int index = expr->bitmap_index, calls, budget = 8;
   rtx x = expr->expr;
-  if (GET_CODE (x) != MEM || GET_MODE (x) != SImode
-      || MEM_VOLATILE_P (x) || GET_CODE (XEXP (x, 0)) != SYMBOL_REF)
+  int frame = pdp10_reload_frame_address (x);
+  /* A fixed coordinate is MOVEI; a direct reload is MOVE.  Only
+     price a coordinate as an argument when its consumer permits that
+     local evaluation.  */
+  if (GET_MODE (x) != SImode
+      || (!frame && (GET_CODE (x) != MEM || MEM_VOLATILE_P (x)
+                    || GET_CODE (XEXP (x, 0)) != SYMBOL_REF)))
     return 0;
   for (o = expr->antic_occr; o; o = o->next)
     if (TEST_BIT (pre_delete_map[BLOCK_FOR_INSN (o->insn)->index], index))
@@ -6478,7 +6521,7 @@ pdp10_pre_call_load (struct expr *expr)
         if (use) return 0;
         use = o;
       }
-  if (!use) return 0;
+  if (!use || (frame && !pdp10_pre_frame_argument (use->insn))) return 0;
   bb = BLOCK_FOR_INSN (use->insn);
   calls = pre_size_calls (INSN_CUID (bb->head),
                                INSN_CUID (use->insn) - 1);
@@ -6599,7 +6642,7 @@ pdp10_filter_call_loads (struct edge_list *edges)
   for (i = 0; i < expr_hash_table_size; ++i)
     for (expr = expr_hash_table[i]; expr; expr = expr->next_same_hash)
       if (!TEST_BIT (inserted, expr->bitmap_index)
-          && (pdp10_pre_call_load (expr)
+          && (pdp10_pre_call_cheap (expr)
               || pdp10_pre_cheap_join (expr, inserted)))
         SET_BIT (excluded, expr->bitmap_index);
   for (bb = 0; bb < n_basic_blocks; ++bb)
