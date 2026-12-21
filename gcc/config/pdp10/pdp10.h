@@ -2379,6 +2379,7 @@ pdp10_asm_output_opcode (FILE *stream, const char *ptr)
   { "pdp10_comparison_operator",	{ EQ, NE, LE, LT, GE, GT } },	\
   { "pdp10_equality_operator",		{ EQ, NE } },			\
   { "pdp10_rotate_operator",		{ ROTATE, ROTATERT } },		\
+  { "pdp10_blt_address_operand", { REG, SUBREG, PLUS, MEM, CONST, CONST_INT, SYMBOL_REF, LABEL_REF, PRE_INC, UNSPEC } }, \
   { "reg_or_mem_operand",		{ SUBREG, REG, MEM } },		\
   { "preferably_register_operand",	{ SUBREG, REG, MEM } },		\
   { "reg_or_mem_word_pointer",		{ SUBREG, REG, MEM } },		\
