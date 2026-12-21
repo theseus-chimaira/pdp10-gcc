@@ -2096,7 +2096,8 @@ expand_unop (mode, unoptab, op0, target, unsignedp)
   enum mode_class class;
   enum machine_mode wider_mode;
   rtx temp;
-  rtx last = get_last_insn ();
+  rtx entry_last = get_last_insn ();
+  rtx last;
   rtx pat;
 
   class = GET_MODE_CLASS (mode);
@@ -2110,6 +2111,11 @@ expand_unop (mode, unoptab, op0, target, unsignedp)
 
   if (target)
     target = protect_from_queue (target, 1);
+
+  /* Retain materialized operands while trying alternate patterns,
+     but roll them back if the operation cannot be expanded.  In
+     particular a speculative volatile load must not survive failure. */
+  last = get_last_insn ();
 
   if (unoptab->handlers[(int) mode].insn_code != CODE_FOR_nothing)
     {
@@ -2141,7 +2147,10 @@ expand_unop (mode, unoptab, op0, target, unsignedp)
 	      && ! add_equal_note (pat, temp, unoptab->code, xop0, NULL_RTX))
 	    {
 	      delete_insns_since (last);
-	      return expand_unop (mode, unoptab, op0, NULL_RTX, unsignedp);
+	      temp = expand_unop (mode, unoptab, op0, NULL_RTX, unsignedp);
+      if (!temp)
+        delete_insns_since (entry_last);
+      return temp;
 	    }
 
 	  emit_insn (pat);
@@ -2360,6 +2369,7 @@ expand_unop (mode, unoptab, op0, target, unsignedp)
 	return temp;
     }
       
+  delete_insns_since (entry_last);
   return 0;
 }
 
