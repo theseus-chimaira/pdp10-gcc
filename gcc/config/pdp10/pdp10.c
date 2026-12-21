@@ -9680,6 +9680,7 @@ pdp10_machine_dependent_reorg (first)
         /* A volatile preserving word update has the same physical
            read and write with either accumulator form.  Ordinary
            raw72 updates retain the qualified layout. */
+        pdp10_fold_deposit_extension (insn);
         pdp10_fold_bounded_native_coordinate (insn);
         if (INSN_DELETED_P (insn)) continue;
         pdp10_fold_scalar_byte_extract (insn);
