@@ -844,6 +844,36 @@ flags_from_decl_or_type (exp)
   return flags;
 }
 
+#ifdef __PDP10_H__
+/* Directly loading an indexed DF pair costs the same two memory reads as
+   precomputing it.  The latter also requires a pair transfer, and a split
+   pseudo pair can spill.  A constant-address loop load may be worth
+   hoisting, so keep that precomputation opportunity.  No outgoing argument
+   AC may be used in the delayed memory address.  */
+static int
+pdp10_direct_df_argument_p (struct arg_data *args, int count, int i)
+{
+  rtx addr;
+  int j;
+
+  if (SMALL_REGISTER_CLASSES || !TARGET_166 || TARGET_EXTENDED
+      || args[i].partial || args[i].mode != DFmode
+      || !REG_P (args[i].reg) || GET_MODE (args[i].reg) != DFmode
+      || GET_CODE (args[i].value) != MEM || MEM_VOLATILE_P (args[i].value))
+    return 0;
+
+  addr = XEXP (args[i].value, 0);
+  if (CONSTANT_P (addr) || side_effects_p (addr))
+    return 0;
+  for (j = 0; j < count; ++j)
+    if (args[j].reg
+        && (!REG_P (args[j].reg)
+            || reg_overlap_mentioned_p (args[j].reg, addr)))
+      return 0;
+  return 1;
+}
+#endif
+
 /* Precompute all register parameters as described by ARGS, storing values
    into fields within the ARGS array.
 
@@ -918,6 +948,7 @@ precompute_register_parameters (num_actuals, args, reg_parm_seen)
                 || GET_CODE (args[i].value) != MEM
                 || MEM_VOLATILE_P (args[i].value)
                 || !stmt_loop_nest_empty ())
+            && !pdp10_direct_df_argument_p (args, num_actuals, i)
 #endif
             )
 	  args[i].value = copy_to_mode_reg (args[i].mode, args[i].value);
