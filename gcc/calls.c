@@ -902,7 +902,24 @@ precompute_register_parameters (num_actuals, args, reg_parm_seen)
 	    && args[i].mode != BLKmode
 	    && rtx_cost (args[i].value, SET) > COSTS_N_INSNS (1)
 	    && ((SMALL_REGISTER_CLASSES && *reg_parm_seen)
-		|| preserve_subexpressions_p ()))
+		|| preserve_subexpressions_p ())
+#ifdef __PDP10_H__
+            /* The PDP-6 has no DMOVE; a single register-pair argument
+               from memory can be loaded directly into the argument ACs.  Outside
+               loops there is no loop-invariant load to hoist; a speculative
+               pair copy creates two partially defined pseudo words, which
+               can require a spill and another pair transfer.  Retain the
+               generic precomputation for multiple arguments, volatile loads
+               and small register classes.  */
+            && (SMALL_REGISTER_CLASSES || !TARGET_166 || TARGET_EXTENDED
+                || num_actuals != 1 || args[i].partial
+                || args[i].mode != DImode
+                || GET_CODE (args[i].reg) != REG
+                || GET_CODE (args[i].value) != MEM
+                || MEM_VOLATILE_P (args[i].value)
+                || !stmt_loop_nest_empty ())
+#endif
+            )
 	  args[i].value = copy_to_mode_reg (args[i].mode, args[i].value);
       }
 }
