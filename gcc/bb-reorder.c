@@ -808,6 +808,74 @@ pdp10_error_call_chain (basic_block bb, basic_block join)
 #endif
 
 #ifdef TARGET_SIZE_TERMINAL_CHAIN
+/* A conditional may skip a single-entry arm and rejoin immediately
+   after it.  Both edges to the join must remain local, so selecting
+   the original fallthrough cannot disrupt another incoming chain. */
+static int
+pdp10_rejoining_diamond (basic_block bb, edge fall, edge taken)
+{
+  basic_block arm = fall->dest, join = taken->dest;
+  edge e, exit;
+  int preds = 0;
+
+  if (arm == EXIT_BLOCK_PTR || join == EXIT_BLOCK_PTR
+      || arm->index != bb->index + 1 || join->index != arm->index + 1
+      || RBI (arm)->visited || RBI (join)->visited
+      || bb->loop_depth != arm->loop_depth
+      || bb->loop_depth != join->loop_depth
+      || (fall->flags & EDGE_COMPLEX) || (taken->flags & EDGE_COMPLEX)
+      || arm->pred != fall || fall->pred_next
+      || !(exit = arm->succ) || exit->succ_next || exit->dest != join
+      || !(exit->flags & EDGE_FALLTHRU) || (exit->flags & EDGE_COMPLEX))
+    return 0;
+  for (e = join->pred; e; e = e->pred_next)
+    {
+      if (e != exit && e != taken) return 0;
+      ++preds;
+    }
+  return preds == 2;
+}
+
+/* A skip-format comparison can jump over one machine word directly.
+   Moving that one-word arm after its join changes the comparison to
+   skip over a JRST and adds a compensation JRST on the arm's return.
+   With the original layout neither is needed, regardless of which
+   outcome is more frequent.  Use the recognized length and skip
+   attributes, not the number of source statements or RTL sets. */
+static int
+pdp10_single_skip_diamond (basic_block bb, edge fall, edge taken)
+{
+  basic_block arm = fall->dest;
+  rtx p, real = NULL_RTX;
+
+  if (!onlyjump_p (bb->end) || recog_memoized (bb->end) < 0
+      || get_attr_skip (bb->end) != SKIP_YES
+      || insn_default_length (bb->end) != 2
+      || !insn_variable_length_p (bb->end)
+      || !pdp10_rejoining_diamond (bb, fall, taken))
+    return 0;
+
+  for (p = arm->head; ; p = NEXT_INSN (p))
+    {
+      if (INSN_P (p))
+        {
+          if (real || (GET_CODE (p) != INSN && GET_CODE (p) != CALL_INSN)
+              || RTX_FRAME_RELATED_P (p) || recog_memoized (p) < 0
+              || insn_default_length (p) != 1
+              || get_attr_skip (p) != SKIP_NO)
+            return 0;
+          if (GET_CODE (p) == CALL_INSN
+              && (SIBLING_CALL_P (p) || find_reg_note (p, REG_NORETURN, 0)))
+            return 0;
+          real = p;
+        }
+      else if (GET_CODE (p) != NOTE && GET_CODE (p) != CODE_LABEL)
+        return 0;
+      if (p == arm->end) break;
+    }
+  return real != NULL_RTX;
+}
+
 /* Keep a contiguous conditional diagnostic call and its rejoining
    continuation.  Moving the call out of line creates a compensation
    JRST, while the PDP-6 has no instruction cache locality benefit.
@@ -818,11 +886,8 @@ pdp10_error_call_chain (basic_block bb, basic_block join)
 static int
 pdp10_error_call_diamond (basic_block bb, edge fall, edge taken)
 {
-  basic_block arm = fall->dest, join = taken->dest;
-  edge e, exit;
   rtx set, cond, reg;
   enum machine_mode mode;
-  int preds = 0;
   /* The default length of a conditional is the maximum over its
      alternatives, even when reload chose a one-word register jump.
      Use the actual skip attribute and require a register/zero test. */
@@ -838,23 +903,9 @@ pdp10_error_call_diamond (basic_block bb, edge fall, edge taken)
       || !rtx_equal_p (XEXP (cond, 1), CONST0_RTX (mode))
       || recog_memoized (bb->end) < 0
       || get_attr_skip (bb->end) != SKIP_NO
-      || arm == EXIT_BLOCK_PTR
-      || join == EXIT_BLOCK_PTR || arm->index != bb->index + 1
-      || join->index != arm->index + 1
-      || RBI (arm)->visited || RBI (join)->visited
-      || bb->loop_depth != arm->loop_depth
-      || bb->loop_depth != join->loop_depth
-      || (fall->flags & EDGE_COMPLEX) || (taken->flags & EDGE_COMPLEX)
-      || arm->pred != fall || fall->pred_next
-      || !(exit = arm->succ) || exit->succ_next || exit->dest != join
-      || !(exit->flags & EDGE_FALLTHRU) || (exit->flags & EDGE_COMPLEX))
+      || !pdp10_rejoining_diamond (bb, fall, taken))
     return 0;
-  for (e = join->pred; e; e = e->pred_next)
-    {
-      if (e != exit && e != taken) return 0;
-      ++preds;
-    }
-  return preds == 2 && pdp10_error_call_block (arm);
+  return pdp10_error_call_block (fall->dest);
 }
 #endif
 
@@ -942,6 +993,7 @@ make_reorder_chain_1 (bb, prev)
               || pdp10_terminal_result_chain (bb, e_taken->dest)
               || pdp10_forward_error_chain (bb, e_taken->dest)
               || pdp10_error_call_chain (bb, e_taken->dest)
+              || pdp10_single_skip_diamond (bb, e_fall, e_taken)
               || pdp10_error_call_diamond (bb, e_fall, e_taken)))
         {
           taken = 0;
