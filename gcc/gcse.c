@@ -6797,6 +6797,81 @@ pdp10_pre_mixed_index (struct expr *expr, sbitmap inserted)
   return 0;
 }
 
+/* Static PRE reuse before copy costs.  An insertion adds a
+   computation; a deletion removes one.  This is a relative price for
+   two shifts of the same input, not a dynamic execution count.  */
+static int
+pdp10_pre_net_reuse (struct expr *expr, struct edge_list *edges)
+{
+  struct occr *o;
+  int e, count = 0, index = expr->bitmap_index;
+
+  for (o = expr->antic_occr; o; o = o->next)
+    if (TEST_BIT (pre_delete_map[BLOCK_FOR_INSN (o->insn)->index], index))
+      ++count;
+  for (e = 0; e < NUM_EDGES (edges); ++e)
+    if (TEST_BIT (pre_insert_map[e], index))
+      --count;
+  return count;
+}
+
+/* Two partially redundant scales of a common index can compete
+   for accumulators if PRE inserts both on the same edge.  On the
+   native speed model the loop pass can recover locally scaled
+   coordinates.  Require greater net reuse of the larger scale:
+   the smaller scale then has relatively little amortized benefit.
+   Preserve both expressions when that relationship is absent.
+   Cancel both PRE carriers together, not just the smaller scale,
+   so that the later induction pass sees the original arithmetic.
+   Static reuse is a conservative profitability heuristic, not a
+   dynamic execution count or a new legality test.  */
+static int
+pdp10_pre_scaled_index (struct expr *expr, sbitmap inserted,
+                        struct edge_list *edges)
+{
+  rtx x = expr->expr, y, input;
+  struct expr *other;
+  unsigned int i;
+
+  if (GET_MODE (x) != SImode || GET_CODE (x) != ASHIFT
+      || !REG_P (XEXP (x, 0)) || !REG_USERVAR_P (XEXP (x, 0))
+      || REG_POINTER (XEXP (x, 0))
+      || GET_CODE (XEXP (x, 1)) != CONST_INT
+      || INTVAL (XEXP (x, 1)) <= 0
+      || !pdp10_pre_has_deletion (expr))
+    return 0;
+  input = XEXP (x, 0);
+
+  for (i = 0; i < expr_hash_table_size; ++i)
+    for (other = expr_hash_table[i]; other; other = other->next_same_hash)
+      {
+        if (other == expr || !TEST_BIT (inserted, other->bitmap_index))
+          continue;
+        y = other->expr;
+        if (GET_MODE (y) == SImode && GET_CODE (y) == ASHIFT
+            && rtx_equal_p (input, XEXP (y, 0))
+            && GET_CODE (XEXP (y, 1)) == CONST_INT
+            && INTVAL (XEXP (y, 1)) > 0
+            && !rtx_equal_p (XEXP (x, 1), XEXP (y, 1))
+            && pdp10_pre_has_deletion (other))
+          {
+            int e, reuse, other_reuse;
+            for (e = 0; e < NUM_EDGES (edges); ++e)
+              if (TEST_BIT (pre_insert_map[e], expr->bitmap_index)
+                  && TEST_BIT (pre_insert_map[e], other->bitmap_index))
+                break;
+            if (e == NUM_EDGES (edges))
+              continue;
+            reuse = pdp10_pre_net_reuse (expr, edges);
+            other_reuse = pdp10_pre_net_reuse (other, edges);
+            if (INTVAL (XEXP (x, 1)) < INTVAL (XEXP (y, 1))
+                ? reuse < other_reuse : reuse > other_reuse)
+              return 1;
+          }
+      }
+  return 0;
+}
+
 static void
 pdp10_filter_call_loads (struct edge_list *edges)
 {
@@ -6811,15 +6886,20 @@ pdp10_filter_call_loads (struct edge_list *edges)
     sbitmap_a_or_b (inserted, inserted, pre_insert_map[e]);
   for (i = 0; i < expr_hash_table_size; ++i)
     for (expr = expr_hash_table[i]; expr; expr = expr->next_same_hash)
-      if (!TEST_BIT (inserted, expr->bitmap_index)
-          && (pdp10_pre_call_cheap (expr)
-              || pdp10_pre_repeated_argument_load (expr)
-              || pdp10_pre_split_pointer (expr, inserted)
-              || pdp10_pre_mixed_index (expr, inserted)
-              || pdp10_pre_cheap_join (expr, inserted)))
+      if (TEST_BIT (inserted, expr->bitmap_index)
+          ? (pdp10_pdp6_speed_active ()
+             && pdp10_pre_scaled_index (expr, inserted, edges))
+          : (pdp10_pre_call_cheap (expr)
+             || pdp10_pre_repeated_argument_load (expr)
+             || pdp10_pre_split_pointer (expr, inserted)
+             || pdp10_pre_mixed_index (expr, inserted)
+             || pdp10_pre_cheap_join (expr, inserted)))
         SET_BIT (excluded, expr->bitmap_index);
   for (bb = 0; bb < n_basic_blocks; ++bb)
     sbitmap_difference (pre_delete_map[bb], pre_delete_map[bb], excluded);
+  if (pdp10_pdp6_speed_active ())
+    for (e = 0; e < NUM_EDGES (edges); ++e)
+      sbitmap_difference (pre_insert_map[e], pre_insert_map[e], excluded);
   sbitmap_free (excluded);
   sbitmap_free (inserted);
 }
