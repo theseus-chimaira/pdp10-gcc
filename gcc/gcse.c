@@ -6543,6 +6543,32 @@ pdp10_pre_local_argument (rtx insn, int offset)
   return 0;
 }
 
+/* A fixed frame address can be materialized in an argument AC by
+   MOVEI for the same instruction count as a copy.  When every available
+   computation and every proposed deletion feeds a local call, keeping
+   a carrier between calls can cost a saved AC even across joins.
+   Check the original occurrences before PRE creates any pseudos.
+   The caller excludes expressions requiring edge insertion.  */
+static int
+pdp10_pre_argument_carrier (struct expr *expr)
+{
+  struct occr *o;
+  int index = expr->bitmap_index, used = 0;
+
+  if (!expr->avail_occr || !pdp10_reload_frame_address (expr->expr))
+    return 0;
+  for (o = expr->antic_occr; o; o = o->next)
+    if (TEST_BIT (pre_delete_map[BLOCK_FOR_INSN (o->insn)->index], index))
+      {
+        if (!pdp10_pre_local_argument (o->insn, 0)) return 0;
+        used = 1;
+      }
+  if (!used) return 0;
+  for (o = expr->avail_occr; o; o = o->next)
+    if (!pdp10_pre_local_argument (o->insn, 0)) return 0;
+  return 1;
+}
+
 /* Keep a single direct reload when PRE would carry its value across
    a call.  Both the original and the replacement occupy one word;
    a longer pseudo lifetime can require another saved accumulator.
@@ -6817,19 +6843,45 @@ pdp10_pre_index_part (rtx x, rtx *input)
   return kind;
 }
 
+/* A repeated pair of extractions keeps two carriers for one index.
+   Require identical deletion blocks and at least two joint uses.  */
+static int
+pdp10_pre_repeated_pair (struct expr *a, struct expr *b)
+{
+  struct occr *o;
+  int count = 0;
+  sbitmap map;
+
+  for (o = a->antic_occr; o; o = o->next)
+    {
+      map = pre_delete_map[BLOCK_FOR_INSN (o->insn)->index];
+      if (!TEST_BIT (map, a->bitmap_index)) continue;
+      if (!TEST_BIT (map, b->bitmap_index)) return 0;
+      ++count;
+    }
+  if (count < 2) return 0;
+  for (o = b->antic_occr; o; o = o->next)
+    {
+      map = pre_delete_map[BLOCK_FOR_INSN (o->insn)->index];
+      if (TEST_BIT (map, b->bitmap_index)
+          && !TEST_BIT (map, a->bitmap_index)) return 0;
+    }
+  return 1;
+}
+
 /* Retaining two complete decompositions of the same index can create
    four carriers for one cheap input.  Prefer local extraction only
    when both quotient/remainder pairs are actual PRE deletions and
-   neither needs edge insertion.  Single-width reuse is unaffected. */
+   neither needs edge insertion.  Also consider repeated single-width pairs. */
 static int
-pdp10_pre_mixed_index (struct expr *expr, sbitmap inserted)
+pdp10_pre_index_carrier (struct expr *expr, sbitmap inserted)
 {
   rtx input, other_input;
   struct expr *other;
   unsigned int i;
-  int kind, parts;
+  int kind, parts, first;
 
-  parts = pdp10_pre_index_part (expr->expr, &input);
+  first = parts = pdp10_pre_index_part (expr->expr, &input);
   if (!parts || !pdp10_pre_has_deletion (expr)) return 0;
   for (i = 0; i < expr_hash_table_size; ++i)
     for (other = expr_hash_table[i]; other; other = other->next_same_hash)
@@ -6841,6 +6893,14 @@ pdp10_pre_mixed_index (struct expr *expr, sbitmap inserted)
             && pdp10_pre_has_deletion (other))
           parts |= kind;
         if (parts == 15) return 1;
+        /* Avoid duplicating work on a changing induction variable.  */
+        if (((first | kind) == 5 || (first | kind) == 10)
+            && rtx_equal_p (input, other_input)
+            && REGNO (input) < (unsigned int) reg_set_table_size
+            && reg_set_table[REGNO (input)]
+            && !reg_set_table[REGNO (input)]->next
+            && pdp10_pre_repeated_pair (expr, other))
+          return 1;
       }
   return 0;
 }
@@ -7062,9 +7122,10 @@ pdp10_filter_call_loads (struct edge_list *edges)
           ? (pdp10_pdp6_speed_active ()
              && pdp10_pre_scaled_index (expr, inserted, edges))
           : (pdp10_pre_call_cheap (expr)
+             || pdp10_pre_argument_carrier (expr)
              || pdp10_pre_repeated_argument_load (expr)
              || pdp10_pre_split_pointer (expr, inserted)
-             || pdp10_pre_mixed_index (expr, inserted)
+             || pdp10_pre_index_carrier (expr, inserted)
              || (!optimize_size && pdp10_pre_frame_cmp (expr, inserted))
              || pdp10_pre_cheap_join (expr, inserted)))
         SET_BIT (excluded, expr->bitmap_index);
