@@ -6797,6 +6797,130 @@ pdp10_pre_mixed_index (struct expr *expr, sbitmap inserted)
   return 0;
 }
 
+/* Identify a local equality consumer of a temporary coordinate.
+   Permit a copy or constant offset before the comparison, but not
+   an intervening call, memory use or update of a user variable.  */
+static rtx
+pdp10_pre_local_equality (rtx insn)
+{
+  basic_block bb = BLOCK_FOR_INSN (insn);
+  rtx p, set, reg, src, dest, cond;
+  int budget = 32;
+
+  set = single_set (insn);
+  if (!set || !REG_P (SET_DEST (set))
+      || REG_USERVAR_P (SET_DEST (set)))
+    return NULL_RTX;
+  reg = SET_DEST (set);
+  for (p = NEXT_INSN (insn); p && BLOCK_FOR_INSN (p) == bb
+         && budget-- > 0; p = NEXT_INSN (p))
+    {
+      if (GET_CODE (p) == CALL_INSN) return NULL_RTX;
+      if (!INSN_P (p) || !reg_mentioned_p (reg, PATTERN (p))) continue;
+      set = single_set (p);
+      if (!set) return NULL_RTX;
+      src = SET_SRC (set);
+      dest = SET_DEST (set);
+      if (GET_CODE (p) == JUMP_INSN && dest == pc_rtx
+          && GET_CODE (src) == IF_THEN_ELSE)
+        {
+          cond = XEXP (src, 0);
+          if ((GET_CODE (cond) == EQ || GET_CODE (cond) == NE)
+              && (rtx_equal_p (reg, XEXP (cond, 0))
+                  || rtx_equal_p (reg, XEXP (cond, 1))))
+            return p;
+          return NULL_RTX;
+        }
+      if (!REG_P (dest) || REG_USERVAR_P (dest)
+          || (!rtx_equal_p (src, reg)
+              && !(GET_CODE (src) == PLUS
+                   && rtx_equal_p (XEXP (src, 0), reg)
+                   && GET_CODE (XEXP (src, 1)) == CONST_INT)))
+        return NULL_RTX;
+      reg = dest;
+    }
+  return NULL_RTX;
+}
+
+/* A fixed local address is MOVEI; a fixed local memory operand is
+   MOVE, or can be used directly by CAM.  Do not admit AP-relative
+   coordinates, indirect loads, volatile memory or the physical SP. */
+static int
+pdp10_pre_frame_cmp_kind (rtx x)
+{
+  rtx addr;
+  int kind;
+
+  if (GET_MODE (x) != SImode) return 0;
+  if (pdp10_reload_frame_address (x))
+    {
+      kind = 1;
+      addr = XVECEXP (x, 0, 0);
+    }
+  else if (GET_CODE (x) == MEM && !MEM_VOLATILE_P (x))
+    {
+      kind = 2;
+      addr = XEXP (x, 0);
+    }
+  else return 0;
+  if (GET_CODE (addr) == PLUS && GET_CODE (XEXP (addr, 1)) == CONST_INT)
+    addr = XEXP (addr, 0);
+  return addr == frame_pointer_rtx ? kind : 0;
+}
+
+/* All planned deletions must feed local equality comparisons.
+   Return the comparison itself only for a single deletion.  */
+static int
+pdp10_pre_frame_cmp_uses (struct expr *expr, rtx *single)
+{
+  struct occr *o;
+  rtx cmp;
+  int count = 0, index = expr->bitmap_index;
+
+  *single = NULL_RTX;
+  for (o = expr->antic_occr; o; o = o->next)
+    if (TEST_BIT (pre_delete_map[BLOCK_FOR_INSN (o->insn)->index], index))
+      {
+        cmp = pdp10_pre_local_equality (o->insn);
+        if (!cmp) return 0;
+        *single = ++count == 1 ? cmp : NULL_RTX;
+      }
+  return count;
+}
+
+/* Several local addresses retained solely for comparisons compete
+   for accumulators with the live pointers being checked.  Regenerate
+   these cheap coordinates at the comparison when at least two
+   distinct addresses have actual, fully redundant PRE deletions.
+   A fixed frame load may also be regenerated if its sole deleted
+   occurrence is the other operand of such a comparison.  Keep
+   unrelated loads and comparisons, and do not alter insertions. */
+static int
+pdp10_pre_frame_cmp (struct expr *expr, sbitmap inserted)
+{
+  struct expr *other;
+  rtx cmp, other_cmp;
+  unsigned int i;
+  int kind, addresses, paired = 0;
+
+  kind = pdp10_pre_frame_cmp_kind (expr->expr);
+  if (!kind || !pdp10_pre_frame_cmp_uses (expr, &cmp)) return 0;
+  if (kind == 2 && !cmp) return 0;
+  addresses = kind == 1;
+  for (i = 0; i < expr_hash_table_size; ++i)
+    for (other = expr_hash_table[i]; other; other = other->next_same_hash)
+      {
+        if (other == expr || TEST_BIT (inserted, other->bitmap_index)
+            || pdp10_pre_frame_cmp_kind (other->expr) != 1
+            || !pdp10_pre_frame_cmp_uses (other, &other_cmp))
+          continue;
+        ++addresses;
+        if (cmp && cmp == other_cmp) paired = 1;
+        if (addresses >= 2 && (kind == 1 || paired)) return 1;
+      }
+  return 0;
+}
+
 /* Static PRE reuse before copy costs.  An insertion adds a
    computation; a deletion removes one.  This is a relative price for
    two shifts of the same input, not a dynamic execution count.  */
@@ -6893,6 +7017,7 @@ pdp10_filter_call_loads (struct edge_list *edges)
              || pdp10_pre_repeated_argument_load (expr)
              || pdp10_pre_split_pointer (expr, inserted)
              || pdp10_pre_mixed_index (expr, inserted)
+             || (!optimize_size && pdp10_pre_frame_cmp (expr, inserted))
              || pdp10_pre_cheap_join (expr, inserted)))
         SET_BIT (excluded, expr->bitmap_index);
   for (bb = 0; bb < n_basic_blocks; ++bb)
