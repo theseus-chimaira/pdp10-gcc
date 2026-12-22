@@ -7252,6 +7252,79 @@ pdp10_local_frame_byte_copy (rtx insn)
   return calls;
 }
 
+/* Keep a fixed word offset visible to induction optimization when
+   every deleted occurrence immediately forms an indexed frame address.
+   Hoisting the offset into a reaching pseudo hides the common frame
+   base and can make strength reduction maintain separate induction
+   pointers for accesses that could share one.  Require an explicit
+   unoffset frame access with the same index in an affected block.
+   This is a profitability
+   rule for partial redundancy only; PRE legality is unchanged.  */
+static int
+pdp10_pre_indexed_frame (struct expr *expr)
+{
+  rtx x = expr->expr, set, reg, p, idx;
+  struct occr *o;
+  int paired = 0, depth;
+  basic_block bb;
+
+  if (GET_CODE (x) != PLUS || GET_MODE (x) != SImode
+      || XEXP (x, 0) != frame_pointer_rtx
+      || GET_CODE (XEXP (x, 1)) != CONST_INT)
+    return 0;
+  for (o = expr->antic_occr; o; o = o->next)
+    {
+      if (!TEST_BIT (pre_delete_map[BLOCK_FOR_INSN (o->insn)->index],
+                     expr->bitmap_index))
+        continue;
+      set = single_set (o->insn);
+      if (!set || !REG_P (SET_DEST (set))) return 0;
+      reg = SET_DEST (set);
+      if (REGNO (reg) < FIRST_PSEUDO_REGISTER || REG_USERVAR_P (reg))
+        return 0;
+      p = NEXT_INSN (o->insn);
+      while (p && GET_CODE (p) == NOTE) p = NEXT_INSN (p);
+      if (!p || BLOCK_FOR_INSN (p) != BLOCK_FOR_INSN (o->insn)
+          || GET_CODE (p) != INSN || !(set = single_set (p)))
+        return 0;
+      x = SET_SRC (set);
+      if (GET_CODE (x) != PLUS || GET_MODE (x) != SImode
+          || !rtx_equal_p (XEXP (x, 0), reg))
+        return 0;
+      idx = XEXP (x, 1);
+      if (!REG_P (idx) || !REG_USERVAR_P (idx) || REG_POINTER (idx))
+        return 0;
+      depth = 0;
+      for (p = PREV_INSN (o->insn); p; p = PREV_INSN (p))
+        if (GET_CODE (p) == NOTE)
+          {
+            if (NOTE_LINE_NUMBER (p) == NOTE_INSN_LOOP_END) ++depth;
+            else if (NOTE_LINE_NUMBER (p) == NOTE_INSN_LOOP_BEG)
+              { if (!depth) break; --depth; }
+          }
+      if (!p) return 0;
+      /* A second indexed access can share this induction pointer only
+         when the original frame base is also present.  Look for an
+         explicit companion in at least one affected block.  */
+      bb = BLOCK_FOR_INSN (o->insn);
+      for (p = bb->head; !paired; p = NEXT_INSN (p))
+        {
+          if (GET_CODE (p) == INSN && (set = single_set (p)))
+            {
+              x = SET_SRC (set);
+              if (GET_CODE (x) == PLUS && GET_MODE (x) == SImode
+                  && ((XEXP (x, 0) == frame_pointer_rtx
+                       && rtx_equal_p (XEXP (x, 1), idx))
+                      || (XEXP (x, 1) == frame_pointer_rtx
+                          && rtx_equal_p (XEXP (x, 0), idx))))
+                paired = 1;
+            }
+          if (p == bb->end) break;
+        }
+    }
+  return paired;
+}
+
 /* V2216: partial redundancy elimination of a loop-carried step can
    obscure a basic induction variable as a copy from a reaching pseudo.
    Preserve the explicit self-update when PRE would insert computations
@@ -7278,6 +7351,11 @@ pre_loop_step_filter (struct edge_list *edges)
         int index = expr->bitmap_index;
         if (!TEST_BIT (inserted, index))
           continue;
+        if (pdp10_pre_indexed_frame (expr))
+          {
+            SET_BIT (excluded, index);
+            continue;
+          }
         for (o = expr->antic_occr; o; o = o->next)
           {
             if (!TEST_BIT (pre_delete_map[BLOCK_FOR_INSN (o->insn)->index],
