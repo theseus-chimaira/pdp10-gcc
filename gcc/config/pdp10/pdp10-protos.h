@@ -88,6 +88,7 @@ extern int pdp10_positive_word_divisor_p PARAMS ((rtx));
 extern int	pdp10_const_ok_for_letter_p PARAMS ((HOST_WIDE_INT, int));
 extern int	pdp10_const_double_ok_for_letter_p PARAMS ((rtx x, int c));
 extern int	pdp10_extra_constraint PARAMS ((rtx x, int c));
+extern int	pdp10_blt_address_operand PARAMS ((rtx, enum machine_mode));
 
 /* Stack Layout and Calling Conventions.  */
 extern int	pdp10_starting_frame_offset PARAMS ((void));

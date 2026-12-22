@@ -2443,11 +2443,17 @@
 ;; as indexed-address bit patterns into the BLT AC.
 (define_insn "pdp10_blt_setup"
   [(set (match_operand:SI 0 "register_operand" "=&r,&r,&r,&r")
-	(unspec:SI [(match_operand:SI 1 "address_operand" "r,r,p,p")
-		    (match_operand:SI 2 "address_operand" "r,p,r,p")]
+	(unspec:SI [(match_operand:SI 1 "pdp10_blt_address_operand" "r,r,pT,pT")
+		    (match_operand:SI 2 "pdp10_blt_address_operand" "r,pT,r,pT")]
 		   UNSPEC_BLT_SETUP))]
   ""
   {
+    int i;
+    /* The T alternative is the value of a MOVEI introduced by reload.
+       Print its inner EA, exactly as the equivalent bare p operand. */
+    for (i = 1; i <= 2; ++i)
+      if (GET_CODE (operands[i]) == UNSPEC)
+        operands[i] = XVECEXP (operands[i], 0, 0);
     switch (which_alternative)
       {
       case 0: return "movei %0,(%2)\;hrl %0,%1";

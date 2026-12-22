@@ -1314,6 +1314,13 @@ pdp10_extra_constraint (x, c)
       return GET_CODE (x) == CONST_INT && INTVAL (x) == 1;
     case 'R':
       return pdp10_const_double_0_operand (x, GET_MODE (x));
+    case 'T':
+      /* A reloaded MOVEI value used as a BLT effective address.  The
+         wrapper and its bare inner EA have identical local 18-bit value. */
+      return !TARGET_EXTENDED && GET_CODE (x) == UNSPEC
+        && GET_MODE (x) == Pmode && XINT (x, 1) == UNSPEC_ADDRESS
+        && XVECLEN (x, 0) == 1
+        && strict_memory_address_p (Pmode, XVECEXP (x, 0, 0));
     case 'S':
       {
 	HOST_WIDE_INT offset = 0;
@@ -10016,6 +10023,21 @@ preferably_register_operand (op, mode)
   return
     register_operand (op, mode)
     || (reload_completed && memory_operand (op, mode));
+}
+
+/* BLT setup consumes a local effective-address value. Reload may
+   substitute the equivalent MOVEI wrapper for a pseudo; preserve its
+   masked 18-bit semantics rather than treating it as an arbitrary pointer. */
+int
+pdp10_blt_address_operand (op, mode)
+     rtx op;
+     enum machine_mode mode;
+{
+  if (!TARGET_EXTENDED && GET_CODE (op) == UNSPEC
+      && GET_MODE (op) == Pmode && XINT (op, 1) == UNSPEC_ADDRESS
+      && XVECLEN (op, 0) == 1)
+    op = XVECEXP (op, 0, 0);
+  return address_operand (op, mode);
 }
 
 /* Return nonzero if OP is a memory operand that may be volatile.  */
