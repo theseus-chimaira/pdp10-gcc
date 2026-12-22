@@ -5426,6 +5426,52 @@ cprop_cc0_jump (bb, insn, reg_used, src)
 }
 #endif
  
+/* Keep a user cursor's explicit constant-step update intact.  Copy
+   propagation from the preceding block can replace its input by a
+   different temporary on every step, obscuring the common register
+   and forcing old cursor values to stay live.  Require the adjacent
+   copy, addition and write-back in one block; other uses still allow
+   ordinary propagation.  This changes profitability, not availability.  */
+static int
+pdp10_cprop_cursor_update (basic_block bb, rtx insn, rtx from, rtx to)
+{
+  rtx set, temp, step, p;
+
+  if (!TARGET_166 || TARGET_EXTENDED || optimize < 2
+      || GET_MODE (from) != SImode || GET_MODE (to) != SImode
+      || !REG_USERVAR_P (from) || REG_USERVAR_P (to)
+      || GET_CODE (insn) != INSN || GET_CODE (PATTERN (insn)) != SET)
+    return 0;
+  set = PATTERN (insn);
+  temp = SET_DEST (set);
+  if (!REG_P (temp) || GET_MODE (temp) != SImode
+      || REGNO (temp) < FIRST_PSEUDO_REGISTER || REG_USERVAR_P (temp)
+      || !rtx_equal_p (SET_SRC (set), from))
+    return 0;
+  p = next_nonnote_insn (insn);
+  if (!p || GET_CODE (p) != INSN || BLOCK_FOR_INSN (p) != bb
+      || GET_CODE (PATTERN (p)) != SET)
+    return 0;
+  set = PATTERN (p);
+  step = SET_SRC (set);
+  if (!REG_P (SET_DEST (set)) || GET_MODE (SET_DEST (set)) != SImode
+      || REGNO (SET_DEST (set)) < FIRST_PSEUDO_REGISTER
+      || REG_USERVAR_P (SET_DEST (set))
+      || GET_CODE (step) != PLUS || GET_MODE (step) != SImode
+      || !rtx_equal_p (XEXP (step, 0), temp)
+      || GET_CODE (XEXP (step, 1)) != CONST_INT
+      || INTVAL (XEXP (step, 1)) == 0)
+    return 0;
+  temp = SET_DEST (set);
+  p = next_nonnote_insn (p);
+  if (!p || GET_CODE (p) != INSN || BLOCK_FOR_INSN (p) != bb
+      || GET_CODE (PATTERN (p)) != SET)
+    return 0;
+  set = PATTERN (p);
+  return rtx_equal_p (SET_DEST (set), from)
+    && rtx_equal_p (SET_SRC (set), temp);
+}
+
 /* Perform constant and copy propagation on INSN.
    The result is non-zero if a change was made.  */
 
@@ -5536,6 +5582,8 @@ cprop_insn (bb, insn, alter_jumps)
 	       && REGNO (src) >= FIRST_PSEUDO_REGISTER
 	       && REGNO (src) != regno)
 	{
+          if (pdp10_cprop_cursor_update (bb, insn, reg_used->reg_rtx, src))
+            continue;
 	  if (try_replace_reg (reg_used->reg_rtx, src, insn))
 	    {
 	      changed = 1;
