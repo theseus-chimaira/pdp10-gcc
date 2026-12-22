@@ -6738,6 +6738,65 @@ pdp10_pre_split_pointer (struct expr *expr, sbitmap inserted)
   return 0;
 }
 
+/* Classify the quotient and remainder of a native two- or four-byte
+   word index.  Both widths can appear in the same function when a
+   logical index selects elements of different scalar types.  */
+static int
+pdp10_pre_index_part (rtx x, rtx *input)
+{
+  rtx reg;
+  int kind;
+
+  if (GET_MODE (x) != SImode) return 0;
+  if (GET_CODE (x) == AND)
+    {
+      reg = XEXP (x, 0);
+      if (XEXP (x, 1) == GEN_INT (1)) kind = 1;
+      else if (XEXP (x, 1) == GEN_INT (3)) kind = 2;
+      else return 0;
+    }
+  else if (GET_CODE (x) == UNSPEC && XINT (x, 1) == UNSPEC_SHIFTRT
+           && XVECLEN (x, 0) == 2)
+    {
+      reg = XVECEXP (x, 0, 0);
+      if (XVECEXP (x, 0, 1) == GEN_INT (1)) kind = 4;
+      else if (XVECEXP (x, 0, 1) == GEN_INT (2)) kind = 8;
+      else return 0;
+    }
+  else return 0;
+  if (!REG_P (reg) || !REG_USERVAR_P (reg)) return 0;
+  *input = reg;
+  return kind;
+}
+
+/* Retaining two complete decompositions of the same index can create
+   four carriers for one cheap input.  Prefer local extraction only
+   when both quotient/remainder pairs are actual PRE deletions and
+   neither needs edge insertion.  Single-width reuse is unaffected. */
+static int
+pdp10_pre_mixed_index (struct expr *expr, sbitmap inserted)
+{
+  rtx input, other_input;
+  struct expr *other;
+  unsigned int i;
+  int kind, parts;
+
+  parts = pdp10_pre_index_part (expr->expr, &input);
+  if (!parts || !pdp10_pre_has_deletion (expr)) return 0;
+  for (i = 0; i < expr_hash_table_size; ++i)
+    for (other = expr_hash_table[i]; other; other = other->next_same_hash)
+      {
+        if (other == expr || TEST_BIT (inserted, other->bitmap_index))
+          continue;
+        kind = pdp10_pre_index_part (other->expr, &other_input);
+        if (kind && !(parts & kind) && rtx_equal_p (input, other_input)
+            && pdp10_pre_has_deletion (other))
+          parts |= kind;
+        if (parts == 15) return 1;
+      }
+  return 0;
+}
+
 static void
 pdp10_filter_call_loads (struct edge_list *edges)
 {
@@ -6756,6 +6815,7 @@ pdp10_filter_call_loads (struct edge_list *edges)
           && (pdp10_pre_call_cheap (expr)
               || pdp10_pre_repeated_argument_load (expr)
               || pdp10_pre_split_pointer (expr, inserted)
+              || pdp10_pre_mixed_index (expr, inserted)
               || pdp10_pre_cheap_join (expr, inserted)))
         SET_BIT (excluded, expr->bitmap_index);
   for (bb = 0; bb < n_basic_blocks; ++bb)
