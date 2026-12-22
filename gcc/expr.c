@@ -12537,8 +12537,12 @@ expand_expr (exp, target, tmode, modifier)
 	      if (GET_MODE_SIZE (mode2) < GET_MODE_SIZE (word_mode))
 		mode2 = word_mode;
 
+	      /* A narrow field used in an address sum is still a value load.
+		 Legalize its word address before wrapping it in ZERO_EXTRACT;
+		 an unoptimized pointer parameter may itself live in memory.
+		 Constant-address/initializer expressions must remain inert. */
 	      if (modifier == EXPAND_CONST_ADDRESS
-		  || modifier == EXPAND_SUM || modifier == EXPAND_INITIALIZER)
+		  || modifier == EXPAND_INITIALIZER)
 		op0 = adjust_address_nv (op0, mode2, word_offset);
 	      else
 		op0 = adjust_address (op0, mode2, word_offset);
