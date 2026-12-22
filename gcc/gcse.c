@@ -6667,6 +6667,77 @@ pdp10_pre_cheap_join (struct expr *expr, sbitmap inserted)
   return 0;
 }
 
+/* Classify the cheap word coordinate and descriptor portions of a
+   local byte pointer.  Separate PRE carriers can keep both parts live
+   in addition to the original pointer.  */
+static int
+pdp10_pre_pointer_part (rtx x, rtx *input)
+{
+  rtx reg;
+  int kind;
+
+  if (GET_MODE (x) != SImode) return 0;
+  if (GET_CODE (x) == AND && XEXP (x, 1) == GEN_INT (0777777))
+    kind = 1;
+  else if (GET_CODE (x) == LSHIFTRT && GET_CODE (XEXP (x, 1)) == NEG)
+    {
+      rtx shift = XEXP (XEXP (x, 1), 0);
+      if (shift == GEN_INT (-24)) kind = 2;
+      else if (shift == GEN_INT (-30)) kind = 4;
+      else return 0;
+    }
+  else return 0;
+  reg = XEXP (x, 0);
+  if (!REG_P (reg) || !REG_POINTER (reg) || !REG_USERVAR_P (reg))
+    return 0;
+  *input = reg;
+  return kind;
+}
+
+static int
+pdp10_pre_has_deletion (struct expr *expr)
+{
+  struct occr *o;
+  for (o = expr->antic_occr; o; o = o->next)
+    if (TEST_BIT (pre_delete_map[BLOCK_FOR_INSN (o->insn)->index],
+                  expr->bitmap_index))
+      return 1;
+  return 0;
+}
+
+/* When PRE would retain both word and descriptor parts of an existing
+   pointer, prefer their local extraction.  Require actual deletions
+   of both the word coordinate and complete P/S descriptor, with no
+   edge insertion.  Reuse of the position alone remains profitable
+   in common packed-pointer arithmetic; it is not sufficient evidence
+   of redundant descriptor carriers.  Do not disable GCSE
+   for unrelated expressions or change its availability analysis.  */
+static int
+pdp10_pre_split_pointer (struct expr *expr, sbitmap inserted)
+{
+  rtx input, other_input;
+  struct expr *other;
+  unsigned int i;
+  int kind, other_kind, parts;
+
+  kind = pdp10_pre_pointer_part (expr->expr, &input);
+  if (!kind || !pdp10_pre_has_deletion (expr)) return 0;
+  parts = kind;
+  for (i = 0; i < expr_hash_table_size; ++i)
+    for (other = expr_hash_table[i]; other; other = other->next_same_hash)
+      {
+        if (other == expr || TEST_BIT (inserted, other->bitmap_index))
+          continue;
+        other_kind = pdp10_pre_pointer_part (other->expr, &other_input);
+        if (other_kind && !(parts & other_kind)
+            && rtx_equal_p (input, other_input)
+            && pdp10_pre_has_deletion (other))
+          parts |= other_kind;
+        if ((parts & 3) == 3) return 1;
+      }
+  return 0;
+}
+
 static void
 pdp10_filter_call_loads (struct edge_list *edges)
 {
@@ -6684,6 +6755,7 @@ pdp10_filter_call_loads (struct edge_list *edges)
       if (!TEST_BIT (inserted, expr->bitmap_index)
           && (pdp10_pre_call_cheap (expr)
               || pdp10_pre_repeated_argument_load (expr)
+              || pdp10_pre_split_pointer (expr, inserted)
               || pdp10_pre_cheap_join (expr, inserted)))
         SET_BIT (excluded, expr->bitmap_index);
   for (bb = 0; bb < n_basic_blocks; ++bb)
