@@ -2532,6 +2532,36 @@ pdp10_aligned_memop_length_p (len)
     && (unsigned HOST_WIDE_INT) tree_low_cst (len, 1)
        <= (unsigned HOST_WIDE_INT) 01000000 * UNITS_PER_WORD;
 }
+
+/* Return NULL_RTX if a normal call is cheaper.  Probe only side-effect-
+   free constant addresses and discard uncommitted setup for rejected
+   expansions.  Dynamic operands must be evaluated exactly once. */
+static rtx
+pdp10_expand_aligned_builtin_memop (tree dest, tree src, tree len,
+                                   unsigned HOST_WIDE_INT fill, int ignore)
+{
+  rtx original = const0_rtx;
+  rtx word, source;
+  int direct = TREE_CONSTANT (dest) && !TREE_SIDE_EFFECTS (dest)
+    && (!src || (TREE_CONSTANT (src) && !TREE_SIDE_EFFECTS (src)));
+
+  if (direct)
+    start_sequence ();
+  word = pdp10_memop_word_address (dest, ignore ? 0 : &original);
+  source = src ? pdp10_memop_word_address (src, 0) : NULL_RTX;
+  if (direct)
+    {
+      rtx seq = get_insns ();
+      end_sequence ();
+      if (!pdp10_aligned_memop_inline_p (word, source,
+                                        tree_low_cst (len, 1), fill))
+        return NULL_RTX;
+      if (seq)
+        emit_insn (seq);
+    }
+  pdp10_expand_aligned_memop (word, source, tree_low_cst (len, 1), fill);
+  return original;
+}
 #endif
 
 /* Expand a call to the memcpy builtin, with arguments in ARGLIST.
@@ -2626,12 +2656,8 @@ expand_builtin_memcpy (arglist, target, mode, ignore)
       if (dest_align == BITS_PER_WORD && src_align == BITS_PER_WORD
           && pdp10_aligned_memop_length_p (len))
         {
-          rtx original = const0_rtx;
-          rtx word = pdp10_memop_word_address (dest, ignore ? 0 : &original);
-          rtx source = pdp10_memop_word_address (src, 0);
-          pdp10_expand_aligned_memop (word, source,
-                                     tree_low_cst (len, 1), 0);
-          return original;
+          return pdp10_expand_aligned_builtin_memop (dest, src, len, 0,
+                                                       ignore);
         }
 #endif
 
@@ -2734,6 +2760,20 @@ expand_builtin_strcpy (exp, target, mode)
   len = c_strlen (TREE_VALUE (TREE_CHAIN (arglist)));
   if (len == 0)
     return 0;
+
+#ifdef __PDP10_H__
+  /* On local-address PDP-10 CPUs, a byte copy with unproven word
+     alignment needs two byte pointers, a count, and a five-instruction
+     loop (plus pointer normalization).  A strcpy call needs only two
+     arguments and PUSHJ.  Keep the shared routine in this case rather
+     than converting it to an inline memcpy loop.  Retain the compact
+     literal-store and aligned-word paths for provably aligned addresses. */
+  if (!TARGET_EXTENDED && !TARGET_STRING
+      && !TREE_CONSTANT (TREE_VALUE (arglist))
+      && get_pointer_alignment (TREE_VALUE (arglist), BIGGEST_ALIGNMENT)
+         < BITS_PER_WORD)
+    return 0;
+#endif
 
   len = size_binop (PLUS_EXPR, len, ssize_int (1));
   chainon (arglist, build_tree_list (NULL_TREE, len));
@@ -2897,13 +2937,10 @@ expand_builtin_memset (exp, target, mode, ignore)
 #ifdef __PDP10_H__
       if (dest_align == BITS_PER_WORD && pdp10_aligned_memop_length_p (len))
         {
-          rtx original = const0_rtx;
-          rtx word = pdp10_memop_word_address (dest, ignore ? 0 : &original);
           unsigned HOST_WIDE_INT fill = TREE_INT_CST_LOW (val)
             & (((unsigned HOST_WIDE_INT) 1 << BITS_PER_UNIT) - 1);
-          pdp10_expand_aligned_memop (word, NULL_RTX,
-                                     tree_low_cst (len, 1), fill);
-          return original;
+          return pdp10_expand_aligned_builtin_memop (dest, NULL_TREE, len,
+                                                       fill, ignore);
         }
 #endif
 
@@ -3201,11 +3238,14 @@ expand_builtin_strcmp (exp, target, mode)
     }
 
 #ifdef __PDP10_H__
-  /* PDP-10 has no enabled cmpstrsi pattern.  For size optimization,
-     keep the smaller string library call rather than adding a length
-     argument and pulling in the larger memcmp implementation.  The
-     constant and empty-string folds above remain available.  */
-  if (optimize_size)
+  /* PDP-10 has no enabled cmpstrsi pattern.  On the local-address
+     machines, replacing strcmp with memcmp adds a length argument
+     and can pull in the larger word/byte comparison routine.  The
+     ordinary optimization levels must also account for resident RAM;
+     keep the smaller call unless a constant or empty-string fold
+     above has removed the call entirely.  Preserve the previous
+     size-only behavior for extended addressing. */
+  if (optimize_size || (!TARGET_EXTENDED && !TARGET_STRING))
     return 0;
 #endif
 

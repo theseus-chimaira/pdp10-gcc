@@ -354,6 +354,33 @@ pdp10_split_float_double (rtx x, unsigned HOST_WIDE_INT *high,
     + ((y[2] >> 24) & 0xffUL);
 }
 
+/* A positive D-format power of two changes only the exponent after
+   normalization.  On CPUs without DFMP/DFDV use one compact, shared
+   scaling routine rather than linking a full multiply/divide kernel.
+   This also avoids the reciprocal fold changing the runtime dependency. */
+int
+pdp10_expand_soft_dfscale (rtx target, rtx value, rtx constant, int divide)
+{
+  unsigned HOST_WIDE_INT hi, lo;
+  HOST_WIDE_INT exponent;
+
+  if (!PDP10_BARE_LIBGCC_CONVERSIONS || TARGET_KI10up || TARGET_GFLOAT
+      || !optimize || GET_CODE (constant) != CONST_DOUBLE
+      || GET_MODE (constant) != DFmode)
+    return 0;
+  pdp10_split_float_double (constant, &hi, &lo);
+  if ((hi & ((unsigned HOST_WIDE_INT) SIGN_BIT | 0777777777UL))
+      != 0400000000UL || lo != 0)
+    return 0;
+  exponent = ((hi >> 27) & 0377) - 0201;
+  if (divide)
+    exponent = -exponent;
+  emit_library_call_value (gen_rtx_SYMBOL_REF (Pmode, "__pdp10_dfscale"),
+                           target, LCT_NORMAL, DFmode, 2,
+                           value, DFmode, GEN_INT (exponent), SImode);
+  return 1;
+}
+
 /* Split an integer or floating constant for a physical pair move.  */
 static void
 pdp10_split_move_constant (rtx x, unsigned HOST_WIDE_INT *high,
@@ -17893,6 +17920,70 @@ pdp10_pdp6_block_blt (HOST_WIDE_INT words, rtx dst, rtx src,
   blt = PDP6_SETZM_CORE + PDP6_MOVEI + PDP6_HRLI_DIRECT
     + PDP6_BLT_CORE_TAIL_MIN + (words - 1) * PDP6_BLT_CORE_STEP;
   return scalar < blt ? 0 : old;
+}
+
+/* Duplicating a top-tested loop header removes an entry jump, not
+   a per-iteration jump.  Leave small checks and pure computations
+   available to the loop optimizer.  On local-address CPUs a long
+   header with a memory update must execute that update on both paths;
+   it is not a loop-invariant condition that can be hoisted, and the
+   duplicate is likely to survive into resident text.  Use the early
+   RTL count as a conservative bound before reload has fixed lengths. */
+int
+pdp10_loop_header_copy_p (rtx first, rtx last, int count)
+{
+  rtx p, set;
+
+  if (TARGET_EXTENDED || TARGET_KL10up || count <= 8)
+    return 1;
+  for (p = first; p != last; p = NEXT_INSN (p))
+    if (GET_CODE (p) == INSN
+        && (set = single_set (p)) != NULL_RTX
+        && GET_CODE (SET_DEST (set)) == MEM)
+      return 0;
+  return 1;
+}
+
+/* Compare the incremental resident-word cost of a direct aligned
+   transfer against three argument loads and PUSHJ.  The byte-pointer
+   literals used by a call can be shared by other calls to the same
+   objects.  Whole-word copies need two scalar instructions per word
+   or three for BLT.  An 18-bit tail uses MOVE/HLLM; other tails can
+   require MOVE/LSH/DPB and a byte-pointer literal.  A zero fill has
+   one store per word or a seed and three BLT instructions.  Its tail
+   needs HRRZS or a zero load, DPB and a byte-pointer literal.
+   Prefer inline on ties to avoid a call and a possible new library
+   dependency.  Unknown or indexed addresses and nonzero fills retain
+   their existing lowering: their setup cost is not covered here. */
+int
+pdp10_aligned_memop_inline_p (rtx dst, rtx src, HOST_WIDE_INT length,
+                              unsigned HOST_WIDE_INT fill)
+{
+  HOST_WIDE_INT words = length / UNITS_PER_WORD;
+  HOST_WIDE_INT tail = length % UNITS_PER_WORD;
+  HOST_WIDE_INT cost;
+  int blt;
+
+  if (TARGET_EXTENDED || !CONSTANT_ADDRESS_P (dst)
+      || GET_CODE (dst) == CONST_INT
+      || (src && (!CONSTANT_ADDRESS_P (src) || GET_CODE (src) == CONST_INT))
+      || (!src && fill))
+    return 1;
+
+  blt = pdp10_pdp6_block_blt (words, dst, src, fill);
+  if (src)
+    {
+      cost = blt ? 3 : 2 * words;
+      if (tail)
+        cost += tail == 2 ? 2 : 4;
+    }
+  else
+    {
+      cost = blt ? 4 : words;
+      if (tail)
+        cost += tail == 2 ? 1 : 3;
+    }
+  return cost <= 4;
 }
 
 /* The caller has established first-byte alignment and a constant C-byte

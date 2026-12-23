@@ -6269,8 +6269,14 @@
   [(set (match_operand:DF 0 "register_operand" "")
 	(mult:DF (match_operand:DF 1 "register_operand" "")
 		 (match_operand:DF 2 "general_operand" "")))]
-  "TARGET_KI10up"
-  "")
+  "TARGET_KI10up || (PDP10_BARE_LIBGCC_CONVERSIONS && optimize)"
+  "if (!TARGET_KI10up)
+     {
+       if (pdp10_expand_soft_dfscale (operands[0], operands[1],
+                                     operands[2], 0))
+         DONE;
+       FAIL;
+     }")
 
 (define_insn "*DFMP"
   [(set (match_operand:DF 0 "register_operand" "=r")
@@ -6308,8 +6314,14 @@
   [(set (match_operand:DF 0 "register_operand" "")
 	(div:DF (match_operand:DF 1 "register_operand" "")
 		(match_operand:DF 2 "general_operand" "")))]
-  "TARGET_KI10up"
-  "")
+  "TARGET_KI10up || (PDP10_BARE_LIBGCC_CONVERSIONS && optimize)"
+  "if (!TARGET_KI10up)
+     {
+       if (pdp10_expand_soft_dfscale (operands[0], operands[1],
+                                     operands[2], 1))
+         DONE;
+       FAIL;
+     }")
 
 (define_insn "*DFDV"
   [(set (match_operand:DF 0 "register_operand" "=r")
@@ -7615,6 +7627,55 @@
 		      (const_int 1)
 		      (const_int 2)))
    (set_attr "skip" "no,yes,yes,yes,yes")])
+
+;; A mask that clears the sign bit proves a nonnegative word.
+;; If the unsigned comparison subsequently biases both operands by
+;; SIGNBIT, undo the bias before the branch.  Preserve the masked
+;; value's computation and require the biased value to be dead.
+(define_peephole2
+  [(set (match_operand:SI 0 "register_operand" "")
+        (and:SI (match_operand:SI 1 "reg_or_mem_operand" "")
+                (match_operand:SI 2 "const_int_operand" "")))
+   (set (match_dup 0)
+        (xor:SI (match_dup 0) (const_int SIGNBIT)))
+   (set (pc)
+        (if_then_else (match_operator 3 "pdp10_comparison_operator"
+                       [(match_dup 0)
+                        (match_operand:SI 4 "const_int_operand" "")])
+                      (label_ref (match_operand 5 "" ""))
+                      (pc)))]
+  "optimize && !TARGET_EXTENDED
+   && INTVAL (operands[2]) >= 0
+   && INTVAL (operands[2]) < (HOST_WIDE_INT) (1ULL << 35)
+   && INTVAL (operands[4]) < 0
+   && peep2_reg_dead_p (3, operands[0])"
+  [(set (match_dup 0) (and:SI (match_dup 1) (match_dup 2)))
+   (set (pc)
+        (if_then_else (match_op_dup 3 [(match_dup 0) (match_dup 4)])
+                      (label_ref (match_dup 5)) (pc)))]
+  "operands[4] = GEN_INT (INTVAL (operands[4]) ^ (-(HOST_WIDE_INT) (1ULL << 35)));")
+
+;; The same proof applies when combine has already absorbed the
+;; sign bias into the unsigned range branch (in particular at -Os).
+(define_peephole2
+  [(set (match_operand:SI 0 "register_operand" "")
+        (and:SI (match_operand:SI 1 "reg_or_mem_operand" "")
+                (match_operand:SI 2 "const_int_operand" "")))
+   (set (pc)
+        (if_then_else (match_operator 3 "pdp10_comparison_operator"
+                       [(xor:SI (match_dup 0) (const_int SIGNBIT))
+                        (match_operand:SI 4 "const_int_operand" "")])
+                      (label_ref (match_operand 5 "" ""))
+                      (pc)))]
+  "optimize && !TARGET_EXTENDED
+   && INTVAL (operands[2]) >= 0
+   && INTVAL (operands[2]) < (HOST_WIDE_INT) (1ULL << 35)
+   && INTVAL (operands[4]) < 0"
+  [(set (match_dup 0) (and:SI (match_dup 1) (match_dup 2)))
+   (set (pc)
+        (if_then_else (match_op_dup 3 [(match_dup 0) (match_dup 4)])
+                      (label_ref (match_dup 5)) (pc)))]
+  "operands[4] = GEN_INT (INTVAL (operands[4]) ^ (-(HOST_WIDE_INT) (1ULL << 35)));")
 
 ;; V1990: fold a dead, ordinary word-load AC into CAM after reload.
 ;; For an intervening unit update of the sole address AC, use -1(AC)

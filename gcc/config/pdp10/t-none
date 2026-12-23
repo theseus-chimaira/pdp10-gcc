@@ -53,7 +53,7 @@ LIB2FUNCS_EXCLUDE = _fixunsdfsi _floatunsidf _floatdidf _floatdisf _fixunsdfdi _
 # bare-only ownership names merely to avoid local-label collisions.
 LIB1ASMSRC = pdp10/libgcc1.s
 LIB1ASMFUNCS = _main _divdi3 _udivsi3 _umodsi3 _fixsfsi _fixunssfsi _fixunssfdi _fixsfdi _fixdfsi _fixunsdfdi _fixdfdi \
-	_floatsisf _floatsidf _floatunssisf _floatunsidf _floatdidf _floatdisf _cmpdf2 _truncdfsf2 \
+	_floatsisf _floatsidf _floatunssisf _floatunsidf _floatdidf _floatdisf _cmpdf2 _truncdfsf2 _pdp10_dfscale \
 	BADL6 BADL7 BADL8 BADL9 BADLH BADX6 BADX7 BADX8 BADXH
 
 # The raw signed/unsigned reverse conversions share one member each.

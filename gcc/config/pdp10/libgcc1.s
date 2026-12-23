@@ -190,6 +190,53 @@ FUNC(divdf3):
 	HALT
 #endif
 
+#ifdef L_pdp10_dfscale
+/* Exact positive power-of-two D-format scaling.  AC1:2 is the input
+   and result, AC3 is the signed exponent delta.  Match the existing
+   software kernels: ignore the redundant continuation sign, normalize
+   noncanonical finite fractions, return canonical zero, and wrap the
+   exponent modulo 256.  No rounding is necessary.  AC4:5 are scratch. */
+        GLOBAL(FUNC(pdp10_dfscale))
+FUNC(pdp10_dfscale):
+        MOVE 4,1
+        TLZ 2,0400000
+        JUMPGE 1,%Lscale_mag
+        MOVN 2,2
+        TLZ 2,0400000
+        SETCM 1,1
+        SKIPN 2,2
+         ADDI 1,1
+%Lscale_mag:
+        MOVE 5,1
+        LSH 5,-033
+        ANDI 5,0377
+        TLZ 1,0777000
+        JUMPN 1,%Lscale_norm
+        JUMPE 2,%Lscale_zero
+%Lscale_norm:
+        TLNE 1,0400
+         JRST %Lscale_pack
+        ASHC 1,1
+        SOJA 5,%Lscale_norm
+%Lscale_pack:
+        ADD 5,3
+        ANDI 5,0377
+        LSH 5,033
+        IOR 1,5
+        JUMPGE 4,%Lscale_done
+        MOVN 2,2
+        TLZ 2,0400000
+        SETCM 1,1
+        SKIPN 2,2
+         ADDI 1,1
+        TLO 2,0400000
+%Lscale_done:
+        POPJ 17,
+%Lscale_zero:
+        SETZB 1,2
+        POPJ 17,
+#endif
+
 /* Native arithmetic alternatives are selected by the architecture
    multilib build, never added to the portable archive. */
 #if defined(L_166_muldf3) || defined(L_166_divdf3)

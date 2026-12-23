@@ -258,6 +258,10 @@ extern int	pdp10_pair_load_low_first PARAMS ((rtx, rtx));
 extern int	pdp10_expand_move_4 PARAMS ((rtx destination, rtx source));
 extern int	pdp10_expand_movstrsi PARAMS ((rtx *operands));
 extern int	pdp10_expand_memmove_words PARAMS ((rtx destination, rtx source, rtx length));
+extern int pdp10_expand_soft_dfscale PARAMS ((rtx, rtx, rtx, int));
+extern int pdp10_loop_header_copy_p PARAMS ((rtx, rtx, int));
+extern int pdp10_aligned_memop_inline_p PARAMS ((rtx, rtx, HOST_WIDE_INT,
+                                               unsigned HOST_WIDE_INT));
 extern void pdp10_expand_aligned_memop PARAMS ((rtx, rtx, HOST_WIDE_INT,
                                                unsigned HOST_WIDE_INT));
 extern int	pdp10_expand_clrstrsi PARAMS ((rtx *operands));

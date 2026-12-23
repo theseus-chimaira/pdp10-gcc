@@ -2461,6 +2461,78 @@ pdp10_size_frame_movable (struct loop *loop, struct movable *m)
   return 0;
 }
 
+/* A fixed typed byte-pointer residual consists of two consecutive
+   invariant groups: extract P/S and advance it with IBP, then merge
+   that field into the address.  Keeping the groups in a short leaf
+   loop entails the same static instructions plus a repeatedly live
+   copy of the input pointer.  Permit the ordinary invariant motion
+   of these proven groups at -Os, but not arbitrary pointer arithmetic
+   or re-hoisting through an enclosing loop. */
+static int
+pdp10_size_byte_pointer_movable (struct loop *loop, struct movable *m)
+{
+  rtx p, q, set, x, note, src = m->set_src;
+  int i, budget = 24;
+  if ((!TARGET_166 && !TARGET_KA10) || TARGET_EXTENDED
+      || LOOP_INFO (loop)->has_call || m->global || m->partial
+      || m->cond || m->dependencies || m->forces || m->match
+      || m->consec < 2 || m->consec > 3
+      || !REG_P (m->set_dest)
+      || LOOP_REGS (loop)->array[m->regno].moved_once
+      || loop_invariant_p (loop, src) != 1)
+    return 0;
+  for (p = NEXT_INSN (loop->start); p && p != loop->end; p = NEXT_INSN (p))
+    {
+      if (GET_CODE (p) == NOTE && NOTE_LINE_NUMBER (p) == NOTE_INSN_LOOP_BEG)
+        return 0;
+      if (INSN_P (p) && --budget < 0)
+        return 0;
+    }
+  p = m->insn;
+  for (i = 0; i < m->consec; ++i)
+    {
+      p = next_nonnote_insn (p);
+      if (!p || GET_CODE (p) != INSN || !(set = single_set (p))
+          || !rtx_equal_p (SET_DEST (set), m->set_dest))
+        return 0;
+    }
+  note = find_reg_note (p, REG_EQUAL, NULL_RTX);
+  if (REG_P (src) && note
+      && pdp10_cse_typed_residual_p (XEXP (note, 0))
+      && rtx_equal_p (XVECEXP (XEXP (note, 0), 0, 0), src))
+    return 1;
+
+  /* The first group itself has no equivalence note: verify each IBP
+     and the dependent merge's typed residual note. */
+  if (GET_CODE (src) != AND || !REG_P (XEXP (src, 0))
+      || GET_CODE (XEXP (src, 1)) != CONST_INT
+      || INTVAL (XEXP (src, 1)) != -262144)
+    return 0;
+  for (q = m->insn, i = 0; i < m->consec; ++i)
+    {
+      q = next_nonnote_insn (q);
+      x = SET_SRC (single_set (q));
+      if (GET_CODE (x) != UNSPEC || XINT (x, 1) != UNSPEC_ADJBP
+          || !rtx_equal_p (XVECEXP (x, 0, 0), m->set_dest)
+          || XVECEXP (x, 0, 1) != const1_rtx)
+        return 0;
+    }
+  q = next_nonnote_insn (p);
+  if (!q || GET_CODE (q) != INSN || !(set = single_set (q))
+      || GET_CODE (SET_SRC (set)) != PLUS
+      || !reg_mentioned_p (m->set_dest, SET_SRC (set)))
+    return 0;
+  q = next_nonnote_insn (q);
+  if (!q || GET_CODE (q) != INSN
+      || !(note = find_reg_note (q, REG_EQUAL, NULL_RTX)))
+    return 0;
+  x = XEXP (note, 0);
+  return pdp10_cse_typed_residual_p (x)
+    && rtx_equal_p (XVECEXP (x, 0, 0), XEXP (src, 0))
+    && GET_CODE (XVECEXP (x, 0, 1)) == CONST_INT
+    && INTVAL (XVECEXP (x, 0, 1)) == m->consec;
+}
+
 /* Move the complete invariant BLT setup only out of the loop that
    owns its original transfer sequence.  Re-hoisting it across an outer
    loop lengthens the saved carrier's lifetime and can cause spills.
@@ -2744,6 +2816,7 @@ move_movables (loop, movables, threshold, insn_count)
     {
       if (optimize_size && !pdp10_size_frame_movable (loop, m)
           && !pdp10_size_blt_movable (loop, m)
+          && !pdp10_size_byte_pointer_movable (loop, m)
           && !pdp10_size_deposit_constant (loop, m))
         continue;
       if (pdp10_local_byte_store_constant (loop, m))

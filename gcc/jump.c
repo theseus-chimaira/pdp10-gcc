@@ -371,6 +371,11 @@ duplicate_loop_exit_test (loop_start)
 
   lastexit = insn;
 
+#ifdef TARGET_LOOP_HEADER_COPY_P
+  if (!TARGET_LOOP_HEADER_COPY_P (exitcode, lastexit, num_insns))
+    return 0;
+#endif
+
   /* See if any insn sets a register only used in the loop exit code and
      not a user variable.  If so, replace it with a new register.  */
   for (insn = exitcode; insn != lastexit; insn = NEXT_INSN (insn))

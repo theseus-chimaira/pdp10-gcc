@@ -362,7 +362,18 @@ pdp10_contiguous_terminal_fanin (basic_block bb, basic_block join)
       if (e->src->index < first)
         first = e->src->index;
     }
-  if (!last_fall || guards < 2)
+  if (!last_fall || !guards)
+    return 0;
+
+  /* A single guard around a contiguous arm is also a terminal fan-in.
+     For a skip-format comparison, either direction needs a branch
+     over the arm or the epilogue.  Moving the epilogue first adds a
+     compensation jump on the arm's path.  Keep the original layout
+     even when the arm contains calls; the CFG below proves that it
+     has no other entry and rejoins the same return.  */
+  if (guards == 1
+      && (join != ret || recog_memoized (bb->end) < 0
+          || get_attr_skip (bb->end) != SKIP_YES))
     return 0;
 
   /* The other exit must be part of the same isolated region. */

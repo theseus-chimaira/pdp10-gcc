@@ -1545,6 +1545,11 @@ do {								\
   ((optimize_size && TARGET_166 && !TARGET_EXTENDED) \
    ? COSTS_N_INSNS (2) : (COST))
 
+/* A loop header with a substantial mandatory update costs more to
+   duplicate than the single entry jump it removes.  */
+#define TARGET_LOOP_HEADER_COPY_P(FIRST, LAST, COUNT) \
+  pdp10_loop_header_copy_p ((FIRST), (LAST), (COUNT))
+
 /* A native word subtraction is tied to its first operand.  When
    that operand is invariant and a distinct basic IV is subtracted,
    the original loop must copy the invariant before the subtraction. */
