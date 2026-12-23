@@ -6010,7 +6010,11 @@ print_word_pointer (stream, x, flags)
       break;
 
     case CONST_INT:
-      pdp10_print_address (stream, INTVAL (x));
+      /* Match the symbolic word-pointer path above: the target address
+         field contains only address bits.  Keep the full-width numeric
+         printer checked for non-address operands and preserve complete
+         byte pointers in pdp10_print_operand_address.  */
+      pdp10_print_address (stream, INTVAL (x) & ADDRESS_MASK);
       break;
 
     default:
