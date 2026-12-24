@@ -4644,6 +4644,52 @@ pdp10_local_call_mask (rtx x, rtx def, rtx use)
     && (use_arg || pdp10_local_branch_operand (use));
 }
 
+/* A fixed memory reload occupies the same instruction count as a
+   copy of its value on the early machines (one word, or two for DI).
+   Across a long chain of terminal diagnostic arms, retaining several
+   such values creates saved accumulators even on the live fallthrough
+   path.  Prefer local loads when the interval contains multiple
+   terminal calls and no returning call.  For a two-word pair, even
+   a single terminal arm can make the reload cheaper than preserving
+   the pair for the next check.  This is a profitability
+   condition, not a change to the available-expression proof. */
+static int
+pdp10_classic_terminal_load (rtx x, rtx def, rtx use)
+{
+  rtx a, p;
+  int i, start, end, terminal = 0;
+  if (!TARGET_166 || TARGET_EXTENDED || !optimize_size
+      || GET_CODE (x) != MEM || MEM_VOLATILE_P (x)
+      || (GET_MODE (x) != QImode && GET_MODE (x) != HImode
+          && GET_MODE (x) != SImode && GET_MODE (x) != DImode))
+    return 0;
+  a = XEXP (x, 0);
+  if (GET_CODE (a) == CONST)
+    {
+      a = XEXP (a, 0);
+      if (GET_CODE (a) != PLUS || GET_CODE (XEXP (a, 1)) != CONST_INT)
+        return 0;
+      a = XEXP (a, 0);
+    }
+  if (GET_CODE (a) != SYMBOL_REF)
+    return 0;
+  start = INSN_CUID (def);
+  end = INSN_CUID (use);
+  if (end <= start || end - start > 512)
+    return 0;
+  for (i = start + 1; i < end; ++i)
+    {
+      p = CUID_INSN (i);
+      if (GET_CODE (p) == CALL_INSN)
+        {
+          if (!find_reg_note (p, REG_NORETURN, NULL_RTX))
+            return 0;
+          ++terminal;
+        }
+    }
+  return terminal >= (GET_MODE (x) == DImode ? 1 : 3);
+}
+
 /* Expression computed by insn is available and the substitution is legal,
    so try to perform the substitution.
 
@@ -4668,7 +4714,8 @@ handle_avail_expr (insn, expr)
   expr_set = single_set (insn_computes_expr);
   if (!expr_set)
     abort ();
-  if (pdp10_local_call_mask (expr->expr, insn_computes_expr, insn))
+  if (pdp10_local_call_mask (expr->expr, insn_computes_expr, insn)
+      || pdp10_classic_terminal_load (expr->expr, insn_computes_expr, insn))
     return 0;
 
   /* A direct word reload that feeds a local call argument takes the
@@ -7128,6 +7175,31 @@ pdp10_pre_scaled_index (struct expr *expr, sbitmap inserted,
   return 0;
 }
 
+/* PRE must price the same wide load as classic GCSE.  Otherwise it
+   can recreate the long-lived pair that the earlier pass deliberately
+   left local.  Restrict this to actual deletion chains without edge
+   insertion; all redundant occurrences must have a preceding direct
+   load separated by a terminal diagnostic arm. */
+static int
+pdp10_pre_terminal_load (struct expr *expr)
+{
+  struct occr *o, *a;
+  int count = 0, index = expr->bitmap_index;
+  if (!optimize_size || GET_MODE (expr->expr) != DImode)
+    return 0;
+  for (o = expr->antic_occr; o; o = o->next)
+    {
+      if (!TEST_BIT (pre_delete_map[BLOCK_FOR_INSN (o->insn)->index], index))
+        continue;
+      for (a = expr->avail_occr; a; a = a->next)
+        if (pdp10_classic_terminal_load (expr->expr, a->insn, o->insn))
+          break;
+      if (!a) return 0;
+      ++count;
+    }
+  return count >= 3;
+}
+
 static void
 pdp10_filter_call_loads (struct edge_list *edges)
 {
@@ -7145,7 +7217,8 @@ pdp10_filter_call_loads (struct edge_list *edges)
       if (TEST_BIT (inserted, expr->bitmap_index)
           ? (pdp10_pdp6_speed_active ()
              && pdp10_pre_scaled_index (expr, inserted, edges))
-          : (pdp10_pre_call_cheap (expr)
+          : (pdp10_pre_terminal_load (expr)
+             || pdp10_pre_call_cheap (expr)
              || pdp10_pre_argument_carrier (expr)
              || pdp10_pre_repeated_argument_load (expr)
              || pdp10_pre_split_pointer (expr, inserted)

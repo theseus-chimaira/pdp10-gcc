@@ -2055,6 +2055,40 @@ pdp10_cse_call_local_p (rtx first)
   return i == max_reg;
 }
 
+/* A chain of terminal branches has no returning use of the
+   diagnostic-arm call state.  A wide direct load carried from one
+   check to another can nonetheless force a saved accumulator pair.
+   Keep the existing size-mode CSE expiry limited to straight-line
+   functions with multiple terminal calls and at most one returning
+   call (for example the entry initialization call). */
+static int pdp10_cse_terminal_chain;
+
+static int
+pdp10_cse_terminal_chain_p (rtx first)
+{
+  rtx p;
+  int terminal = 0, returning = 0;
+  if (!TARGET_166 || TARGET_EXTENDED || !optimize_size
+      || current_function_calls_setjmp
+      || current_function_has_nonlocal_label
+      || current_function_has_nonlocal_goto)
+    return 0;
+  for (p = first; p; p = NEXT_INSN (p))
+    {
+      if (GET_CODE (p) == NOTE
+          && NOTE_LINE_NUMBER (p) == NOTE_INSN_LOOP_BEG)
+        return 0;
+      if (GET_CODE (p) == CALL_INSN)
+        {
+          if (find_reg_note (p, REG_NORETURN, NULL_RTX))
+            ++terminal;
+          else if (!SIBLING_CALL_P (p) && ++returning > 1)
+            return 0;
+        }
+    }
+  return terminal >= 3;
+}
+
 /* Retain ordinary CSE, but do not lengthen an originally expired pseudo
    across a basic-block boundary solely to reuse a target-selected pure
    expression.  Dropping a fact is conservative; the original computation
@@ -2092,6 +2126,11 @@ expire_rematerializable (rtx insn, int call)
                 : (TARGET_CSE_EXPIRE_EXPR (p->exp)
                    || (optimize_size && pdp10_cse_call_local
                        && GET_MODE (p->exp) == SImode
+                       && GET_CODE (p->exp) == MEM
+                       && !MEM_VOLATILE_P (p->exp)
+                       && GET_CODE (XEXP (p->exp, 0)) == SYMBOL_REF)
+                   || (pdp10_cse_terminal_chain
+                       && GET_MODE (p->exp) == DImode
                        && GET_CODE (p->exp) == MEM
                        && !MEM_VOLATILE_P (p->exp)
                        && GET_CODE (XEXP (p->exp, 0)) == SYMBOL_REF)
@@ -7785,6 +7824,7 @@ cse_main (f, nregs, after_loop, file)
 
 #ifdef TARGET_CSE_EXPIRE_EXPR
   pdp10_cse_call_local = pdp10_cse_call_local_p (f);
+  pdp10_cse_terminal_chain = pdp10_cse_terminal_chain_p (f);
 #endif
   ggc_push_context ();
 
