@@ -205,6 +205,19 @@ get_pointer_alignment (exp, max_align)
 	  if (! host_integerp (TREE_OPERAND (exp, 1), 1))
 	    return align;
 
+#ifdef __PDP10_H__
+          /* Native word-pointer PLUS_EXPR offsets count words, not
+             nine-bit C storage units (see pointer_int_sum).  They do
+             not weaken alignment.  Do not assume this representation
+             for exact32 addresses, which can carry packed positions.  */
+          if (pdp10_bytesize (TREE_TYPE (TREE_TYPE (exp))) == BITS_PER_WORD
+              && !pdp10_exact32_type_p (TREE_TYPE (TREE_TYPE (exp))))
+            {
+              exp = TREE_OPERAND (exp, 0);
+              break;
+            }
+#endif
+
 	  while (((tree_low_cst (TREE_OPERAND (exp, 1), 1))
 		  & (max_align / BITS_PER_UNIT - 1))
 		 != 0)
@@ -2504,6 +2517,57 @@ pdp10_memop_word_address (exp, original)
      rtx *original;
 {
   rtx ptr, word;
+
+  /* A word-aligned, native character array in a fixed stack slot already
+     has a physical word address.  For size optimization, use that address
+     for the memory operation instead of constructing a byte pointer and
+     stripping its selector.  This avoids keeping an extra address AC
+     live across calls.  A used result still needs the actual C pointer.
+     Restrict the shortcut to ordinary array declarations and native byte
+     pointer casts; computed, packed and dynamic addresses use the normal
+     conversion below.  */
+  if (optimize_size && !TARGET_EXTENDED && !TREE_SIDE_EFFECTS (exp))
+    {
+      tree addr = exp;
+      while ((TREE_CODE (addr) == NOP_EXPR
+              || TREE_CODE (addr) == CONVERT_EXPR)
+             && POINTER_TYPE_P (TREE_TYPE (TREE_OPERAND (addr, 0)))
+             && pdp10_bytesize (TREE_TYPE (TREE_TYPE (addr))) == BITS_PER_UNIT
+             && pdp10_bytesize (TREE_TYPE (TREE_TYPE (TREE_OPERAND (addr, 0))))
+                == BITS_PER_UNIT)
+        addr = TREE_OPERAND (addr, 0);
+      if (TREE_CODE (addr) == ADDR_EXPR)
+        {
+          tree object = TREE_OPERAND (addr, 0);
+          if (TREE_CODE (object) == VAR_DECL && !TREE_STATIC (object)
+              && !DECL_EXTERNAL (object)
+              && TREE_CODE (TREE_TYPE (object)) == ARRAY_TYPE
+              && pdp10_bytesize (TREE_TYPE (TREE_TYPE (object)))
+                 == BITS_PER_UNIT
+              && DECL_ALIGN (object) >= BITS_PER_WORD
+              && DECL_RTL_SET_P (object))
+            {
+              rtx mem = DECL_RTL (object);
+              if (GET_CODE (mem) == MEM
+                  && MEM_ALIGN (mem) >= BITS_PER_WORD)
+                {
+                  rtx base = XEXP (mem, 0);
+                  word = base;
+                  if (GET_CODE (base) == PLUS
+                      && GET_CODE (XEXP (base, 1)) == CONST_INT)
+                    base = XEXP (base, 0);
+                  if (GET_CODE (base) == REG
+                      && REGNO_PTR_FRAME_P (REGNO (base)))
+                    {
+                      if (original)
+                        *original = pdp10_memop_pointer (exp);
+                      return word;
+                    }
+                }
+            }
+        }
+    }
+
   if (!original
       && (TREE_CODE (exp) == NOP_EXPR || TREE_CODE (exp) == CONVERT_EXPR)
       && VOID_TYPE_P (TREE_TYPE (TREE_TYPE (exp))))
@@ -4316,8 +4380,22 @@ expand_builtin_fputs (arglist, ignore, unlocked)
 	/* New argument list transforming fputs(string, stream) to
 	   fwrite(string, 1, len, stream).  */
 	arglist = build_tree_list (NULL_TREE, TREE_VALUE (TREE_CHAIN (arglist)));
-	arglist = tree_cons (NULL_TREE, len, arglist);
-	arglist = tree_cons (NULL_TREE, size_one_node, arglist);
+#ifdef __PDP10_H__
+        /* The result is discarded, so one object of LEN characters
+           writes the same character sequence, including on an error.
+           On the early machines this also permits stream libraries
+           to run one object loop rather than one per character.  */
+        if (!TARGET_KI10up && !TARGET_EXTENDED)
+          {
+            arglist = tree_cons (NULL_TREE, size_one_node, arglist);
+            arglist = tree_cons (NULL_TREE, len, arglist);
+          }
+        else
+#endif
+          {
+            arglist = tree_cons (NULL_TREE, len, arglist);
+            arglist = tree_cons (NULL_TREE, size_one_node, arglist);
+          }
 	arglist = tree_cons (NULL_TREE, string_arg, arglist);
 	fn = fn_fwrite;
 	break;

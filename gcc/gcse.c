@@ -4587,6 +4587,7 @@ can_disregard_other_sets (addr_this_reg, insn, for_combine)
 }
 
 static int pdp10_local_frame_byte_copy (rtx);
+static int pdp10_pre_local_argument (rtx, int);
 
 /* A cheap frame address should not acquire a fresh saved carrier
    solely to cross a call.  Bound the scan of the existing RTL stream;
@@ -4603,34 +4604,44 @@ pdp10_frame_carrier_crosses_call (rtx def, rtx use)
   return 0;
 }
 
-/* A cheap low-bit mask can be recomputed at a comparison rather
-   than carried across calls alongside its source.  This is a cost
-   heuristic, not a proof that the original source remains live. */
+/* A cheap expression used immediately by a branch does not need
+   a separate lifetime beyond that branch.  */
+static int
+pdp10_local_branch_operand (rtx insn)
+{
+  rtx next = next_nonnote_insn (insn), set;
+  return next && GET_CODE (next) == JUMP_INSN
+    && (set = single_set (next))
+    && reg_mentioned_p (SET_DEST (PATTERN (insn)), SET_SRC (set));
+}
+
+/* A cheap mask or immediate offset feeding local consumers can be
+   recomputed from its still-available input.  Reusing it across a call
+   instead needs another saved word, and local argument copies consume
+   part of the nominal instruction saving.  Keep normal availability
+   and recognition for every substitution that passes this cost test. */
 static int
 pdp10_local_call_mask (rtx x, rtx def, rtx use)
 {
-  rtx next, set, input;
+  rtx input;
+  int def_arg, use_arg;
   if (!TARGET_166 || TARGET_EXTENDED || !optimize_size
       || GET_CODE (PATTERN (def)) != SET
       || GET_CODE (PATTERN (use)) != SET
-      || GET_CODE (x) != AND || GET_MODE (x) != SImode
+      || (GET_CODE (x) != AND && GET_CODE (x) != PLUS)
+      || GET_MODE (x) != SImode
       || !REG_P (XEXP (x, 0)) || GET_CODE (XEXP (x, 1)) != CONST_INT
       || INTVAL (XEXP (x, 1)) < 1 || INTVAL (XEXP (x, 1)) > 0777777
       || !pdp10_frame_carrier_crosses_call (def, use))
     return 0;
   input = XEXP (x, 0);
-  /* Limit this to immediate comparison consumers, and a user
-     variable source. */
   if (!REG_USERVAR_P (input)) return 0;
-  next = next_nonnote_insn (use);
-  if (!next || GET_CODE (next) != JUMP_INSN
-      || !(set = single_set (next))
-      || !reg_mentioned_p (SET_DEST (PATTERN (use)), SET_SRC (set)))
-    return 0;
-  next = next_nonnote_insn (def);
-  return next && GET_CODE (next) == JUMP_INSN
-    && (set = single_set (next))
-    && reg_mentioned_p (SET_DEST (PATTERN (def)), SET_SRC (set));
+  def_arg = pdp10_pre_local_argument (def, 0);
+  use_arg = pdp10_pre_local_argument (use, 0);
+  if (GET_CODE (x) == PLUS)
+    return def_arg && use_arg;
+  return (def_arg || pdp10_local_branch_operand (def))
+    && (use_arg || pdp10_local_branch_operand (use));
 }
 
 /* Expression computed by insn is available and the substitution is legal,
@@ -4658,6 +4669,19 @@ handle_avail_expr (insn, expr)
   if (!expr_set)
     abort ();
   if (pdp10_local_call_mask (expr->expr, insn_computes_expr, insn))
+    return 0;
+
+  /* A direct word reload that feeds a local call argument takes the
+     same instruction count as copying a saved carrier.  Do not make
+     classic size GCSE introduce a call-spanning carrier for two such
+     arguments.  Retain ordinary availability for other consumers. */
+  if (optimize_size && !TARGET_KI10up && !TARGET_EXTENDED
+      && GET_CODE (expr->expr) == MEM && GET_MODE (expr->expr) == SImode
+      && !MEM_VOLATILE_P (expr->expr)
+      && GET_CODE (XEXP (expr->expr, 0)) == SYMBOL_REF
+      && pdp10_frame_carrier_crosses_call (insn_computes_expr, insn)
+      && pdp10_pre_local_argument (insn_computes_expr, 1)
+      && pdp10_pre_local_argument (insn, 1))
     return 0;
 
   found_setting = 0;

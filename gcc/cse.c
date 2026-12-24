@@ -1959,14 +1959,13 @@ pdp10_cse_readonly_indexed_word (rtx x)
         || (REG_P (XEXP (a, 1)) && GET_CODE (XEXP (a, 0)) == SYMBOL_REF));
 }
 
-/* Restrict call expiry to an immutable word actually passed to this
-   call.  Do not expire unrelated indexed coordinates needed later. */
+/* Identify an expression actually passed to this call, using its CSE
+   equivalence class and the existing call usage list.  */
 static int
-pdp10_cse_readonly_argument (struct table_elt *p, rtx insn)
+pdp10_cse_call_argument_value (struct table_elt *p, rtx insn)
 {
   struct table_elt *q;
   rtx u, r;
-  if (!pdp10_cse_readonly_indexed_word (p->exp)) return 0;
   for (u = CALL_INSN_FUNCTION_USAGE (insn); u; u = XEXP (u, 1))
     if (GET_CODE (XEXP (u, 0)) == USE
         && REG_P (r = XEXP (XEXP (u, 0), 0))
@@ -1974,6 +1973,86 @@ pdp10_cse_readonly_argument (struct table_elt *p, rtx insn)
       for (q = p->first_same_value; q; q = q->next_same_value)
         if (rtx_equal_p (r, q->exp)) return 1;
   return 0;
+}
+
+/* Restrict call expiry to an immutable word actually passed to this
+   call.  Do not expire unrelated indexed coordinates needed later. */
+static int
+pdp10_cse_readonly_argument (struct table_elt *p, rtx insn)
+{
+  return pdp10_cse_readonly_indexed_word (p->exp)
+    && pdp10_cse_call_argument_value (p, insn);
+}
+
+/* A single low-half bit can be tested directly with TRNE/TRNN.
+   Carrying the extracted call argument into later tests can prevent
+   that instruction selection and require a saved accumulator.  */
+static int
+pdp10_cse_bit_argument (struct table_elt *p, rtx insn)
+{
+  rtx x = p->exp;
+  HOST_WIDE_INT mask;
+  if (GET_CODE (x) != AND || GET_MODE (x) != SImode
+      || !REG_P (XEXP (x, 0)) || !REG_USERVAR_P (XEXP (x, 0))
+      || GET_CODE (XEXP (x, 1)) != CONST_INT)
+    return 0;
+  mask = INTVAL (XEXP (x, 1));
+  return mask > 0 && mask <= 0777777 && (mask & (mask - 1)) == 0
+    && pdp10_cse_call_argument_value (p, insn);
+}
+
+/* Preserve a call-local pseudo footprint when optimizing straight-line
+   early-machine code at O1 or in size mode.  A pair retained across a call otherwise
+   creates a saved-register frame even if the unoptimized function has
+   no such lifetime.  The original scan gives conservative first/last
+   reference bounds; do not make this memory-first choice in loops or
+   functions with pre-existing call-spanning pseudos.
+
+   LAST_CALL is indexed by original instruction UID and records the
+   preceding returning call's CUID (not the current instruction).  */
+static int pdp10_cse_call_local;
+
+static int
+pdp10_cse_call_local_p (rtx first)
+{
+  rtx p;
+  int i, last = 0, *last_call, found = 0;
+  if (TARGET_KI10up || TARGET_EXTENDED
+      || (optimize != 1 && !optimize_size)
+      || current_function_calls_setjmp
+      || current_function_has_nonlocal_label
+      || current_function_has_nonlocal_goto)
+    return 0;
+  for (p = first; p; p = NEXT_INSN (p))
+    {
+      if (GET_CODE (p) == NOTE
+          && NOTE_LINE_NUMBER (p) == NOTE_INSN_LOOP_BEG)
+        return 0;
+      if (GET_CODE (p) == CALL_INSN
+          && !SIBLING_CALL_P (p)
+          && !find_reg_note (p, REG_NORETURN, NULL_RTX))
+        ++found;
+    }
+  if (found < 2)
+    return 0;
+  last_call = (int *) xcalloc (max_uid + 1, sizeof (int));
+  for (p = first; p; p = NEXT_INSN (p))
+    {
+      last_call[INSN_UID (p)] = last;
+      if (GET_CODE (p) == CALL_INSN
+          && !SIBLING_CALL_P (p)
+          && !find_reg_note (p, REG_NORETURN, NULL_RTX))
+        last = INSN_CUID (p);
+    }
+  for (i = FIRST_PSEUDO_REGISTER; i < max_reg; ++i)
+    {
+      int start = REGNO_FIRST_UID (i), end = REGNO_LAST_UID (i);
+      if (start > 0 && start <= max_uid && end > 0 && end <= max_uid
+          && uid_cuid[start] && last_call[end] > uid_cuid[start])
+        break;
+    }
+  free (last_call);
+  return i == max_reg;
 }
 
 /* Retain ordinary CSE, but do not lengthen an originally expired pseudo
@@ -1995,12 +2074,27 @@ expire_rematerializable (rtx insn, int call)
   INIT_REG_SET (&expired);
   for (i = 0; i < HASH_SIZE; ++i)
     for (p = table[i]; p; p = p->next_same_hash)
-      if ((call == 2 ? pdp10_cse_readonly_argument (p, insn)
+      if ((call == 5 ? pdp10_cse_bit_argument (p, insn)
+                : call == 4 ? (GET_MODE (p->exp) == DFmode
+                          && ((GET_CODE (p->exp) == MEM
+                               && !MEM_VOLATILE_P (p->exp)
+                               && GET_CODE (XEXP (p->exp, 0)) == SYMBOL_REF)
+                              || (pdp10_cse_call_local
+                                  && (GET_CODE (p->exp) == PLUS
+                                      || GET_CODE (p->exp) == MINUS))))
+                : call == 3 ? (GET_CODE (p->exp) == CONST_DOUBLE
+                          && GET_MODE (p->exp) == DFmode)
+                : call == 2 ? pdp10_cse_readonly_argument (p, insn)
                 : call ? (GET_CODE (p->exp) == MEM
                    && GET_MODE (p->exp) == SImode
                    && !MEM_VOLATILE_P (p->exp)
                    && GET_CODE (XEXP (p->exp, 0)) == SYMBOL_REF)
                 : (TARGET_CSE_EXPIRE_EXPR (p->exp)
+                   || (optimize_size && pdp10_cse_call_local
+                       && GET_MODE (p->exp) == SImode
+                       && GET_CODE (p->exp) == MEM
+                       && !MEM_VOLATILE_P (p->exp)
+                       && GET_CODE (XEXP (p->exp, 0)) == SYMBOL_REF)
                    || pdp10_cse_expire_byte_address (p->exp)))
           && exp_equiv_p (p->exp, p->exp, 1, 0))
         for (q = p->first_same_value; q; q = q->next_same_value)
@@ -7689,6 +7783,9 @@ cse_main (f, nregs, after_loop, file)
 	INSN_CUID (insn) = i;
     }
 
+#ifdef TARGET_CSE_EXPIRE_EXPR
+  pdp10_cse_call_local = pdp10_cse_call_local_p (f);
+#endif
   ggc_push_context ();
 
   /* Loop over basic blocks.
@@ -7786,6 +7883,9 @@ cse_basic_block (from, to, next_branch, around_loop)
   rtx insn;
   int to_usage = 0;
   rtx libcall_insn = NULL_RTX;
+#ifdef TARGET_CSE_EXPIRE_EXPR
+  rtx literal_expiry_call = NULL_RTX;
+#endif
   int num_insns = 0;
 
   /* This array is undefined before max_reg, so only allocate
@@ -7881,6 +7981,9 @@ cse_basic_block (from, to, next_branch, around_loop)
               && TARGET_166 && !TARGET_EXTENDED && optimize >= 2
               && !optimize_size && pdp10_pdp6_speed_active ())
             expire_rematerializable (insn, 2);
+          if (GET_CODE (insn) == CALL_INSN && !libcall_insn
+              && TARGET_166 && !TARGET_EXTENDED && optimize_size)
+            expire_rematerializable (insn, 5);
 #endif
 
 	  cse_insn (insn, libcall_insn);
@@ -7893,6 +7996,41 @@ cse_basic_block (from, to, next_branch, around_loop)
               && TARGET_166 && !TARGET_EXTENDED
               && optimize >= 2 && !optimize_size)
             expire_rematerializable (insn, 1);
+
+          /* An early-machine DF literal needs two instructions whether
+             loaded directly or copied from another pair.  Do not keep
+             an otherwise expired literal carrier in saved ACs merely
+             to reuse it after a call.  Constants survive even calls
+             that invalidate memory equivalences.  */
+          if (GET_CODE (insn) == CALL_INSN
+              && !TARGET_KI10up && !TARGET_EXTENDED && optimize)
+            {
+              if (libcall_insn)
+                literal_expiry_call = insn;
+              else
+                {
+                  expire_rematerializable (insn, 3);
+                  if ((optimize == 1 || optimize_size)
+                      && CONST_OR_PURE_CALL_P (insn))
+                    expire_rematerializable (insn, 4);
+                }
+            }
+          /* A libcall's REG_RETVAL/REG_EQUAL can fold using its
+             constant operands.  Keep those facts until CSE processes
+             the result, then expire only carriers dead at the call.  */
+          if (!libcall_insn && literal_expiry_call)
+            {
+              expire_rematerializable (literal_expiry_call, 3);
+              /* Direct DF reloads require the same two instructions
+                 as copying an existing pair.  For originally call-local
+                 O1 or size-mode code, also avoid allocating the first saved pair
+                 merely to reuse an add/subtract.  This trades an
+                 occasional recalculation for a smaller RAM footprint.  */
+              if ((optimize == 1 || optimize_size)
+                  && CONST_OR_PURE_CALL_P (literal_expiry_call))
+                expire_rematerializable (literal_expiry_call, 4);
+              literal_expiry_call = NULL_RTX;
+            }
 #endif
 
 	  /* If we haven't already found an insn where we added a LABEL_REF,

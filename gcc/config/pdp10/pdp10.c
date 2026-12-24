@@ -13843,29 +13843,29 @@ pdp10_output_maybe_bitptr_hi (operands, sign_extend, constant)
     }
   else if (TARGET_166 && optimize_size)
     {
-      char l_loop[64], l_stored[64];
+      char l_loop[64];
 
       /* Rotate the sixteen value bits, followed by a sentinel, through
-         bit 35 (the DPB source bit).  Clear each emitted bit.  After
-         sixteen deposits the sentinel alone reaches the sign bit.
-         Keep the source AC and saved pointer unchanged except for the
-         original fifteen IBPs; no additional stack word is needed. */
+         the low bit (the DPB source bit).  Deposit the initial bit
+         without advancing, then combine the fifteen remaining pointer
+         increments and deposits with IDPB.  Clear each emitted bit.
+         After sixteen deposits the sentinel alone reaches the sign
+         bit.  This needs no additional scratch AC or stack word. */
       ASM_GENERATE_INTERNAL_LABEL (l_loop, "BPS", n);
-      ASM_GENERATE_INTERNAL_LABEL (l_stored, "BPT", n);
       ops[0] = scratch;
       ops[1] = reg;
       output_asm_insn ("move %0,%1", ops);
       output_asm_insn ("lsh %0,024", ops);
       output_asm_insn ("tlo %0,2", ops);
-      ASM_OUTPUT_INTERNAL_LABEL (asm_out_file, "BPS", n);
       output_asm_insn ("rot %0,1", ops);
       output_asm_insn ("dpb %0,0(017)", ops);
       output_asm_insn ("trz %0,1", ops);
-      output_asm_insn ("camn %0,[0400000,,0]", ops);
-      fprintf (asm_out_file, "\tJRST\t%s\n", l_stored + 1);
-      output_asm_insn ("ibp 0(017)", ops);
+      ASM_OUTPUT_INTERNAL_LABEL (asm_out_file, "BPS", n);
+      output_asm_insn ("rot %0,1", ops);
+      output_asm_insn ("idpb %0,0(017)", ops);
+      output_asm_insn ("trz %0,1", ops);
+      output_asm_insn ("came %0,[0400000,,0]", ops);
       fprintf (asm_out_file, "\tJRST\t%s\n", l_loop + 1);
-      ASM_OUTPUT_INTERNAL_LABEL (asm_out_file, "BPT", n);
     }
   else if (constant)
     {
@@ -17676,6 +17676,17 @@ pdp10_expand_dmove (destination, source)
       source0 = force_reg (mode0, source0);
       source1 = force_reg (mode1, source1);
     }
+
+  /* Both subwords define the entire pair.  Before reload, kill the
+     previous pseudo value explicitly: otherwise flow treats each SUBREG
+     write as a partial update and can make the pair live from entry.
+     Do not clobber a pseudo used in the source address or a hard AC.  */
+  if (!reload_in_progress && !reload_completed
+      && GET_CODE (destination) == REG
+      && REGNO (destination) >= FIRST_PSEUDO_REGISTER
+      && GET_CODE (source) == MEM
+      && !reg_overlap_mentioned_p (destination, source))
+    emit_insn (gen_rtx_CLOBBER (VOIDmode, destination));
 
   /* Reload may allocate the input address to the high destination AC
      when reloading a tied DI/DF operand.  Do not destroy that address

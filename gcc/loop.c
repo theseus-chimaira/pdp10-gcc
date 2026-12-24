@@ -1144,6 +1144,7 @@ scan_loop (loop, flags)
   int threshold;
   /* Nonzero if we are scanning instructions in a sub-loop.  */
   int loop_depth = 0;
+  int nested_returning_call = 0;
 
   loop->top = 0;
 
@@ -1188,6 +1189,33 @@ scan_loop (loop, flags)
 
   /* Set up variables describing this loop.  */
   prescan_loop (loop);
+#ifdef TARGET_SHARE_INITIAL_SPILLS
+  /* Calls in a nested loop can make unrelated conditional work in
+     the enclosing loop needlessly live through the entire subloop.
+     Noreturn exits do not create that register pressure.  */
+  if (!TARGET_KI10up && !TARGET_EXTENDED && optimize
+      && !optimize_size && !flag_strength_reduce
+      && loop_info->has_call && loop->level > 1)
+    {
+      rtx q;
+      int depth = 0;
+      for (q = NEXT_INSN (loop_start); q != loop_end; q = NEXT_INSN (q))
+        if (GET_CODE (q) == NOTE)
+          {
+            if (NOTE_LINE_NUMBER (q) == NOTE_INSN_LOOP_BEG)
+              ++depth;
+            else if (NOTE_LINE_NUMBER (q) == NOTE_INSN_LOOP_END)
+              --depth;
+          }
+        else if (depth && GET_CODE (q) == CALL_INSN
+                 && !SIBLING_CALL_P (q)
+                 && !find_reg_note (q, REG_NORETURN, NULL_RTX))
+          {
+            nested_returning_call = 1;
+            break;
+          }
+    }
+#endif
   threshold = (loop_info->has_call ? 1 : 2) * (1 + n_non_fixed_regs);
 
   /* If loop has a jump before the first label,
@@ -1413,12 +1441,53 @@ scan_loop (loop, flags)
 		}
 
 #ifdef TARGET_SHARE_INITIAL_SPILLS
+              /* An address/index temporary in a conditional call-free
+                 region of a calling loop should not acquire a saved
+                 register just to avoid a simple local operation.  Keep
+                 short, single-use word arithmetic in its original
+                 region so the dependent address chain stays local.  */
+              if (nested_returning_call && maybe_never
+                  && !dependencies && !move_insn
+                  && GET_CODE (PATTERN (p)) == SET
+                  && !REG_USERVAR_P (SET_DEST (set))
+                  && GET_MODE (SET_DEST (set)) == SImode
+                  && regs->array[regno].set_in_loop == 1
+                  && !LOOP_REG_GLOBAL_P (loop, regno)
+                  && regs->array[regno].single_usage
+                  && regs->array[regno].single_usage != const0_rtx
+                  && REGNO_FIRST_UID (regno) == INSN_UID (p)
+                  && (GET_CODE (src) == PLUS || GET_CODE (src) == MINUS
+                      || GET_CODE (src) == ASHIFT
+                      || GET_CODE (src) == LSHIFTRT
+                      || GET_CODE (src) == ASHIFTRT))
+                {
+                  rtx q, use = regs->array[regno].single_usage;
+                  for (q = NEXT_INSN (p); q && q != loop_end && q != use;
+                       q = NEXT_INSN (q))
+                    if (GET_CODE (q) == CALL_INSN
+                        || GET_CODE (q) == CODE_LABEL
+                        || GET_CODE (q) == JUMP_INSN)
+                      break;
+                  if (q == use)
+                    {
+                      if (loop_dump_stream)
+                        fprintf (loop_dump_stream,
+                                 "retain conditional arithmetic %d\n",
+                                 INSN_UID (p));
+                      continue;
+                    }
+                }
               /* V2037: a single-use unsigned halfword immediate in
                  the first input of a two-address operation is cheap
                  to materialize in the result register. Keeping it in
-                 the loop avoids an invariant AC plus a per-use copy. */
-              if (TARGET_166 && !TARGET_EXTENDED && optimize >= 2
-                  && !optimize_size && !loop_info->has_call
+                 the loop avoids an invariant AC plus a per-use copy.
+                 In conditional regions of calling loops the immediate
+                 also avoids a call-spanning saved register, even at O1.
+                 Only retain variable shifts in that additional case. */
+              if (!TARGET_EXTENDED && !optimize_size
+                  && ((TARGET_166 && optimize >= 2 && !loop_info->has_call)
+                      || (!TARGET_KI10up && optimize && loop_info->has_call
+                          && maybe_never && call_passed))
                   && !dependencies
                   && GET_CODE (PATTERN (p)) == SET
                   && !find_reg_note (p, REG_RETVAL, NULL_RTX)
@@ -1449,7 +1518,7 @@ scan_loop (loop, flags)
                       /* Preserve induction opportunities: only retain
                          a subtraction whose result feeds a variable
                          shift COUNT, not the value being shifted. */
-                      if (GET_CODE (operation) == MINUS)
+                      if (GET_CODE (operation) == MINUS && !loop_info->has_call)
                         {
                           rtx dst = SET_DEST (use_set);
                           rtx next_use = NULL_RTX, next_set = NULL_RTX;
@@ -1466,7 +1535,8 @@ scan_loop (loop, flags)
                               && rtx_equal_p (dst, XEXP (SET_SRC (next_set), 1)))
                             retain = 1;
                         }
-                      else if (GET_CODE (XEXP (operation, 1)) != CONST_INT)
+                      else if (GET_CODE (operation) != MINUS
+                               && GET_CODE (XEXP (operation, 1)) != CONST_INT)
                         retain = 1;
                       if (retain)
                         {
@@ -6616,6 +6686,38 @@ strength_reduce (loop, flags)
 	    continue;
 
 	  benefit = loop_giv_reduce_benefit (loop, bl, v, test_reg);
+
+          /* A reduced indexed address with an independent biased base
+             needs its own initialization before the loop.  When another
+             GIV has already prevented BIV elimination, that setup is
+             additional code, not a replacement for the BIV's setup.
+             Charge at least one instruction in size mode.  The normal
+             recurrence benefit already counts the in-loop increment.  */
+          if (optimize_size && !TARGET_KI10up && !TARGET_EXTENDED
+              && !bl->reversed && !flag_reduce_all_givs
+              && bl->initial_value == const0_rtx && bl->biv_count == 1
+              && v->giv_type == DEST_ADDR && v->mult_val == const1_rtx
+              && !v->combined_with && !v->same && !v->ext_dependent
+              && GET_CODE (v->add_val) == PLUS
+              && REG_P (XEXP (v->add_val, 0))
+              && GET_CODE (XEXP (v->add_val, 1)) == CONST_INT)
+            {
+              int retained = !bl->eliminable || !bl->all_reduced;
+              /* Decisions are visited in list order.  A later independent
+                 value that cannot be reduced also retains the BIV.  */
+              for (tv = bl->giv; !retained && tv; tv = tv->next_iv)
+                if (tv != v && !tv->ignore && !tv->same
+                    && !tv->combined_with && !tv->ext_dependent
+                    && tv->giv_type == DEST_REG && tv->mode == SImode
+                    && tv->mult_val == const1_rtx
+                    && GET_CODE (tv->add_val) == CONST_INT
+                    && tv->lifetime * threshold
+                       * loop_giv_reduce_benefit (loop, bl, tv, test_reg)
+                       < insn_count)
+                  retained = 1;
+              if (retained)
+                benefit -= copy_cost;
+            }
 
 	  /* If an insn is not to be strength reduced, then set its ignore
 	     flag, and clear bl->all_reduced.  */
