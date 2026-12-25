@@ -40,7 +40,7 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 #include "obstack.h"
 #include "halfpic.h"
 
-#define obstack_chunk_alloc xmalloc
+#define obstack_chunk_alloc xmalloc_obstack
 #define obstack_chunk_free free
 
 int flag_half_pic		= 0;	/* Global half-pic flag.  */

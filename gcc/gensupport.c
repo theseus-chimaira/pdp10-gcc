@@ -32,7 +32,7 @@ int target_flags;
 static struct obstack obstack;
 struct obstack *rtl_obstack = &obstack;
 
-#define obstack_chunk_alloc xmalloc
+#define obstack_chunk_alloc xmalloc_obstack
 #define obstack_chunk_free free
 
 static int sequence_num;
@@ -252,7 +252,7 @@ process_include (desc, lineno)
 	  return FATAL_EXIT_CODE;
 	}
     }
-  else if (stackp)
+  else
     {
 
       flen = strlen (filename);

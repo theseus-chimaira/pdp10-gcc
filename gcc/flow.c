@@ -140,7 +140,7 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 #include "obstack.h"
 #include "splay-tree.h"
 
-#define obstack_chunk_alloc xmalloc
+#define obstack_chunk_alloc xmalloc_obstack
 #define obstack_chunk_free free
 
 /* EXIT_IGNORE_STACK should be nonzero if, when returning from a function,

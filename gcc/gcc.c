@@ -125,7 +125,7 @@ extern int getrusage PARAMS ((int, struct rusage *));
 
 static const char dir_separator_str[] = { DIR_SEPARATOR, 0 };
 
-#define obstack_chunk_alloc xmalloc
+#define obstack_chunk_alloc xmalloc_obstack
 #define obstack_chunk_free free
 
 #ifndef GET_ENV_PATH_LIST

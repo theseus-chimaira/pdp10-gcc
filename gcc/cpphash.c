@@ -28,11 +28,11 @@ Foundation, 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA.
 #include "cpplib.h"
 #include "cpphash.h"
 
-static cpp_hashnode *alloc_node PARAMS ((hash_table *));
+static hashnode alloc_node PARAMS ((hash_table *));
 
 /* Return an identifier node for hashtable.c.  Used by cpplib except
    when integrated with the C front ends.  */
-static cpp_hashnode *
+static hashnode
 alloc_node (table)
      hash_table *table;
 {
@@ -41,7 +41,7 @@ alloc_node (table)
   node = (cpp_hashnode *) obstack_alloc (&table->pfile->hash_ob,
 					 sizeof (cpp_hashnode));
   memset ((PTR) node, 0, sizeof (cpp_hashnode));
-  return node;
+  return &node->ident;
 }
 
 /* Set up the identifier hash table.  Use TABLE if non-null, otherwise
@@ -57,7 +57,7 @@ _cpp_init_hashtable (pfile, table)
     {
       pfile->our_hashtable = 1;
       table = ht_create (13);	/* 8K (=2^13) entries.  */
-      table->alloc_node = (hashnode (*) PARAMS ((hash_table *))) alloc_node;
+      table->alloc_node = alloc_node;
       gcc_obstack_init (&pfile->hash_ob);
     }
 
@@ -116,6 +116,24 @@ cpp_defined (pfile, str, len)
   return node && node->type == NT_MACRO;
 }
 
+/* Adapt the generic hash-table callback to the actual CPP node type.
+   The table stores the embedded identifier, not a cpp_hashnode pointer.  */
+struct cpp_callback_context
+{
+  cpp_cb cb;
+  void *data;
+};
+
+static int
+cpp_identifier_callback (pfile, node, arg)
+     cpp_reader *pfile;
+     hashnode node;
+     const void *arg;
+{
+  const struct cpp_callback_context *context = arg;
+  return (*context->cb) (pfile, CPP_HASHNODE (node), context->data);
+}
+
 /* For all nodes in the hashtable, callback CB with parameters PFILE,
    the node, and V.  */
 void
@@ -124,7 +142,8 @@ cpp_forall_identifiers (pfile, cb, v)
      cpp_cb cb;
      PTR v;
 {
-  /* We don't need a proxy since the hash table's identifier comes
-     first in cpp_hashnode.  */
-  ht_forall (pfile->hash_table, (ht_cb) cb, v);
+  struct cpp_callback_context context;
+  context.cb = cb;
+  context.data = v;
+  ht_forall (pfile->hash_table, cpp_identifier_callback, &context);
 }

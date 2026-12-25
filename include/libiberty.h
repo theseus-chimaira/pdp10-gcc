@@ -216,6 +216,8 @@ extern void xmalloc_failed PARAMS ((size_t)) ATTRIBUTE_NORETURN;
    if any) and then call xexit.  */
 
 extern PTR xmalloc PARAMS ((size_t)) ATTRIBUTE_MALLOC;
+/* Allocator with the actual long-sized obstack callback signature.  */
+extern PTR xmalloc_obstack PARAMS ((long)) ATTRIBUTE_MALLOC;
 
 /* Reallocate memory without fail.  This works like xmalloc.  Note,
    realloc type functions are not suitable for attribute malloc since

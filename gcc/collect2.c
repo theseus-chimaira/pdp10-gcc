@@ -59,7 +59,7 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 #include "version.h"
 
 /* Obstack allocation and deallocation routines.  */
-#define obstack_chunk_alloc xmalloc
+#define obstack_chunk_alloc xmalloc_obstack
 #define obstack_chunk_free free
 
 /* On certain systems, we have code that works by scanning the object file

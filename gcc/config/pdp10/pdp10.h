@@ -2160,7 +2160,7 @@ do {								\
 
 /* Construct a private name.  */
 #define ASM_FORMAT_PRIVATE_NAME(OUTVAR,NAME,NUMBER)	\
-  (OUTVAR) = (char *)alloca (strlen (NAME) + 10);	\
+  (OUTVAR) = (char *)alloca (strlen (NAME) + sizeof (int) * CHAR_BIT / 3 + 4);	\
   sprintf ((OUTVAR), "%s%%%d", (NAME), (NUMBER))
 
 /* A C statement to output to the stdio stream STREAM assembler code

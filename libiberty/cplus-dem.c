@@ -39,6 +39,8 @@ Boston, MA 02111-1307, USA.  */
 #include <sys/types.h>
 #include <string.h>
 #include <stdio.h>
+#include <limits.h>
+#include <errno.h>
 
 #ifdef HAVE_STDLIB_H
 #include <stdlib.h>
@@ -3807,6 +3809,7 @@ demangle_fund_type (work, mangled, result)
   int success = 1;
   char buf[10];
   unsigned int dec = 0;
+  char typebuf[sizeof (unsigned int) * CHAR_BIT / 3 + 8];
   string btype;
   type_kind_t tk = tk_integral;
 
@@ -3949,10 +3952,22 @@ demangle_fund_type (work, mangled, result)
 	  buf[2] = '\0';
 	  *mangled += min (strlen (*mangled), 2);
 	}
-      sscanf (buf, "%x", &dec);
-      sprintf (buf, "int%u_t", dec);
+      {
+        unsigned long value;
+        char *end;
+        errno = 0;
+        value = strtoul (buf, &end, 16);
+        if (!ISXDIGIT (buf[0]) || *end != '\0'
+            || errno == ERANGE || value > UINT_MAX)
+          {
+            success = 0;
+            break;
+          }
+        dec = (unsigned int) value;
+      }
+      sprintf (typebuf, "int%u_t", dec);
       APPEND_BLANK (result);
-      string_append (result, buf);
+      string_append (result, typebuf);
       break;
 
       /* fall through */

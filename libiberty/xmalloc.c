@@ -163,6 +163,16 @@ xcalloc (nelem, elsize)
   return (newmem);
 }
 
+/* Match the obstack allocation callback without a function-pointer cast.  */
+PTR
+xmalloc_obstack (size)
+     long size;
+{
+  if (size < 0)
+    xmalloc_failed ((size_t) size);
+  return xmalloc ((size_t) size);
+}
+
 PTR
 xrealloc (oldmem, size)
     PTR oldmem;

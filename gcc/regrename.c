@@ -36,7 +36,7 @@
 #include "toplev.h"
 #include "obstack.h"
 
-#define obstack_chunk_alloc xmalloc
+#define obstack_chunk_alloc xmalloc_obstack
 #define obstack_chunk_free free
 
 #ifndef REGNO_MODE_OK_FOR_BASE_P

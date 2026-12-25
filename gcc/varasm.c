@@ -67,7 +67,7 @@ const char *first_global_object_name;
 const char *weak_global_object_name;
 
 extern struct obstack permanent_obstack;
-#define obstack_chunk_alloc xmalloc
+#define obstack_chunk_alloc xmalloc_obstack
 
 #ifdef __PDP10_H__
 static int
@@ -1217,7 +1217,7 @@ default_named_section_asm_out_destructor (symbol, priority)
      int priority;
 {
   const char *section = ".dtors";
-  char buf[16];
+  char buf[sizeof (unsigned int) * CHAR_BIT / 3 + 10];
 
   /* ??? This only works reliably with the GNU linker.  */
   if (priority != DEFAULT_INIT_PRIORITY)
@@ -1279,7 +1279,7 @@ default_named_section_asm_out_constructor (symbol, priority)
      int priority;
 {
   const char *section = ".ctors";
-  char buf[16];
+  char buf[sizeof (unsigned int) * CHAR_BIT / 3 + 10];
 
   /* ??? This only works reliably with the GNU linker.  */
   if (priority != DEFAULT_INIT_PRIORITY)
@@ -2007,7 +2007,7 @@ rtx
 assemble_static_space (size)
      int size;
 {
-  char name[12];
+  char name[sizeof (unsigned int) * CHAR_BIT / 3 + 7];
   const char *namestring;
   rtx x;
 

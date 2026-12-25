@@ -342,7 +342,7 @@ gen_type (ret_val, t, style)
 	  else
 	    {
 	      int size = (int_size_in_bytes (t) / int_size_in_bytes (TREE_TYPE (t)));
-	      char buff[10];
+	      char buff[sizeof (int) * CHAR_BIT / 3 + 5];
 	      sprintf (buff, "[%d]", size);
 	      ret_val = gen_type (concat (ret_val, buff, NULL),
 				  TREE_TYPE (t), style);

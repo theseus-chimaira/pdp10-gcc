@@ -182,11 +182,14 @@ struct obstack		/* control current object in current chunk */
   PTR_INT_TYPE temp;		/* Temporary for some macros.  */
   int   alignment_mask;		/* Mask of alignment for each object. */
 #if defined __STDC__ && __STDC__
-  /* These prototypes vary based on `use_extra_arg', and we use
-     casts to the prototypeless function type in all assignments,
-     but having prototypes here quiets -Wstrict-prototypes.  */
-  struct _obstack_chunk *(*chunkfun) (void *, long);
-  void (*freefun) (void *, struct _obstack_chunk *);
+  union {
+    void *(*plain) (long);
+    void *(*with_arg) (void *, long);
+  } chunkfun;
+  union {
+    void (*plain) (void *);
+    void (*with_arg) (void *, void *);
+  } freefun;
   void *extra_arg;		/* first arg for chunk alloc/dealloc funcs */
 #else
   struct _obstack_chunk *(*chunkfun) (); /* User's fcn to allocate a chunk.  */
@@ -303,26 +306,30 @@ extern int obstack_exit_failure;
 
 # define obstack_init(h) \
   _obstack_begin ((h), 0, 0, \
-		  (void *(*) (long)) obstack_chunk_alloc, (void (*) (void *)) obstack_chunk_free)
+		  obstack_chunk_alloc, obstack_chunk_free)
 
 # define obstack_begin(h, size) \
   _obstack_begin ((h), (size), 0, \
-		  (void *(*) (long)) obstack_chunk_alloc, (void (*) (void *)) obstack_chunk_free)
+		  obstack_chunk_alloc, obstack_chunk_free)
 
 # define obstack_specify_allocation(h, size, alignment, chunkfun, freefun) \
   _obstack_begin ((h), (size), (alignment), \
-		    (void *(*) (long)) (chunkfun), (void (*) (void *)) (freefun))
+		    (chunkfun), (freefun))
 
 # define obstack_specify_allocation_with_arg(h, size, alignment, chunkfun, freefun, arg) \
   _obstack_begin_1 ((h), (size), (alignment), \
-		    (void *(*) (void *, long)) (chunkfun), \
-		    (void (*) (void *, void *)) (freefun), (arg))
+		    (chunkfun), \
+		    (freefun), (arg))
 
 # define obstack_chunkfun(h, newchunkfun) \
-  ((h) -> chunkfun = (struct _obstack_chunk *(*)(void *, long)) (newchunkfun))
+  ((h)->use_extra_arg \
+   ? (void) ((h)->chunkfun.with_arg = (void *(*) (void *, long)) (newchunkfun)) \
+   : (void) ((h)->chunkfun.plain = (void *(*) (long)) (newchunkfun)))
 
 # define obstack_freefun(h, newfreefun) \
-  ((h) -> freefun = (void (*)(void *, struct _obstack_chunk *)) (newfreefun))
+  ((h)->use_extra_arg \
+   ? (void) ((h)->freefun.with_arg = (void (*) (void *, void *)) (newfreefun)) \
+   : (void) ((h)->freefun.plain = (void (*) (void *)) (newfreefun)))
 
 #else
 

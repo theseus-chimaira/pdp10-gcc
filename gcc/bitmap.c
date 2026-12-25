@@ -107,7 +107,7 @@ bitmap_element_allocate ()
 #endif
 	  /* Let them override the alloc and free routines too.  */
 #ifndef OBSTACK_CHUNK_ALLOC
-#define OBSTACK_CHUNK_ALLOC xmalloc
+#define OBSTACK_CHUNK_ALLOC xmalloc_obstack
 #endif
 #ifndef OBSTACK_CHUNK_FREE
 #define OBSTACK_CHUNK_FREE free
@@ -119,8 +119,8 @@ bitmap_element_allocate ()
 
 	  obstack_specify_allocation (&bitmap_obstack, OBSTACK_CHUNK_SIZE,
 				      __alignof__ (bitmap_element),
-				      (void *(*) PARAMS ((long))) OBSTACK_CHUNK_ALLOC,
-				      (void (*) PARAMS ((void *))) OBSTACK_CHUNK_FREE);
+				      OBSTACK_CHUNK_ALLOC,
+				      OBSTACK_CHUNK_FREE);
 	}
 
       element = (bitmap_element *) obstack_alloc (&bitmap_obstack,

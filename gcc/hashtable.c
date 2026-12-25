@@ -39,7 +39,7 @@ static void ht_expand PARAMS ((hash_table *));
 #endif
   /* Let them override the alloc and free routines too.  */
 #ifndef OBSTACK_CHUNK_ALLOC
-#define OBSTACK_CHUNK_ALLOC xmalloc
+#define OBSTACK_CHUNK_ALLOC xmalloc_obstack
 #endif
 #ifndef OBSTACK_CHUNK_FREE
 #define OBSTACK_CHUNK_FREE free
@@ -51,8 +51,8 @@ gcc_obstack_init (obstack)
      struct obstack *obstack;
 {
   _obstack_begin (obstack, OBSTACK_CHUNK_SIZE, 0,
-		  (void *(*) PARAMS ((long))) OBSTACK_CHUNK_ALLOC,
-		  (void (*) PARAMS ((void *))) OBSTACK_CHUNK_FREE);
+		  OBSTACK_CHUNK_ALLOC,
+		  OBSTACK_CHUNK_FREE);
 }
 
 /* Calculate the hash of the string STR of length LEN.  */

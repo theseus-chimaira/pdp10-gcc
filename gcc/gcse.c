@@ -165,7 +165,7 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 #include "params.h"
 
 #include "obstack.h"
-#define obstack_chunk_alloc gmalloc
+#define obstack_chunk_alloc gmalloc_obstack
 #define obstack_chunk_free free
 
 /* Propagate flow information through back edges and thus enable PRE's
@@ -553,6 +553,7 @@ struct null_pointer_info
 
 static void compute_can_copy	PARAMS ((void));
 static char *gmalloc		PARAMS ((unsigned int));
+static void *gmalloc_obstack PARAMS ((long));
 static char *grealloc		PARAMS ((char *, unsigned int));
 static char *gcse_alloc		PARAMS ((unsigned long));
 static void alloc_gcse_mem	PARAMS ((rtx));
@@ -2122,6 +2123,16 @@ gmalloc (size)
 {
   bytes_used += size;
   return xmalloc (size);
+}
+
+/* Obstack calls an allocator with a long size, not gmalloc's unsigned
+   int argument.  Keep the accounting and call the matching allocator.  */
+static void *
+gmalloc_obstack (size)
+     long size;
+{
+  bytes_used += size;
+  return xmalloc_obstack (size);
 }
 
 /* Cover function to xrealloc.
