@@ -2361,8 +2361,8 @@ immed_double_const (i0, i1, mode)
 	 or a reasonable unsigned value for this mode.  */
       int width = GET_MODE_BITSIZE (mode);
       if (width < HOST_BITS_PER_WIDE_INT
-	  && ((i0 & ((HOST_WIDE_INT) (-1) << (width - 1)))
-	      != ((HOST_WIDE_INT) (-1) << (width - 1))))
+	  && ((i0 & ((unsigned HOST_WIDE_INT) (-1) << (width - 1)))
+	      != ((unsigned HOST_WIDE_INT) (-1) << (width - 1))))
 	i0 &= ((HOST_WIDE_INT) 1 << width) - 1, i1 = 0;
       else if (width == HOST_BITS_PER_WIDE_INT
 	       && ! (i1 == ~0 && i0 < 0))
@@ -2382,7 +2382,7 @@ immed_double_const (i0, i1, mode)
 
       if (width < HOST_BITS_PER_WIDE_INT
 	  && (i0 & ((HOST_WIDE_INT) 1 << (width - 1))))
-	i0 |= ((HOST_WIDE_INT) (-1) << width);
+	i0 |= ((unsigned HOST_WIDE_INT) (-1) << width);
 
       /* If MODE fits within HOST_BITS_PER_WIDE_INT, always use a CONST_INT.
 

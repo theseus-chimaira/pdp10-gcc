@@ -5590,7 +5590,7 @@ cse_insn (insn, libcall_insn)
 	  if (GET_CODE (src) == CONST_INT
 	      && GET_CODE (width) == CONST_INT
 	      && INTVAL (width) < HOST_BITS_PER_WIDE_INT
-	      && (INTVAL (src) & ((HOST_WIDE_INT) (-1) << INTVAL (width))))
+	      && (INTVAL (src) & ((unsigned HOST_WIDE_INT) (-1) << INTVAL (width))))
 	    src_folded
 	      = GEN_INT (INTVAL (src) & (((HOST_WIDE_INT) 1
 					  << INTVAL (width)) - 1));
@@ -6387,8 +6387,8 @@ cse_insn (insn, libcall_insn)
 	  if (src_const != 0 && GET_CODE (src_const) == CONST_INT
 	      && GET_CODE (width) == CONST_INT
 	      && INTVAL (width) < HOST_BITS_PER_WIDE_INT
-	      && ! (INTVAL (src_const)
-		    & ((HOST_WIDE_INT) (-1) << INTVAL (width))))
+	      && ! ((unsigned HOST_WIDE_INT) INTVAL (src_const)
+		    & (~(unsigned HOST_WIDE_INT) 0 << INTVAL (width))))
 	    /* Exception: if the value is constant,
 	       and it won't be truncated, record it.  */
 	    ;

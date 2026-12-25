@@ -211,7 +211,11 @@ extern struct operand_alternative recog_op_alt[MAX_RECOG_OPERANDS][MAX_RECOG_ALT
 
 typedef int (*insn_operand_predicate_fn) PARAMS ((rtx, enum machine_mode));
 typedef const char * (*insn_output_fn) PARAMS ((rtx *, rtx));
-typedef rtx (*insn_gen_fn) PARAMS ((rtx, ...));
+/* The generated functions have different fixed arities, including zero.
+   All arguments are rtx pointers, which undergo no default promotions.
+   An unprototyped C function type is compatible with these fixed-arity
+   functions; a variadic prototype is not.  */
+typedef rtx (*insn_gen_fn) ();
 
 struct insn_operand_data
 {
@@ -236,7 +240,11 @@ struct insn_operand_data
 struct insn_data
 {
   const char *const name;
-  const PTR output;
+  const union {
+    const char *single;
+    const char *const *multi;
+    insn_output_fn function;
+  } output;
   const insn_gen_fn genfun;
   const struct insn_operand_data *const operand;
 

@@ -113,9 +113,9 @@ init_c_lex (filename)
   struct c_fileinfo *toplevel;
 
   /* Set up filename timing.  Must happen before cpp_read_main_file.  */
-  file_info_tree = splay_tree_new ((splay_tree_compare_fn)strcmp,
+  file_info_tree = splay_tree_new (splay_tree_compare_strings,
 				   0,
-				   (splay_tree_delete_value_fn)free);
+				   splay_tree_free_value);
   toplevel = get_fileinfo ("<top level>");
   if (flag_detailed_statistics)
     {

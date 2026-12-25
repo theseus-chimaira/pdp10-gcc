@@ -771,7 +771,7 @@ dump_node (t, flags, stream)
   di.flags = flags;
   di.node = t;
   di.nodes = splay_tree_new (splay_tree_compare_pointers, 0, 
-			     (splay_tree_delete_value_fn) &free);
+			     splay_tree_free_value);
 
   /* Queue up the first node.  */
   queue (&di, t, DUMP_NONE);

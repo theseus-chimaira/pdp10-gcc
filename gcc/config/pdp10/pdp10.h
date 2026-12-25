@@ -901,7 +901,7 @@ enum reg_class
 /* A C expression which is nonzero if register number REGNO is
    suitable for use as a base register in operand addresses.  */
 #define REGNO_OK_FOR_BASE_P(REGNO) \
-  REGNO_REG_CLASS (REGNO) == INDEX_REGS
+  (REGNO_REG_CLASS (REGNO) == INDEX_REGS)
 
 /* A C expression which is nonzero if register number REGNO is
    suitable for use as an index register in operand addresses.  */

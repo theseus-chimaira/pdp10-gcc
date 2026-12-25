@@ -9417,7 +9417,7 @@ sext_for_mode (mode, value)
      sign extend it.  */
   if (width > 0 && width < HOST_BITS_PER_WIDE_INT
       && (cval & ((HOST_WIDE_INT) 1 << (width - 1))) != 0)
-    cval |= (HOST_WIDE_INT) -1 << width;
+    cval |= (unsigned HOST_WIDE_INT) -1 << width;
 
   return cval;
 }

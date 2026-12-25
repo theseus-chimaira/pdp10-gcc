@@ -2206,7 +2206,7 @@ special_symbol (hp, op)
 
   case T_INCLUDE_LEVEL:
     {
-      char *tmp = (char *) alloca (8);	/* Eigth bytes ought to be more than enough */
+      char *tmp = (char *) alloca (sizeof (int) * CHAR_BIT / 3 + 3);
       true_indepth = 0;
       for (i = indepth; i >= 0; i--)
 	if (instack[i].fname != NULL)
@@ -2231,7 +2231,7 @@ special_symbol (hp, op)
 
   case T_SPECLINE:
     {
-      char *tmp = (char *) alloca (10);
+      char *tmp = (char *) alloca (sizeof (int) * CHAR_BIT / 3 + 3);
       sprintf (tmp, "%d", ip->lineno);
       buf = tmp;
       break;
@@ -2240,7 +2240,7 @@ special_symbol (hp, op)
   case T_DATE:
   case T_TIME:
     {
-      char *tmp = (char *) alloca (20);
+      char *tmp = (char *) alloca (3 * (sizeof (int) * CHAR_BIT / 3 + 3) + 6);
 
       if (timebuf == NULL) {
 	t = time (0);
@@ -5089,9 +5089,9 @@ dump_arg_n (defn, argnum)
 /* Initialize the built-in macros.  */
 #define DSC(x) U x, sizeof x - 1
 #define install_spec(name, type) \
- install(DSC(name), type, -1);
+ install(DSC(name), type, -1)
 #define install_value(name, val) \
- hp = install(DSC(name), T_CONST, -1); hp->value.cpval = val;
+ do { hp = install(DSC(name), T_CONST, -1); hp->value.cpval = val; } while (0)
 static void
 initialize_builtins ()
 {

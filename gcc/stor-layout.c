@@ -1928,16 +1928,16 @@ fixup_signed_type (type)
 
   TYPE_MIN_VALUE (type)
     = build_int_2 ((precision - HOST_BITS_PER_WIDE_INT > 0
-		    ? 0 : (HOST_WIDE_INT) (-1) << (precision - 1)),
-		   (((HOST_WIDE_INT) (-1)
+		    ? 0 : (unsigned HOST_WIDE_INT) (-1) << (precision - 1)),
+		   (((unsigned HOST_WIDE_INT) (-1)
 		     << (precision - HOST_BITS_PER_WIDE_INT - 1 > 0
 			 ? precision - HOST_BITS_PER_WIDE_INT - 1
 			 : 0))));
   TYPE_MAX_VALUE (type)
     = build_int_2 ((precision - HOST_BITS_PER_WIDE_INT > 0
-		    ? -1 : ((HOST_WIDE_INT) 1 << (precision - 1)) - 1),
+		    ? -1 : ((unsigned HOST_WIDE_INT) 1 << (precision - 1)) - 1),
 		   (precision - HOST_BITS_PER_WIDE_INT - 1 > 0
-		    ? (((HOST_WIDE_INT) 1
+		    ? (((unsigned HOST_WIDE_INT) 1
 			<< (precision - HOST_BITS_PER_WIDE_INT - 1))) - 1
 		    : 0));
 

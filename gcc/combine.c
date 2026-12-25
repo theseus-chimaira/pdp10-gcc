@@ -319,8 +319,8 @@ struct undo
 {
   struct undo *next;
   int is_int;
-  union {rtx r; unsigned int i;} old_contents;
-  union {rtx *r; unsigned int *i;} where;
+  union {rtx r; int i;} old_contents;
+  union {rtx *r; int *i;} where;
 };
 
 /* Record a bunch of changes to be undone, up to MAX_UNDO of them.
@@ -344,8 +344,7 @@ static struct undobuf undobuf;
 static int n_occurrences;
 
 static void do_SUBST			PARAMS ((rtx *, rtx));
-static void do_SUBST_INT		PARAMS ((unsigned int *,
-						 unsigned int));
+static void do_SUBST_INT		PARAMS ((int *, int));
 static void init_reg_last_arrays	PARAMS ((void));
 static void setup_incoming_promotions   PARAMS ((void));
 static void set_nonzero_bits_and_sign_copies  PARAMS ((rtx, rtx, void *));
@@ -477,10 +476,10 @@ do_SUBST (into, newval)
 
 static void
 do_SUBST_INT (into, newval)
-     unsigned int *into, newval;
+     int *into, newval;
 {
   struct undo *buf;
-  unsigned int oldval = *into;
+  int oldval = *into;
 
   if (oldval == newval)
     return;
@@ -907,7 +906,7 @@ set_nonzero_bits_and_sign_copies (x, set, data)
 		       & ((HOST_WIDE_INT) 1
 			  << (GET_MODE_BITSIZE (GET_MODE (x)) - 1))))
 	    src = GEN_INT (INTVAL (src)
-			   | ((HOST_WIDE_INT) (-1)
+			   | ((unsigned HOST_WIDE_INT) (-1)
 			      << GET_MODE_BITSIZE (GET_MODE (x))));
 #endif
 
@@ -6833,7 +6832,7 @@ force_to_mode (x, mode, mask, reg, just_select)
 	 number, sign extend it.  */
       if (width > 0 && width < HOST_BITS_PER_WIDE_INT
 	  && (cval & ((HOST_WIDE_INT) 1 << (width - 1))) != 0)
-	cval |= (HOST_WIDE_INT) -1 << width;
+	cval |= (unsigned HOST_WIDE_INT) -1 << width;
 
       return GEN_INT (cval);
     }
@@ -6930,7 +6929,7 @@ force_to_mode (x, mode, mask, reg, just_select)
 		 number, sign extend it.  */
 	      if (width > 0 && width < HOST_BITS_PER_WIDE_INT
 		  && (cval & ((HOST_WIDE_INT) 1 << (width - 1))) != 0)
-		cval |= (HOST_WIDE_INT) -1 << width;
+		cval |= (unsigned HOST_WIDE_INT) -1 << width;
 
 	      y = gen_binary (AND, GET_MODE (x), XEXP (x, 0), GEN_INT (cval));
 	      if (rtx_cost (y, SET) < rtx_cost (x, SET))
@@ -6957,7 +6956,7 @@ force_to_mode (x, mode, mask, reg, just_select)
 
 	if (width < HOST_BITS_PER_WIDE_INT
 	    && (smask & ((HOST_WIDE_INT) 1 << (width - 1))) != 0)
-	  smask |= (HOST_WIDE_INT) -1 << width;
+	  smask |= (unsigned HOST_WIDE_INT) -1 << width;
 
 	if (GET_CODE (XEXP (x, 1)) == CONST_INT
 	    && exact_log2 (- smask) >= 0
@@ -8237,7 +8236,7 @@ nonzero_bits (x, mode)
 		       & ((HOST_WIDE_INT) 1
 			  << (GET_MODE_BITSIZE (GET_MODE (x)) - 1))))
 	    tem = GEN_INT (INTVAL (tem)
-			   | ((HOST_WIDE_INT) (-1)
+			   | ((unsigned HOST_WIDE_INT) (-1)
 			      << GET_MODE_BITSIZE (GET_MODE (x))));
 #endif
 	  return nonzero_bits (tem, mode) & nonzero;
@@ -8259,7 +8258,7 @@ nonzero_bits (x, mode)
       /* If X is negative in MODE, sign-extend the value.  */
       if (INTVAL (x) > 0 && mode_width < BITS_PER_WORD
 	  && 0 != (INTVAL (x) & ((HOST_WIDE_INT) 1 << (mode_width - 1))))
-	return (INTVAL (x) | ((HOST_WIDE_INT) (-1) << mode_width));
+	return (INTVAL (x) | ((unsigned HOST_WIDE_INT) (-1) << mode_width));
 #endif
 
       return INTVAL (x);

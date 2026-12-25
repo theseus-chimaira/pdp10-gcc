@@ -1355,7 +1355,7 @@ output_data ()
 		{
 		  if (line_counts[count])
 		    {
-		      char c[20];
+		      char c[HOST_BITS_PER_WIDEST_INT / 3 + 3];
 		      sprintf (c, HOST_WIDEST_INT_PRINT_DEC, (HOST_WIDEST_INT)line_counts[count]);
 		      fprintf (gcov_file, "%12s    %s", c,
 			       string);
@@ -1389,7 +1389,7 @@ output_data ()
 			      {
 				if (output_branch_counts)
 				  {
-				    char c[20];
+				    char c[HOST_BITS_PER_WIDEST_INT / 3 + 3];
 				    sprintf (c, HOST_WIDEST_INT_PRINT_DEC,
 					     a_ptr->total - a_ptr->hits);
 				    fnotice (gcov_file,
@@ -1397,7 +1397,7 @@ output_data ()
 				  }
 			        else
 				  {
-				    char c[20];
+				    char c[HOST_BITS_PER_WIDEST_INT / 3 + 3];
 				    sprintf (c, HOST_WIDEST_INT_PRINT_DEC,
 					     100 - ((a_ptr->hits * 100)
 						    + (a_ptr->total >> 1))
@@ -1416,7 +1416,7 @@ output_data ()
 			    {
 			      if (output_branch_counts)
 				{
-				  char c[20];
+				  char c[HOST_BITS_PER_WIDEST_INT / 3 + 3];
 				  sprintf (c, HOST_WIDEST_INT_PRINT_DEC,
 					   a_ptr->hits);
 				  fnotice (gcov_file,
@@ -1424,7 +1424,7 @@ output_data ()
 				}
 			      else
 				{
-				  char c[20];
+				  char c[HOST_BITS_PER_WIDEST_INT / 3 + 3];
 				  sprintf (c, HOST_WIDEST_INT_PRINT_DEC,
 					   ((a_ptr->hits * 100)
 					    + (a_ptr->total >> 1))

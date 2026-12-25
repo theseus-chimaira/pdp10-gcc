@@ -146,6 +146,8 @@ extern int splay_tree_compare_ints      PARAMS((splay_tree_key,
 						splay_tree_key));
 extern int splay_tree_compare_pointers  PARAMS((splay_tree_key,
 						splay_tree_key));
+extern int splay_tree_compare_strings PARAMS((splay_tree_key, splay_tree_key));
+extern void splay_tree_free_value PARAMS((splay_tree_value));
 					       
 #ifdef __cplusplus
 }

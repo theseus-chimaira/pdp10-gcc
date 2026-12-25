@@ -2116,7 +2116,7 @@ mask_rtx (mode, bitpos, bitsize, complement)
   HOST_WIDE_INT masklow, maskhigh;
 
   if (bitpos < HOST_BITS_PER_WIDE_INT)
-    masklow = (HOST_WIDE_INT) -1 << bitpos;
+    masklow = (unsigned HOST_WIDE_INT) -1 << bitpos;
   else
     masklow = 0;
 
@@ -2127,7 +2127,7 @@ mask_rtx (mode, bitpos, bitsize, complement)
   if (bitpos <= HOST_BITS_PER_WIDE_INT)
     maskhigh = -1;
   else
-    maskhigh = (HOST_WIDE_INT) -1 << (bitpos - HOST_BITS_PER_WIDE_INT);
+    maskhigh = (unsigned HOST_WIDE_INT) -1 << (bitpos - HOST_BITS_PER_WIDE_INT);
 
   if (bitpos + bitsize > HOST_BITS_PER_WIDE_INT)
     maskhigh &= ((unsigned HOST_WIDE_INT) -1
@@ -2157,7 +2157,7 @@ lshift_value (mode, value, bitpos, bitsize)
   HOST_WIDE_INT low, high;
 
   if (bitsize < HOST_BITS_PER_WIDE_INT)
-    v &= ~((HOST_WIDE_INT) -1 << bitsize);
+    v &= ~((unsigned HOST_WIDE_INT) -1 << bitsize);
 
   if (bitpos < HOST_BITS_PER_WIDE_INT)
     {

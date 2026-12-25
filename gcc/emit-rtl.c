@@ -422,8 +422,9 @@ gen_rtx_REG (mode, regno)
       if (regno == RETURN_ADDRESS_POINTER_REGNUM)
 	return return_address_pointer_rtx;
 #endif
-      if (regno == PIC_OFFSET_TABLE_REGNUM
-	  && fixed_regs[PIC_OFFSET_TABLE_REGNUM])
+      if (PIC_OFFSET_TABLE_REGNUM != INVALID_REGNUM
+	  && (unsigned int) regno == PIC_OFFSET_TABLE_REGNUM
+	  && fixed_regs[regno])
         return pic_offset_table_rtx;
       if (regno == STACK_POINTER_REGNUM)
 	return stack_pointer_rtx;

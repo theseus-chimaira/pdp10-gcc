@@ -222,7 +222,7 @@ force_fit_type (t, overflow)
     ;
   else if (prec > HOST_BITS_PER_WIDE_INT)
     TREE_INT_CST_HIGH (t)
-      &= ~((HOST_WIDE_INT) (-1) << (prec - HOST_BITS_PER_WIDE_INT));
+      &= ~((unsigned HOST_WIDE_INT) (-1) << (prec - HOST_BITS_PER_WIDE_INT));
   else
     {
       TREE_INT_CST_HIGH (t) = 0;
@@ -250,7 +250,7 @@ force_fit_type (t, overflow)
 	 set to 1 all the bits that are outside this type's precision.  */
       if (prec > HOST_BITS_PER_WIDE_INT)
 	TREE_INT_CST_HIGH (t)
-	  |= ((HOST_WIDE_INT) (-1) << (prec - HOST_BITS_PER_WIDE_INT));
+	  |= ((unsigned HOST_WIDE_INT) (-1) << (prec - HOST_BITS_PER_WIDE_INT));
       else
 	{
 	  TREE_INT_CST_HIGH (t) = -1;
@@ -431,7 +431,7 @@ lshift_double (l1, h1, count, prec, lv, hv, arith)
     ;
   else if (prec >= HOST_BITS_PER_WIDE_INT)
     {
-      *hv &= ~((HOST_WIDE_INT) (-1) << (prec - HOST_BITS_PER_WIDE_INT));
+      *hv &= ~((unsigned HOST_WIDE_INT) (-1) << (prec - HOST_BITS_PER_WIDE_INT));
       *hv |= signmask << (prec - HOST_BITS_PER_WIDE_INT);
     }
   else
@@ -497,7 +497,7 @@ rshift_double (l1, h1, count, prec, lv, hv, arith)
     ;
   else if ((prec - count) >= HOST_BITS_PER_WIDE_INT)
     {
-      *hv &= ~((HOST_WIDE_INT) (-1) << (prec - count - HOST_BITS_PER_WIDE_INT));
+      *hv &= ~((unsigned HOST_WIDE_INT) (-1) << (prec - count - HOST_BITS_PER_WIDE_INT));
       *hv |= signmask << (prec - count - HOST_BITS_PER_WIDE_INT);
     }
   else

@@ -33,6 +33,7 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 
 #include "config.h"
 #include "system.h"
+#include <stdint.h>
 #include "rtl.h"
 #include "hard-reg-set.h"
 #include "basic-block.h"
@@ -58,11 +59,11 @@ enum bb_flags
     BB_NONTHREADABLE_BLOCK = 2
 };
 
-#define BB_FLAGS(BB) (enum bb_flags) (BB)->aux
+#define BB_FLAGS(BB) ((enum bb_flags) (uintptr_t) (BB)->aux)
 #define BB_SET_FLAG(BB, FLAG) \
-  (BB)->aux = (void *) (long) ((enum bb_flags) (BB)->aux | (FLAG))
+  (BB)->aux = (void *) (uintptr_t) (BB_FLAGS (BB) | (FLAG))
 #define BB_CLEAR_FLAG(BB, FLAG) \
-  (BB)->aux = (void *) (long) ((enum bb_flags) (BB)->aux & ~(FLAG))
+  (BB)->aux = (void *) (uintptr_t) (BB_FLAGS (BB) & ~(FLAG))
 
 #define FORWARDER_BLOCK_P(BB) (BB_FLAGS (BB) & BB_FORWARDER_BLOCK)
 

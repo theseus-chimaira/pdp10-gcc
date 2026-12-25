@@ -150,8 +150,8 @@ _cpp_init_includes (pfile)
      cpp_reader *pfile;
 {
   pfile->all_include_files
-    = splay_tree_new ((splay_tree_compare_fn) strcmp,
-		      (splay_tree_delete_key_fn) free,
+    = splay_tree_new (splay_tree_compare_strings,
+		      splay_tree_free_value,
 		      destroy_node);
 }
 

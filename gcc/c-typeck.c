@@ -6855,7 +6855,7 @@ set_nonincremental_init_from_string (str)
 	    {
 	      if (val[1] & (((HOST_WIDE_INT) 1) << (bitpos - 1)))
 		{
-		  val[1] |= ((HOST_WIDE_INT) -1) << bitpos;
+		  val[1] |= ((unsigned HOST_WIDE_INT) -1) << bitpos;
 		  val[0] = -1;
 		}
 	    }
@@ -6866,7 +6866,7 @@ set_nonincremental_init_from_string (str)
 	    }
 	  else if (val[0] & (((HOST_WIDE_INT) 1)
 			     << (bitpos - 1 - HOST_BITS_PER_WIDE_INT)))
-	    val[0] |= ((HOST_WIDE_INT) -1)
+	    val[0] |= ((unsigned HOST_WIDE_INT) -1)
 		      << (bitpos - HOST_BITS_PER_WIDE_INT);
 	}
 

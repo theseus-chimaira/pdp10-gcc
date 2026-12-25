@@ -455,7 +455,7 @@ simplify_unary_operation (code, mode, op, op_mode)
 	      val = arg0;
 	    }
 	  else if (GET_MODE_BITSIZE (op_mode) < HOST_BITS_PER_WIDE_INT)
-	    val = arg0 & ~((HOST_WIDE_INT) (-1) << GET_MODE_BITSIZE (op_mode));
+	    val = arg0 & ~((unsigned HOST_WIDE_INT) (-1) << GET_MODE_BITSIZE (op_mode));
 	  else
 	    return 0;
 	  break;
@@ -475,7 +475,7 @@ simplify_unary_operation (code, mode, op, op_mode)
 	  else if (GET_MODE_BITSIZE (op_mode) < HOST_BITS_PER_WIDE_INT)
 	    {
 	      val
-		= arg0 & ~((HOST_WIDE_INT) (-1) << GET_MODE_BITSIZE (op_mode));
+		= arg0 & ~((unsigned HOST_WIDE_INT) (-1) << GET_MODE_BITSIZE (op_mode));
 	      if (val
 		  & ((HOST_WIDE_INT) 1 << (GET_MODE_BITSIZE (op_mode) - 1)))
 		val -= (HOST_WIDE_INT) 1 << GET_MODE_BITSIZE (op_mode);
@@ -1442,11 +1442,11 @@ simplify_binary_operation (code, mode, op0, op1)
 
       arg0s = arg0;
       if (arg0s & ((HOST_WIDE_INT) 1 << (width - 1)))
-	arg0s |= ((HOST_WIDE_INT) (-1) << width);
+	arg0s |= ((unsigned HOST_WIDE_INT) (-1) << width);
 
       arg1s = arg1;
       if (arg1s & ((HOST_WIDE_INT) 1 << (width - 1)))
-	arg1s |= ((HOST_WIDE_INT) (-1) << width);
+	arg1s |= ((unsigned HOST_WIDE_INT) (-1) << width);
     }
   else
     {
@@ -1554,7 +1554,7 @@ simplify_binary_operation (code, mode, op0, op1)
       /* Bootstrap compiler may not have sign extended the right shift.
 	 Manually extend the sign to insure bootstrap cc matches gcc.  */
       if (arg0s < 0 && arg1 > 0)
-	val |= ((HOST_WIDE_INT) -1) << (HOST_BITS_PER_WIDE_INT - arg1);
+	val |= ((unsigned HOST_WIDE_INT) -1) << (HOST_BITS_PER_WIDE_INT - arg1);
 
       break;
 
@@ -2038,10 +2038,10 @@ simplify_relational_operation (code, mode, op0, op1)
 	  l1u &= ((HOST_WIDE_INT) 1 << width) - 1;
 
 	  if (l0s & ((HOST_WIDE_INT) 1 << (width - 1)))
-	    l0s |= ((HOST_WIDE_INT) (-1) << width);
+	    l0s |= ((unsigned HOST_WIDE_INT) (-1) << width);
 
 	  if (l1s & ((HOST_WIDE_INT) 1 << (width - 1)))
-	    l1s |= ((HOST_WIDE_INT) (-1) << width);
+	    l1s |= ((unsigned HOST_WIDE_INT) (-1) << width);
 	}
       if (width != 0 && width <= HOST_BITS_PER_WIDE_INT)
 	h0u = h1u = 0, h0s = HWI_SIGN_EXTEND (l0s), h1s = HWI_SIGN_EXTEND (l1s);
@@ -2204,8 +2204,8 @@ simplify_ternary_operation (code, mode, op0_mode, op0, op1, op2)
 	     So we get either a reasonable negative value or a reasonable
 	     unsigned value for this mode.  */
 	  if (width < HOST_BITS_PER_WIDE_INT
-	      && ((val & ((HOST_WIDE_INT) (-1) << (width - 1)))
-		  != ((HOST_WIDE_INT) (-1) << (width - 1))))
+	      && ((val & ((unsigned HOST_WIDE_INT) (-1) << (width - 1)))
+		  != ((unsigned HOST_WIDE_INT) (-1) << (width - 1))))
 	    val &= ((HOST_WIDE_INT) 1 << width) - 1;
 
 	  return GEN_INT (val);

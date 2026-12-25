@@ -1013,7 +1013,7 @@ init_md_reader (filename)
 {
   FILE *input_file;
   int c;
-  char *lastsl;
+  const char *lastsl;
 
   lastsl = strrchr (filename, '/');
   if (lastsl != NULL) 

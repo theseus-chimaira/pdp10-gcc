@@ -25,6 +25,7 @@
 #endif
 
 #include "obstack.h"
+#include <stddef.h>
 
 /* NOTE BEFORE MODIFYING THIS FILE: This version number must be
    incremented whenever callers compiled using an old obstack.h can no
@@ -61,7 +62,7 @@
 /* Determine default alignment.  */
 struct fooalign {char x; double d;};
 #define DEFAULT_ALIGNMENT  \
-  ((PTR_INT_TYPE) ((char *) &((struct fooalign *) 0)->d - (char *) 0))
+  ((PTR_INT_TYPE) offsetof (struct fooalign, d))
 /* If malloc were really smart, it would round addresses to DEFAULT_ALIGNMENT.
    But in fact it might be less smart and round addresses to as much as
    DEFAULT_ROUNDING.  So we prepare for it to do that.  */
@@ -353,7 +354,8 @@ _obstack_allocated_p (h, obj)
   /* We use >= rather than > since the object cannot be exactly at
      the beginning of the chunk but might be an empty object exactly
      at the end of an adjacent chunk.  */
-  while (lp != 0 && ((POINTER) lp >= obj || (POINTER) (lp)->limit < obj))
+  while (lp != 0 && (__PTR_TO_INT (lp) >= __PTR_TO_INT (obj)
+		      || __PTR_TO_INT (lp->limit) < __PTR_TO_INT (obj)))
     {
       plp = lp->prev;
       lp = plp;
@@ -381,7 +383,8 @@ _obstack_free (h, obj)
   /* We use >= because there cannot be an object at the beginning of a chunk.
      But there can be an empty object at that address
      at the end of another chunk.  */
-  while (lp != 0 && ((POINTER) lp >= obj || (POINTER) (lp)->limit < obj))
+  while (lp != 0 && (__PTR_TO_INT (lp) >= __PTR_TO_INT (obj)
+		      || __PTR_TO_INT (lp->limit) < __PTR_TO_INT (obj)))
     {
       plp = lp->prev;
       CALL_FREEFUN (h, lp);
@@ -415,7 +418,8 @@ obstack_free (h, obj)
   /* We use >= because there cannot be an object at the beginning of a chunk.
      But there can be an empty object at that address
      at the end of another chunk.  */
-  while (lp != 0 && ((POINTER) lp >= obj || (POINTER) (lp)->limit < obj))
+  while (lp != 0 && (__PTR_TO_INT (lp) >= __PTR_TO_INT (obj)
+		      || __PTR_TO_INT (lp->limit) < __PTR_TO_INT (obj)))
     {
       plp = lp->prev;
       CALL_FREEFUN (h, lp);

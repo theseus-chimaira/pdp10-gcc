@@ -114,17 +114,24 @@ Summary:
 extern "C" {
 #endif
 
-/* We use subtraction of (char *) 0 instead of casting to int
-   because on word-addressable machines a simple cast to int
-   may ignore the byte-within-word field of the pointer.  */
+/* Use a pointer-sized integer for address alignment and chunk membership.
+   Subtracting a null pointer (or pointers into different allocations)
+   is not defined by C.  */
+#include <stdint.h>
 
 #ifndef __PTR_TO_INT
-# define __PTR_TO_INT(P) ((P) - (char *) 0)
+# define __PTR_TO_INT(P) ((uintptr_t) (void *) (P))
 #endif
 
 #ifndef __INT_TO_PTR
-# define __INT_TO_PTR(P) ((P) + (char *) 0)
+# define __INT_TO_PTR(P) ((char *) (uintptr_t) (P))
 #endif
+
+/* Compute padding before changing next_free, so the resulting pointer
+   never extends past the chunk.  */
+#define __OBSTACK_ALIGNMENT_PADDING(h) \
+  ((PTR_INT_TYPE) ((0 - (uintptr_t) __PTR_TO_INT ((h)->next_free)) \
+                    & (uintptr_t) (h)->alignment_mask))
 
 /* We need the type of the resulting object.  If __PTRDIFF_TYPE__ is
    defined, as with GNU C, use that; that way we don't pollute the
@@ -471,16 +478,16 @@ __extension__								\
 # define obstack_finish(OBSTACK)  					\
 __extension__								\
 ({ struct obstack *__o1 = (OBSTACK);					\
-   void *value;								\
-   value = (void *) __o1->object_base;					\
-   if (__o1->next_free == value)					\
-     __o1->maybe_empty_object = 1;					\
-   __o1->next_free							\
-     = __INT_TO_PTR ((__PTR_TO_INT (__o1->next_free)+__o1->alignment_mask)\
-		     & ~ (__o1->alignment_mask));			\
-   if (__o1->next_free - (char *)__o1->chunk				\
-       > __o1->chunk_limit - (char *)__o1->chunk)			\
-     __o1->next_free = __o1->chunk_limit;				\
+   void *value;                                                         \
+   PTR_INT_TYPE padding;                                                \
+   value = (void *) __o1->object_base;                                  \
+   if (__o1->next_free == value)                                        \
+     __o1->maybe_empty_object = 1;                                      \
+   padding = __OBSTACK_ALIGNMENT_PADDING (__o1);                        \
+   if (padding > __o1->chunk_limit - __o1->next_free)                   \
+     __o1->next_free = __o1->chunk_limit;                               \
+   else                                                                 \
+     __o1->next_free += padding;                                        \
    __o1->object_base = __o1->next_free;					\
    value; })
 
@@ -488,7 +495,8 @@ __extension__								\
 __extension__								\
 ({ struct obstack *__o = (OBSTACK);					\
    void *__obj = (OBJ);							\
-   if (__obj > (void *)__o->chunk && __obj < (void *)__o->chunk_limit)  \
+   if (__PTR_TO_INT (__obj) > __PTR_TO_INT (__o->chunk)                 \
+       && __PTR_TO_INT (__obj) < __PTR_TO_INT (__o->chunk_limit))       \
      __o->next_free = __o->object_base = __obj;				\
    else (obstack_free) (__o, __obj); })
 
@@ -567,30 +575,13 @@ __extension__								\
    ? (((h)->maybe_empty_object = 1), 0)					\
    : 0),								\
   (h)->temp = __PTR_TO_INT ((h)->object_base),				\
-  (h)->next_free							\
-    = __INT_TO_PTR ((__PTR_TO_INT ((h)->next_free)+(h)->alignment_mask)	\
-		    & ~ ((h)->alignment_mask)),				\
-  (((h)->next_free - (char *) (h)->chunk				\
-    > (h)->chunk_limit - (char *) (h)->chunk)				\
-   ? ((h)->next_free = (h)->chunk_limit) : 0),				\
+  (__OBSTACK_ALIGNMENT_PADDING (h) > (h)->chunk_limit - (h)->next_free  \
+   ? ((h)->next_free = (h)->chunk_limit)                                \
+   : ((h)->next_free += __OBSTACK_ALIGNMENT_PADDING (h))),              \
   (h)->object_base = (h)->next_free,					\
   __INT_TO_PTR ((h)->temp))
 
-# if defined __STDC__ && __STDC__
-#  define obstack_free(h,obj)						\
-( (h)->temp = (char *) (obj) - (char *) (h)->chunk,			\
-  (((h)->temp > 0 && (h)->temp < (h)->chunk_limit - (char *) (h)->chunk)\
-   ? (int) ((h)->next_free = (h)->object_base				\
-	    = (h)->temp + (char *) (h)->chunk)				\
-   : (((obstack_free) ((h), (h)->temp + (char *) (h)->chunk), 0), 0)))
-# else
-#  define obstack_free(h,obj)						\
-( (h)->temp = (char *) (obj) - (char *) (h)->chunk,			\
-  (((h)->temp > 0 && (h)->temp < (h)->chunk_limit - (char *) (h)->chunk)\
-   ? (int) ((h)->next_free = (h)->object_base				\
-	    = (h)->temp + (char *) (h)->chunk)				\
-   : (_obstack_free ((h), (h)->temp + (char *) (h)->chunk), 0)))
-# endif
+# define obstack_free(h,obj) (_obstack_free ((h), (obj)))
 
 #endif /* not __GNUC__ or not __STDC__ */
 

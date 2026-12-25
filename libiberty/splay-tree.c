@@ -33,6 +33,7 @@ Boston, MA 02111-1307, USA.  */
 #endif
 
 #include <stdio.h>
+#include <string.h>
 
 #include "libiberty.h"
 #include "splay-tree.h"
@@ -550,10 +551,24 @@ splay_tree_compare_pointers (k1, k2)
      splay_tree_key k1;
      splay_tree_key k2;
 {
-  if ((char*) k1 < (char*) k2)
+  if (k1 < k2)
     return -1;
-  else if ((char*) k1 > (char*) k2)
+  else if (k1 > k2)
     return 1;
   else 
     return 0;
+}
+
+/* Compare NUL-terminated strings stored as pointer-valued keys.  */
+int
+splay_tree_compare_strings (splay_tree_key k1, splay_tree_key k2)
+{
+  return strcmp ((const char *) k1, (const char *) k2);
+}
+
+/* Release a malloc-allocated pointer held in a key or value.  */
+void
+splay_tree_free_value (splay_tree_value value)
+{
+  free ((void *) value);
 }

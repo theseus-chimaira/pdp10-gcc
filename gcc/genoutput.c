@@ -356,14 +356,14 @@ output_insn_data ()
       switch (d->output_format)
 	{
 	case INSN_OUTPUT_FORMAT_NONE:
-	  printf ("    0,\n");
+	  printf ("    { 0 },\n");
 	  break;
 	case INSN_OUTPUT_FORMAT_SINGLE:
 	  {
 	    const char *p = d->template;
 	    char prev = 0;
 	    
-	    printf ("    \"");
+	    printf ("    { .single = \"");
 	    while (*p)
 	      {
 		if (IS_VSPACE (*p) && prev != '\\')
@@ -378,19 +378,21 @@ output_insn_data ()
 		prev = *p;
 		++p;
 	      }
-	    printf ("\",\n");
+	    printf ("\" },\n");
 	  }
 	  break;
 	case INSN_OUTPUT_FORMAT_MULTI:
+	  printf ("    { .multi = output_%d },\n", d->code_number);
+	  break;
 	case INSN_OUTPUT_FORMAT_FUNCTION:
-	  printf ("    (const PTR) output_%d,\n", d->code_number);
+	  printf ("    { .function = output_%d },\n", d->code_number);
 	  break;
 	default:
 	  abort ();
 	}
 
       if (d->name && d->name[0] != '*')
-	printf ("    (insn_gen_fn) gen_%s,\n", d->name);
+	printf ("    gen_%s,\n", d->name);
       else
 	printf ("    0,\n");
 

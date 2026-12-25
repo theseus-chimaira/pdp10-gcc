@@ -3745,7 +3745,7 @@ loop_iterations (loop)
 			fprintf (loop_dump_stream,
 				 "Loop iterations: Basic induction var add_val is REG %d.\n",
 				 REGNO (biv_inc->add_val));
-			return 0;
+		      return 0;
 		    }
 
 		  offset -= INTVAL (biv_inc->add_val);

@@ -301,7 +301,7 @@ static rtx enqueue_insn		PARAMS ((rtx, rtx));
 static unsigned HOST_WIDE_INT move_by_pieces_ninsns
 				PARAMS ((unsigned HOST_WIDE_INT,
 					 unsigned int));
-static void move_by_pieces_1	PARAMS ((rtx (*) (rtx, ...), enum machine_mode,
+static void move_by_pieces_1	PARAMS ((insn_gen_fn, enum machine_mode,
 					 struct move_by_pieces *));
 static rtx clear_by_pieces_1	PARAMS ((PTR, HOST_WIDE_INT,
 					 enum machine_mode));
@@ -309,7 +309,7 @@ static void clear_by_pieces	PARAMS ((rtx, unsigned HOST_WIDE_INT,
 					 unsigned int));
 static void store_by_pieces_1	PARAMS ((struct store_by_pieces *,
 					 unsigned int));
-static void store_by_pieces_2	PARAMS ((rtx (*) (rtx, ...),
+static void store_by_pieces_2	PARAMS ((insn_gen_fn,
 					 enum machine_mode,
 					 struct store_by_pieces *));
 static rtx get_subtarget	PARAMS ((rtx));
@@ -1517,7 +1517,7 @@ convert_modes (mode, oldmode, x, unsignedp)
 	  int width = GET_MODE_BITSIZE (oldmode);
 
 	  /* We need to zero extend VAL.  */
-	  val &= ((HOST_WIDE_INT) 1 << width) - 1;
+	  val &= ((unsigned HOST_WIDE_INT) 1 << width) - 1;
 	}
 
       return immed_double_const (val, (HOST_WIDE_INT) 0, mode);
@@ -1553,10 +1553,10 @@ convert_modes (mode, oldmode, x, unsignedp)
 
 	  /* We must sign or zero-extend in this case.  Start by
 	     zero-extending, then sign extend if we need to.  */
-	  val &= ((HOST_WIDE_INT) 1 << width) - 1;
+	  val &= ((unsigned HOST_WIDE_INT) 1 << width) - 1;
 	  if (! unsignedp
-	      && (val & ((HOST_WIDE_INT) 1 << (width - 1))))
-	    val |= (HOST_WIDE_INT) (-1) << width;
+	      && (val & ((unsigned HOST_WIDE_INT) 1 << (width - 1))))
+	    val |= ~(unsigned HOST_WIDE_INT) 0 << width;
 
 	  return gen_int_mode (val, mode);
 	}
@@ -1571,7 +1571,7 @@ convert_modes (mode, oldmode, x, unsignedp)
       && INTVAL (x) < 0)
     {
       HOST_WIDE_INT val = INTVAL (x);
-      val &= ((HOST_WIDE_INT)1 << GET_MODE_BITSIZE (oldmode)) - 1;
+      val &= GET_MODE_MASK (oldmode);
       return gen_int_mode (val, mode);
     }
 
@@ -1766,7 +1766,7 @@ move_by_pieces_ninsns (l, align)
 
 static void
 move_by_pieces_1 (genfun, mode, data)
-     rtx (*genfun) PARAMS ((rtx, ...));
+     insn_gen_fn genfun;
      enum machine_mode mode;
      struct move_by_pieces *data;
 {
@@ -2788,7 +2788,7 @@ store_by_pieces_1 (data, align)
 
 static void
 store_by_pieces_2 (genfun, mode, data)
-     rtx (*genfun) PARAMS ((rtx, ...));
+     insn_gen_fn genfun;
      enum machine_mode mode;
      struct store_by_pieces *data;
 {
@@ -3958,7 +3958,7 @@ emit_push_insn (x, mode, type, size, align, partial, reg, extra,
 	}
       else
 	{
-	  rtx tmp = expand_binop (Pmode, udiv_optab, tmp,
+	  rtx tmp = expand_binop (Pmode, udiv_optab, size,
 				  GEN_INT (UNITS_PER_WORD),
 				  NULL_RTX, 0, OPTAB_LIB_WIDEN);
 	  x = change_address (x, VOIDmode,
@@ -14846,7 +14846,7 @@ is_aligning_offset (offset, exp)
   if (TREE_CODE (offset) != BIT_AND_EXPR
       || !host_integerp (TREE_OPERAND (offset, 1), 1)
       || compare_tree_int (TREE_OPERAND (offset, 1), BIGGEST_ALIGNMENT) <= 0
-      || !exact_log2 (tree_low_cst (TREE_OPERAND (offset, 1), 1) + 1) < 0)
+      || exact_log2 (tree_low_cst (TREE_OPERAND (offset, 1), 1) + 1) < 0)
     return 0;
 
   /* Look at the first operand of BIT_AND_EXPR and strip any conversion.

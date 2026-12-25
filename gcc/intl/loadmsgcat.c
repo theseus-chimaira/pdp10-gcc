@@ -28,6 +28,8 @@
 #endif
 
 #include <ctype.h>
+#include <stdint.h>
+#include <limits.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/types.h>
@@ -83,9 +85,10 @@ char *alloca ();
 #define INTTYPE_SIGNED(t) (! ((t) 0 < (t) -1))
 /* The outer cast is needed to work around a bug in Cray C 5.0.3.0.
    It is necessary at least when t == time_t.  */
+#define INTTYPE_MAXIMUM(t) ((t) (INTTYPE_SIGNED (t) \
+  ? (t) (((uintmax_t) 1 << (sizeof(t) * CHAR_BIT - 1)) - 1) : (t) ~(t) 0))
 #define INTTYPE_MINIMUM(t) ((t) (INTTYPE_SIGNED (t) \
-                             ? ~ (t) 0 << (sizeof(t) * CHAR_BIT - 1) : (t) 0))
-#define INTTYPE_MAXIMUM(t) ((t) (~ (t) 0 - INTTYPE_MINIMUM (t)))
+  ? -INTTYPE_MAXIMUM (t) - 1 : (t) 0))
 
 /* @@ end of prolog @@ */
 

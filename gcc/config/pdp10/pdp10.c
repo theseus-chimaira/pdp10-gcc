@@ -7193,8 +7193,8 @@ make_byte_type (type, precision, unsignedp)
     {
       TYPE_MIN_VALUE (type)
 	= build_int_2 ((precision - HOST_BITS_PER_WIDE_INT > 0
-			? 0 : HWINT (-1) << (precision - 1)),
-		       ((HWINT (-1)
+			? 0 : (HOST_WIDE_INT) (~(unsigned HOST_WIDE_INT) 0 << (precision - 1))),
+		       ((~(unsigned HOST_WIDE_INT) 0
 			 << (precision - HOST_BITS_PER_WIDE_INT - 1 > 0
 			     ? precision - HOST_BITS_PER_WIDE_INT - 1
 			     : 0))));
@@ -21975,9 +21975,9 @@ pdp10_print_number (stream, x, div, bits, zero)
       if (x > 7)
         fputc ('0', stream);
       if (bits == 9)
-	fprintf (stream, "%03llo", x);
+	fprintf (stream, "%03o", (unsigned int) x);
       else
-	fprintf (stream, HOST_WIDE_INT_PRINT_OCT, x);
+	fprintf (stream, HOST_WIDE_INT_PRINT_OCT, (unsigned HOST_WIDE_INT) x);
     }
 }
 
