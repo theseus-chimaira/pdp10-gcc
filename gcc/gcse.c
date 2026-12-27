@@ -5003,6 +5003,109 @@ pdp10_classic_cheap_join (rtx insn, int bb)
     && (kind == 1 || rtx_equal_p (target, mask));
 }
 
+/* A word load with an ordinary indexed effective address takes a single
+   MOVE, just as a register copy does.  Keeping many such values alive
+   over a long region can instead force stores and reloads.  Estimate
+   overlap from the available and anticipatable occurrences before
+   changing any RTL.  This is a conservative profitability filter, not
+   an availability or liveness proof.  */
+static sbitmap
+pdp10_load_pressure (sbitmap *eligible, sbitmap excluded)
+{
+  unsigned int i;
+  int index, first, last, j, count = 0, budget = 0, pressure = 0;
+  int *range, *event;
+  sbitmap blocked;
+  struct expr *expr;
+  struct occr *o;
+  rtx x, addr;
+
+  if ((optimize < 2 && !optimize_size)
+      || (!TARGET_166 && !TARGET_KA10) || TARGET_EXTENDED)
+    return NULL;
+  for (j = 0; j < FIRST_PSEUDO_REGISTER; ++j)
+    if (!fixed_regs[j])
+      ++budget;
+  if (n_exprs <= budget)
+    return NULL;
+
+  range = (int *) xcalloc (2 * n_exprs, sizeof (int));
+  event = (int *) xcalloc (max_cuid + 1, sizeof (int));
+  for (i = 0; i < expr_hash_table_size; ++i)
+    for (expr = expr_hash_table[i]; expr; expr = expr->next_same_hash)
+      {
+        x = expr->expr;
+        if (GET_CODE (x) != MEM || GET_MODE (x) != SImode
+            || MEM_VOLATILE_P (x))
+          continue;
+        addr = XEXP (x, 0);
+        if (!REG_P (addr)
+            && !(GET_CODE (addr) == PLUS && REG_P (XEXP (addr, 0))
+                 && GET_CODE (XEXP (addr, 1)) == CONST_INT))
+          continue;
+        index = expr->bitmap_index;
+        if (excluded && TEST_BIT (excluded, index))
+          continue;
+        first = max_cuid;
+        last = -1;
+        for (o = expr->avail_occr; o; o = o->next)
+          if (INSN_CUID (o->insn) < first)
+            first = INSN_CUID (o->insn);
+        for (o = expr->antic_occr; o; o = o->next)
+          if (TEST_BIT (eligible[BLOCK_NUM (o->insn)], index)
+              && INSN_CUID (o->insn) > last)
+            last = INSN_CUID (o->insn);
+        if (last <= first)
+          continue;
+        range[2 * index] = first;
+        range[2 * index + 1] = last;
+        ++event[first];
+        --event[last];
+        ++count;
+      }
+  if (gcse_file)
+    fprintf (gcse_file, "load pressure: candidates=%d budget=%d exprs=%d\n",
+             count, budget, n_exprs);
+  if (count <= budget)
+    {
+      free (range);
+      free (event);
+      return NULL;
+    }
+
+  /* Prefix count of positions at which even these candidate carriers
+     alone exceed the entire allocatable accumulator set. */
+  count = 0;
+  for (j = 0; j < max_cuid; ++j)
+    {
+      pressure += event[j];
+      if (pressure > budget)
+        ++count;
+      event[j] = count;
+    }
+  if (gcse_file)
+    fprintf (gcse_file, "load pressure: excess positions=%d\n", count);
+  if (!count)
+    {
+      free (range);
+      free (event);
+      return NULL;
+    }
+  blocked = sbitmap_alloc (n_exprs);
+  sbitmap_zero (blocked);
+  for (index = 0; index < n_exprs; ++index)
+    {
+      first = range[2 * index];
+      last = range[2 * index + 1];
+      if (last > first
+          && event[last - 1] > (first ? event[first - 1] : 0))
+        SET_BIT (blocked, index);
+    }
+  free (range);
+  free (event);
+  return blocked;
+}
+
 /* Perform classic GCSE.  This is called by one_classic_gcse_pass after all
    the dataflow analysis has been done.
 
@@ -5013,6 +5116,7 @@ classic_gcse ()
 {
   int bb, changed;
   rtx insn;
+  sbitmap blocked = pdp10_load_pressure (ae_in, NULL);
 
   /* Note we start at block 1.  */
 
@@ -5055,8 +5159,10 @@ classic_gcse ()
                         fprintf (gcse_file, "V2222: retain size loop step %d\n",
                                  INSN_UID (insn));
                     }
-                  else if (!(TARGET_166 && !TARGET_EXTENDED && optimize_size
-                             && pdp10_classic_cheap_join (insn, bb)))
+                  else if ((!blocked
+                            || !TEST_BIT (blocked, expr->bitmap_index))
+                           && !(TARGET_166 && !TARGET_EXTENDED && optimize_size
+                                && pdp10_classic_cheap_join (insn, bb)))
                     changed |= handle_avail_expr (insn, expr);
                 }
 	    }
@@ -5068,6 +5174,8 @@ classic_gcse ()
 	}
     }
 
+  if (blocked)
+    sbitmap_free (blocked);
   return changed;
 }
 
@@ -7324,6 +7432,20 @@ pdp10_filter_call_loads (struct edge_list *edges)
                          && pdp10_pre_frame_cmp (expr, inserted))
                      || pdp10_pre_cheap_join (expr, inserted)))))
         SET_BIT (excluded, expr->bitmap_index);
+
+  /* Apply the same carrier budget to fully redundant ALU-sized loads
+     in PRE.  Do not count expressions already excluded or requiring
+     edge insertion: their live ranges are not the proposed reuse. */
+  {
+    sbitmap blocked;
+    sbitmap_a_or_b (inserted, inserted, excluded);
+    blocked = pdp10_load_pressure (pre_delete_map, inserted);
+    if (blocked)
+      {
+        sbitmap_a_or_b (excluded, excluded, blocked);
+        sbitmap_free (blocked);
+      }
+  }
   for (bb = 0; bb < n_basic_blocks; ++bb)
     sbitmap_difference (pre_delete_map[bb], pre_delete_map[bb], excluded);
   if (pdp10_pdp6_speed_active ())
