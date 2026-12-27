@@ -90,6 +90,9 @@ typedef struct inline_data
   /* The approximate number of statements we have inlined in the
      current call stack.  */
   int inlined_stmts;
+  /* Optional copies of externally emitted bodies in the whole caller.
+     Unlike INLINED_STMTS, this is not reset between sibling calls.  */
+  int size_inlined_stmts;
   /* We use the same mechanism to build clones that we do to perform
      inlining.  However, there are a few places where we need to
      distinguish between those two situations.  This flag is true if
@@ -109,6 +112,7 @@ static tree copy_body PARAMS ((inline_data *));
 static tree expand_call_inline PARAMS ((tree *, int *, void *));
 static void expand_calls_inline PARAMS ((tree *, inline_data *));
 static int inlinable_function_p PARAMS ((tree, inline_data *));
+static int size_inline_budget_p PARAMS ((tree));
 static tree remap_decl PARAMS ((tree, inline_data *));
 static void remap_block PARAMS ((tree, tree, inline_data *));
 static void copy_scope_stmt PARAMS ((tree *, int *, inline_data *));
@@ -649,6 +653,21 @@ declare_return_variable (id, use_stmt)
     return NULL_TREE;
 }
 
+/* In RAM-first profiles on early machines, copying a public definition
+   cannot eliminate its out-of-line body.  Bound the cumulative cost in
+   each caller, not just the depth of a single expansion chain.  Do not
+   apply this budget to extern inline or potentially removable private
+   definitions.  Explicit always_inline still overrides the limits.  */
+static int
+size_inline_budget_p (fn)
+     tree fn;
+{
+  return ((TARGET_166 || TARGET_KA10) && !TARGET_EXTENDED
+          && (optimize == 1 || optimize_size)
+          && TREE_PUBLIC (fn) && !DECL_EXTERNAL (fn)
+          && !(*lang_hooks.tree_inlining.disregard_inline_limits) (fn));
+}
+
 /* Returns non-zero if a function can be inlined as a tree.  */
 
 int
@@ -712,6 +731,19 @@ inlinable_function_p (fn, id)
       && ((DECL_NUM_STMTS (fn) + (id ? id->inlined_stmts : 0)) * INSNS_PER_STMT
 	  > MAX_INLINE_INSNS)
       && DECL_NUM_STMTS (fn) * INSNS_PER_STMT > MAX_INLINE_INSNS / 4)
+    inlinable = 0;
+
+  /* Reuse the existing large-body budget across sibling expansions.
+     For a large body, even the conservative one-word-per-statement
+     estimate can exceed the call cost used by INTEGRATE_THRESHOLD
+     (one call instruction and 1.5 instructions per argument).  Keep
+     such an already emitted body out of line in RAM-first profiles.
+     A call-site refusal must not mark FN globally uninlinable.  */
+  if (id && size_inline_budget_p (fn)
+      && DECL_NUM_STMTS (fn) * INSNS_PER_STMT > MAX_INLINE_INSNS / 4
+      && (DECL_NUM_STMTS (fn) > 1 + (3 * list_length (DECL_ARGUMENTS (fn))) / 2
+          || ((DECL_NUM_STMTS (fn) + id->size_inlined_stmts) * INSNS_PER_STMT
+              > MAX_INLINE_INSNS)))
     inlinable = 0;
 
   if (inlinable && (*lang_hooks.tree_inlining.cannot_inline_tree_fn) (&fn))
@@ -969,6 +1001,8 @@ expand_call_inline (tp, walk_subtrees, data)
   /* Our function now has more statements than it did before.  */
   DECL_NUM_STMTS (VARRAY_TREE (id->fns, 0)) += DECL_NUM_STMTS (fn);
   id->inlined_stmts += DECL_NUM_STMTS (fn);
+  if (size_inline_budget_p (fn))
+    id->size_inlined_stmts += DECL_NUM_STMTS (fn);
 
   /* Recurse into the body of the just inlined function.  */
   expand_calls_inline (inlined_body, id);
