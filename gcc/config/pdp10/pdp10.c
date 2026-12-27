@@ -17933,6 +17933,27 @@ pdp10_pdp6_block_blt (HOST_WIDE_INT words, rtx dst, rtx src,
   return scalar < blt ? 0 : old;
 }
 
+/* Division and remainder may be represented by one parallel RTL
+   instruction, but require dividend preparation, the divide and
+   sometimes a correction or result move on early machines.  */
+static int
+pdp10_loop_header_division_p (rtx *x, void *data ATTRIBUTE_UNUSED)
+{
+  if (*x == NULL_RTX)
+    return 0;
+  switch (GET_CODE (*x))
+    {
+    case DIV:
+    case UDIV:
+    case MOD:
+    case UMOD:
+      return 1;
+
+    default:
+      return 0;
+    }
+}
+
 /* Duplicating a top-tested loop header removes an entry jump, not
    a per-iteration jump.  Leave small checks and pure computations
    available to the loop optimizer.  On local-address CPUs a long
@@ -17945,7 +17966,19 @@ pdp10_loop_header_copy_p (rtx first, rtx last, int count)
 {
   rtx p, set;
 
-  if (TARGET_EXTENDED || TARGET_KL10up || count <= 8)
+  if (TARGET_EXTENDED || TARGET_KL10up)
+    return 1;
+
+  /* In RAM-first profiles, do not duplicate a complete division
+     sequence merely to remove the one-time entry jump.  Count alone
+     is misleading for combined quotient/remainder patterns.  */
+  if ((TARGET_166 || TARGET_KA10) && (optimize == 1 || optimize_size))
+    for (p = first; p != last; p = NEXT_INSN (p))
+      if (GET_CODE (p) == INSN
+          && for_each_rtx (&PATTERN (p), pdp10_loop_header_division_p, NULL))
+        return 0;
+
+  if (count <= 8)
     return 1;
   for (p = first; p != last; p = NEXT_INSN (p))
     if (GET_CODE (p) == INSN
