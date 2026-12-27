@@ -17814,6 +17814,26 @@ pdp10_block_word_address (addr)
   return plus_constant (XEXP (x, 0), INTVAL (XEXP (x, 1)) & ADDRESS_MASK);
 }
 
+/* The BLT end is an effective word address, not a pointer value
+   that must be materialized in an accumulator.  Preserve legitimate
+   indexed addresses directly, including a frame base plus a constant.
+   This avoids a redundant ADD and a potentially call-spanning pseudo
+   when repeated block transfers share the same end address.  Retain
+   the original lowering for out-of-range and extended addresses.  */
+static rtx
+pdp10_blt_end_address (rtx destination, HOST_WIDE_INT last)
+{
+  rtx end = plus_constant (destination, last);
+  rtx reg;
+
+  if (CONSTANT_ADDRESS_P (destination)
+      || (!TARGET_EXTENDED && pdp10_legitimate_address_p (BLKmode, end, 0)))
+    return end;
+  reg = gen_reg_rtx (Pmode);
+  emit_insn (gen_addsi3 (reg, destination, GEN_INT (last)));
+  return reg;
+}
+
 /* Try to emit instructions to BLT a memory block of LENGTH storage
    units from SOURCE to DESTINATION.  Return nonzero on success.  */
 static int
@@ -17852,13 +17872,7 @@ expand_blt (destination, source, length)
      makes BLT copy to address zero and can clobber the AC/low-core area.  */
   emit_insn (gen_pdp10_blt_setup (ac, source, destination));
 
-  if (CONSTANT_ADDRESS_P (destination))
-    e = plus_constant (destination, last);
-  else
-    {
-      e = gen_reg_rtx (Pmode);
-      emit_insn (gen_addsi3 (e, destination, GEN_INT (last)));
-    }
+  e = pdp10_blt_end_address (destination, last);
 
   /* Beginning at the location addressed by the left half-word of AC,
      move words to another area beginning at the location addressed by
@@ -18768,13 +18782,7 @@ expand_blt_clear (destination, length)
 				  destination,
 				  plus_constant (destination, 1)));
 
-  if (CONSTANT_ADDRESS_P (destination))
-    e = plus_constant (destination, last);
-  else
-    {
-      e = gen_reg_rtx (Pmode);
-      emit_insn (gen_addsi3 (e, destination, GEN_INT (last)));
-    }
+  e = pdp10_blt_end_address (destination, last);
 
   emit_move_insn (gen_rtx_MEM (SImode, destination), const0_rtx);
 

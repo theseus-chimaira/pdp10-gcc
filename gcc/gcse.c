@@ -4615,6 +4615,63 @@ pdp10_frame_carrier_crosses_call (rtx def, rtx use)
   return 0;
 }
 
+/* A BLT control word is destroyed by the transfer.  Recognize the
+   exact immediate consumer instead of assuming all UNSPEC expressions
+   have the same register lifetime.  */
+static int
+pdp10_local_destructive_blt (rtx insn)
+{
+  rtx set = single_set (insn), reg, p, pat, x, clobber;
+
+  if (!set || !REG_P (SET_DEST (set)))
+    return 0;
+  reg = SET_DEST (set);
+  p = next_nonnote_insn (insn);
+  if (!p || GET_CODE (p) != INSN
+      || BLOCK_FOR_INSN (p) != BLOCK_FOR_INSN (insn))
+    return 0;
+  pat = PATTERN (p);
+  if (GET_CODE (pat) != PARALLEL || XVECLEN (pat, 0) != 4)
+    return 0;
+  x = XVECEXP (pat, 0, 0);
+  clobber = XVECEXP (pat, 0, 1);
+  return GET_CODE (x) == UNSPEC_VOLATILE && XINT (x, 1) == VUNSPEC_BLT
+    && XVECLEN (x, 0) == 1 && rtx_equal_p (XVECEXP (x, 0, 0), reg)
+    && GET_CODE (clobber) == CLOBBER
+    && rtx_equal_p (XEXP (clobber, 0), reg);
+}
+
+/* A local control word costs two instructions.  Sharing one across a
+   call requires a destructive copy at every BLT and at least a saved
+   accumulator pair of instructions.  Even if all replacements share
+   one carrier, up to four local setups are no larger (2 * N versus
+   2 + N + 2); they save a stack word on ties.  Let larger or nonlocal
+   groups retain ordinary GCSE.  This filters profitability only:
+   neither availability nor the BLT clobber semantics are changed.  */
+static int
+pdp10_short_call_blt (rtx x, rtx def, rtx use)
+{
+  rtx p, set;
+  int count = 0;
+
+  if ((optimize < 2 && !optimize_size)
+      || (!TARGET_166 && !TARGET_KA10) || TARGET_EXTENDED
+      || GET_CODE (x) != UNSPEC || GET_MODE (x) != SImode
+      || XINT (x, 1) != UNSPEC_BLT_SETUP
+      || !pdp10_frame_carrier_crosses_call (def, use)
+      || !pdp10_local_destructive_blt (def)
+      || !pdp10_local_destructive_blt (use))
+    return 0;
+  for (p = get_insns (); p; p = NEXT_INSN (p))
+    if (GET_CODE (p) == INSN && (set = single_set (p))
+        && rtx_equal_p (SET_SRC (set), x))
+      {
+        if (++count > 4 || !pdp10_local_destructive_blt (p))
+          return 0;
+      }
+  return count >= 2;
+}
+
 /* A cheap expression used immediately by a branch does not need
    a separate lifetime beyond that branch.  */
 static int
@@ -4726,7 +4783,8 @@ handle_avail_expr (insn, expr)
   if (!expr_set)
     abort ();
   if (pdp10_local_call_mask (expr->expr, insn_computes_expr, insn)
-      || pdp10_classic_terminal_load (expr->expr, insn_computes_expr, insn))
+      || pdp10_classic_terminal_load (expr->expr, insn_computes_expr, insn)
+      || pdp10_short_call_blt (expr->expr, insn_computes_expr, insn))
     return 0;
 
   /* A direct word reload that feeds a local call argument takes the
@@ -7211,6 +7269,32 @@ pdp10_pre_terminal_load (struct expr *expr)
   return count >= 3;
 }
 
+/* PRE and classic GCSE must make the same profitability decision for
+   destructive control words.  With no edge insertion, every deleted
+   occurrence must have a qualifying preceding setup across a call.  */
+static int
+pdp10_pre_short_call_blt (struct expr *expr)
+{
+  struct occr *o, *a;
+  int count = 0, index = expr->bitmap_index;
+  rtx x = expr->expr;
+
+  if (GET_CODE (x) != UNSPEC || XINT (x, 1) != UNSPEC_BLT_SETUP)
+    return 0;
+  for (o = expr->antic_occr; o; o = o->next)
+    {
+      if (!TEST_BIT (pre_delete_map[BLOCK_FOR_INSN (o->insn)->index], index))
+        continue;
+      for (a = expr->avail_occr; a; a = a->next)
+        if (pdp10_short_call_blt (x, a->insn, o->insn))
+          break;
+      if (!a)
+        return 0;
+      ++count;
+    }
+  return count != 0;
+}
+
 static void
 pdp10_filter_call_loads (struct edge_list *edges)
 {
@@ -7226,16 +7310,19 @@ pdp10_filter_call_loads (struct edge_list *edges)
   for (i = 0; i < expr_hash_table_size; ++i)
     for (expr = expr_hash_table[i]; expr; expr = expr->next_same_hash)
       if (TEST_BIT (inserted, expr->bitmap_index)
-          ? (pdp10_pdp6_speed_active ()
+          ? (TARGET_166 && pdp10_pdp6_speed_active ()
              && pdp10_pre_scaled_index (expr, inserted, edges))
-          : (pdp10_pre_terminal_load (expr)
-             || pdp10_pre_call_cheap (expr)
-             || pdp10_pre_argument_carrier (expr)
-             || pdp10_pre_repeated_argument_load (expr)
-             || pdp10_pre_split_pointer (expr, inserted)
-             || pdp10_pre_index_carrier (expr, inserted)
-             || (!optimize_size && pdp10_pre_frame_cmp (expr, inserted))
-             || pdp10_pre_cheap_join (expr, inserted)))
+          : (pdp10_pre_short_call_blt (expr)
+             || (TARGET_166
+                 && (pdp10_pre_terminal_load (expr)
+                     || pdp10_pre_call_cheap (expr)
+                     || pdp10_pre_argument_carrier (expr)
+                     || pdp10_pre_repeated_argument_load (expr)
+                     || pdp10_pre_split_pointer (expr, inserted)
+                     || pdp10_pre_index_carrier (expr, inserted)
+                     || (!optimize_size
+                         && pdp10_pre_frame_cmp (expr, inserted))
+                     || pdp10_pre_cheap_join (expr, inserted)))))
         SET_BIT (excluded, expr->bitmap_index);
   for (bb = 0; bb < n_basic_blocks; ++bb)
     sbitmap_difference (pre_delete_map[bb], pre_delete_map[bb], excluded);
@@ -7626,7 +7713,7 @@ pre_gcse ()
            && flag_strength_reduce && flag_loop_optimize)
     pre_loop_step_filter (edge_list);
 
-  if (TARGET_166 && !TARGET_EXTENDED && optimize >= 2)
+  if ((TARGET_166 || TARGET_KA10) && !TARGET_EXTENDED && optimize >= 2)
     pdp10_filter_call_loads (edge_list);
 
   changed = pre_delete ();
