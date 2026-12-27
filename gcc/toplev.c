@@ -2948,6 +2948,9 @@ rest_of_compilation (decl)
   cse_not_expected = 1;
 
   open_dump_file (DFI_life, decl);
+#ifdef TARGET_REDUCE_CALL_LIVE_REGS
+  TARGET_REDUCE_CALL_LIVE_REGS (insns);
+#endif
   regclass_init ();
 
   check_function_return_warnings ();

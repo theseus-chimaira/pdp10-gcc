@@ -76,6 +76,7 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 #include "optabs.h"
 #include "regs.h"
 #include "hard-reg-set.h"
+#include "basic-block.h"
 #include "real.h"
 #include "insn-config.h"
 #include "conditions.h"
@@ -17988,6 +17989,161 @@ pdp10_loop_header_copy_p (rtx first, rtx last, int count)
         && GET_CODE (SET_DEST (set)) == MEM)
       return 0;
   return 1;
+}
+
+/* Pseudos holding incoming word arguments are already available before
+   a call.  Accept only an unconditional register copy and exactly one
+   consumer; neither a memory equivalent nor a call use may be moved.  */
+static rtx
+pdp10_single_use_arg_copy (rtx insns, rtx call, rtx use, rtx reg)
+{
+  rtx p, copy = NULL_RTX;
+  int before_call = 1;
+
+  if (!REG_P (reg) || GET_MODE (reg) != SImode
+      || REGNO (reg) < FIRST_PSEUDO_REGISTER)
+    return NULL_RTX;
+
+  for (p = insns; p; p = NEXT_INSN (p))
+    {
+      rtx set, src;
+
+      if (p == call)
+        before_call = 0;
+      if (!INSN_P (p) || p == use)
+        continue;
+      if (reg_mentioned_p (reg, REG_NOTES (p))
+          || (GET_CODE (p) == CALL_INSN
+              && reg_mentioned_p (reg, CALL_INSN_FUNCTION_USAGE (p))))
+        return NULL_RTX;
+      if (!reg_mentioned_p (reg, PATTERN (p)))
+        continue;
+      if (!before_call || copy || GET_CODE (p) != INSN || REG_NOTES (p)
+          || GET_CODE (PATTERN (p)) != SET)
+        return NULL_RTX;
+      set = PATTERN (p);
+      src = SET_SRC (set);
+      if (!rtx_equal_p (SET_DEST (set), reg) || !REG_P (src)
+          || GET_MODE (src) != SImode
+          || REGNO (src) >= FIRST_PSEUDO_REGISTER
+          || !FUNCTION_ARG_REGNO_P ((int) REGNO (src)))
+        return NULL_RTX;
+      copy = p;
+    }
+  return copy;
+}
+
+/* A register-only reduction immediately after a call needlessly keeps
+   every incoming operand live across that call.  With the early CPUs'
+   one-word save/restore instructions, reduce three or more independent
+   arguments before the call instead.  Do not reassociate arithmetic:
+   move the existing instructions in order, and only in straight-line
+   code with no exceptional/nonlocal control flow or trapping arithmetic.
+   No new pseudo or spill slot is required.  */
+void
+pdp10_reduce_call_live_regs (rtx insns)
+{
+  rtx p, call = NULL_RTX, first, last, set, src, dest, copy;
+  rtx copies[FIRST_PSEUDO_REGISTER];
+  unsigned int n = 0, i;
+  edge e;
+
+  if (!(TARGET_166 || TARGET_KA10) || TARGET_EXTENDED
+      || !(optimize == 1 || optimize_size) || flag_trapv
+      || flag_non_call_exceptions || current_function_calls_setjmp
+      || current_function_has_nonlocal_label
+      || current_function_has_nonlocal_goto || n_basic_blocks != 1)
+    return;
+  for (e = BASIC_BLOCK (0)->succ; e; e = e->succ_next)
+    if (e->flags & EDGE_COMPLEX)
+      return;
+
+  for (p = insns; p; p = NEXT_INSN (p))
+    if (GET_CODE (p) == CALL_INSN)
+      {
+        if (call || REG_NOTES (p))
+          return;
+        call = p;
+      }
+  if (!call)
+    return;
+  first = NEXT_INSN (call);
+  if (!first || GET_CODE (first) != INSN || REG_NOTES (first)
+      || GET_CODE (PATTERN (first)) != SET)
+    return;
+  set = PATTERN (first);
+  src = SET_SRC (set);
+  dest = SET_DEST (set);
+  if (!REG_P (dest) || GET_MODE (dest) != SImode
+      || REGNO (dest) < FIRST_PSEUDO_REGISTER
+      || GET_CODE (src) != PLUS || GET_MODE (src) != SImode
+      || rtx_equal_p (XEXP (src, 0), XEXP (src, 1)))
+    return;
+  for (i = 0; i < 2; ++i)
+    {
+      copy = pdp10_single_use_arg_copy (insns, call, first, XEXP (src, i));
+      if (!copy || rtx_equal_p (dest, XEXP (src, i)))
+        return;
+      copies[n++] = copy;
+    }
+
+  /* The reduction destination must not have a preexisting live value
+     or participate in call arguments, function usage or equivalences.  */
+  for (p = insns; p != first; p = NEXT_INSN (p))
+    if (INSN_P (p)
+        && (reg_mentioned_p (dest, PATTERN (p))
+            || reg_mentioned_p (dest, REG_NOTES (p))
+            || (GET_CODE (p) == CALL_INSN
+                && reg_mentioned_p (dest, CALL_INSN_FUNCTION_USAGE (p)))))
+      return;
+
+  last = first;
+  for (p = NEXT_INSN (first); p && n < FIRST_PSEUDO_REGISTER;
+       p = NEXT_INSN (p))
+    {
+      rtx operand;
+
+      if (GET_CODE (p) != INSN || REG_NOTES (p)
+          || GET_CODE (PATTERN (p)) != SET)
+        break;
+      set = PATTERN (p);
+      src = SET_SRC (set);
+      if (!rtx_equal_p (SET_DEST (set), dest) || GET_CODE (src) != PLUS
+          || GET_MODE (src) != SImode)
+        break;
+      if (rtx_equal_p (XEXP (src, 0), dest))
+        operand = XEXP (src, 1);
+      else if (rtx_equal_p (XEXP (src, 1), dest))
+        operand = XEXP (src, 0);
+      else
+        break;
+      if (rtx_equal_p (operand, dest))
+        break;
+      copy = pdp10_single_use_arg_copy (insns, call, p, operand);
+      if (!copy)
+        break;
+      copies[n++] = copy;
+      last = p;
+    }
+  if (n < 3)
+    return;
+
+  /* Insert after the last operand definition, before register argument
+     preparation for the call if possible.  Preserve debug line notes.  */
+  for (p = PREV_INSN (call); p; p = PREV_INSN (p))
+    {
+      for (i = 0; i < n; ++i)
+        if (p == copies[i])
+          break;
+      if (i != n)
+        break;
+    }
+  if (!p)
+    return;
+  while (NEXT_INSN (p) != call && GET_CODE (NEXT_INSN (p)) == NOTE)
+    p = NEXT_INSN (p);
+  reorder_insns_with_line_notes (first, last, p);
+  reg_scan (insns, max_reg_num (), 0);
 }
 
 /* Compare the incremental resident-word cost of a direct aligned

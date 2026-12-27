@@ -5,7 +5,8 @@ USER_H += $(srcdir)/ginclude/pdp10-sixbit.h
 USER_H += $(srcdir)/ginclude/ctype.h
 
 # Generated execution-price constants used by the target cost adapter.
-pdp10.o: $(srcdir)/config/pdp10/pdp6-prices-base.h \
+pdp10.o: $(BASIC_BLOCK_H) \
+         $(srcdir)/config/pdp10/pdp6-prices-base.h \
          $(srcdir)/config/pdp10/pdp6-prices-memory-float.h \
          $(srcdir)/config/pdp10/pdp6-prices-register-arithmetic.h \
          $(srcdir)/config/pdp10/pdp6-prices-stack-branch.h \

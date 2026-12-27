@@ -1550,6 +1550,10 @@ do {								\
 #define TARGET_LOOP_HEADER_COPY_P(FIRST, LAST, COUNT) \
   pdp10_loop_header_copy_p ((FIRST), (LAST), (COUNT))
 
+/* Shorten call-crossing register lifetimes before flow and reload.  */
+#define TARGET_REDUCE_CALL_LIVE_REGS(INSNS) \
+  pdp10_reduce_call_live_regs (INSNS)
+
 /* A native word subtraction is tied to its first operand.  When
    that operand is invariant and a distinct basic IV is subtracted,
    the original loop must copy the invariant before the subtraction. */
