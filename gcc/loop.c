@@ -263,6 +263,17 @@ static int rtx_equal_for_loop_p PARAMS ((rtx, rtx, struct loop_movables *,
 					 struct loop_regs *));
 static void add_label_notes PARAMS ((rtx, rtx));
 static int pdp10_size_blt_movable PARAMS ((struct loop *, struct movable *));
+static int pdp10_size_sign_bias_movable PARAMS ((struct loop *, struct movable *));
+static int
+pdp10_has_size_sign_bias_movable (struct loop *loop,
+                                 struct loop_movables *movables)
+{
+  struct movable *m;
+  for (m = movables->head; m; m = m->next)
+    if (!m->done && pdp10_size_sign_bias_movable (loop, m))
+      return 1;
+  return 0;
+}
 static int
 pdp10_has_size_blt_movable (struct loop *loop, struct loop_movables *movables)
 {
@@ -1779,7 +1790,9 @@ scan_loop (loop, flags)
   if (! optimize_size
       || (TARGET_166 && !TARGET_EXTENDED && flag_strength_reduce
           && (!loop_info->has_call
-              || pdp10_has_size_blt_movable (loop, movables))))
+              || pdp10_has_size_blt_movable (loop, movables)))
+      || ((TARGET_166 || TARGET_KA10) && !TARGET_EXTENDED
+          && pdp10_has_size_sign_bias_movable (loop, movables)))
     {
       move_movables (loop, movables, threshold, insn_count);
 
@@ -2445,6 +2458,76 @@ add_label_notes (x, insns)
    If two matching movables are combined, replace one reg with the
    other throughout.  */
 
+/* An unsigned word comparison uses a sign-bit XOR to select the
+   signed compare instruction.  If an invariant operand is consumed
+   only by its bias, and the biased value only by one loop branch,
+   moving that XOR replaces rather than extends a live register range.
+   This permits an in-place TLC instead of a copy and repeated TLC.
+   Leave safety to the ordinary invariant-motion proof; exclude nested
+   loops, calls and escaping or multiply used values.  */
+static int
+pdp10_size_sign_bias_movable (struct loop *loop, struct movable *m)
+{
+  rtx src = m->set_src, operand, mask, p, set, cond;
+  HOST_WIDE_INT sign;
+  int uses = 0;
+
+  if ((!TARGET_166 && !TARGET_KA10) || TARGET_EXTENDED
+      || loop->level != 1 || LOOP_INFO (loop)->has_call
+      || m->global || m->partial || m->cond || m->consec
+      || m->dependencies || m->forces || m->match
+      || !REG_P (m->set_dest) || GET_MODE (m->set_dest) != SImode
+      || LOOP_REGS (loop)->array[m->regno].moved_once
+      || GET_CODE (src) != XOR || GET_MODE (src) != SImode
+      || GET_MODE_BITSIZE (SImode) >= HOST_BITS_PER_WIDE_INT
+      || loop_invariant_p (loop, src) != 1)
+    return 0;
+  operand = XEXP (src, 0);
+  mask = XEXP (src, 1);
+  sign = trunc_int_for_mode ((unsigned HOST_WIDE_INT) 1
+                             << (GET_MODE_BITSIZE (SImode) - 1), SImode);
+  if (!REG_P (operand) || GET_MODE (operand) != SImode
+      || REGNO (operand) < FIRST_PSEUDO_REGISTER
+      || rtx_equal_p (operand, m->set_dest) || GET_CODE (mask) != CONST_INT
+      || INTVAL (mask) != sign)
+    return 0;
+
+  for (p = NEXT_INSN (loop->start); p && p != loop->end; p = NEXT_INSN (p))
+    {
+      if (GET_CODE (p) == NOTE && NOTE_LINE_NUMBER (p) == NOTE_INSN_LOOP_BEG)
+        return 0;
+      if (!INSN_P (p) || p == m->insn)
+        continue;
+      if (reg_mentioned_p (operand, PATTERN (p)))
+        return 0;
+      if (!reg_mentioned_p (m->set_dest, PATTERN (p)))
+        continue;
+      if (GET_CODE (p) != JUMP_INSN || !(set = single_set (p))
+          || SET_DEST (set) != pc_rtx
+          || GET_CODE (SET_SRC (set)) != IF_THEN_ELSE)
+        return 0;
+      cond = XEXP (SET_SRC (set), 0);
+      if ((GET_CODE (cond) != LT && GET_CODE (cond) != LE
+           && GET_CODE (cond) != GT && GET_CODE (cond) != GE)
+          || !(rtx_equal_p (XEXP (cond, 0), m->set_dest)
+               || rtx_equal_p (XEXP (cond, 1), m->set_dest)))
+        return 0;
+      ++uses;
+    }
+  if (uses != 1)
+    return 0;
+
+  /* If the original operand survives the loop, moving its bias could
+     require a second accumulator throughout the loop.  */
+  for (p = NEXT_INSN (loop->end); p; p = NEXT_INSN (p))
+    if (INSN_P (p)
+        && (reg_mentioned_p (operand, PATTERN (p))
+            || (GET_CODE (p) == CALL_INSN
+                && reg_mentioned_p (operand, CALL_INSN_FUNCTION_USAGE (p)))))
+      return 0;
+  return 1;
+}
+
 /* V2219: expose affine address GIVs without admitting general size-mode
    invariant motion.  Require an existing invariant pointer coordinate
    and a directly dependent addition of a single-definition power-of-two
@@ -2884,10 +2967,12 @@ move_movables (loop, movables, threshold, insn_count)
 
   for (m = movables->head; m; m = m->next)
     {
-      if (optimize_size && !pdp10_size_frame_movable (loop, m)
-          && !pdp10_size_blt_movable (loop, m)
-          && !pdp10_size_byte_pointer_movable (loop, m)
-          && !pdp10_size_deposit_constant (loop, m))
+      if (optimize_size && !pdp10_size_sign_bias_movable (loop, m)
+          && (!(TARGET_166 && !TARGET_EXTENDED && flag_strength_reduce)
+              || (!pdp10_size_frame_movable (loop, m)
+                  && !pdp10_size_blt_movable (loop, m)
+                  && !pdp10_size_byte_pointer_movable (loop, m)
+                  && !pdp10_size_deposit_constant (loop, m))))
         continue;
       if (pdp10_local_byte_store_constant (loop, m))
         continue;
