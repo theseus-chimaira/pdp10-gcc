@@ -1058,12 +1058,12 @@ static const yytype_int16 yyrline[] =
     2103,  2123,  2129,  2135,  2136,  2141,  2147,  2161,  2171,  2170,
     2178,  2190,  2201,  2204,  2200,  2210,  2213,  2216,  2220,  2223,
     2227,  2215,  2231,  2230,  2238,  2240,  2246,  2248,  2251,  2255,
-    2258,  2261,  2264,  2267,  2271,  2275,  2280,  2284,  2296,  2302,
-    2310,  2313,  2316,  2319,  2336,  2338,  2344,  2345,  2351,  2352,
-    2356,  2357,  2362,  2364,  2371,  2373,  2384,  2383,  2394,  2396,
-    2404,  2395,  2408,  2415,  2416,  2426,  2428,  2433,  2435,  2442,
-    2447,  2452,  2455,  2461,  2469,  2474,  2479,  2482,  2488,  2494,
-    2504,  2503,  2514,  2515,  2533,  2535,  2541,  2543,  2548
+    2258,  2261,  2264,  2267,  2271,  2275,  2280,  2284,  2299,  2305,
+    2313,  2316,  2319,  2322,  2339,  2341,  2347,  2348,  2354,  2355,
+    2359,  2360,  2365,  2367,  2374,  2376,  2387,  2386,  2397,  2399,
+    2407,  2398,  2411,  2418,  2419,  2429,  2431,  2436,  2438,  2445,
+    2450,  2455,  2458,  2464,  2472,  2477,  2482,  2485,  2491,  2497,
+    2507,  2506,  2517,  2518,  2536,  2538,  2544,  2546,  2551
 };
 #endif
 
@@ -5400,53 +5400,56 @@ yyreduce:
 		  if (decl != 0)
 		    {
 		      TREE_USED (decl) = 1;
+		      if (DECL_CONTEXT (decl) != current_function_decl
+			  && C_DECLARED_LABEL_FLAG (decl))
+			C_NONLOCAL_GOTO_TARGET_P (decl) = 1;
 		      (yyval.ttype) = add_stmt (build_stmt (GOTO_STMT, decl));
 		    }
 		  else
 		    (yyval.ttype) = NULL_TREE;
 		}
-#line 5409 "c-parse.c"
+#line 5412 "c-parse.c"
     break;
 
   case 508: /* stmt: GOTO '*' expr ';'  */
-#line 2297 "c-parse.y"
+#line 2300 "c-parse.y"
                 { if (pedantic)
 		    pedwarn ("ISO C forbids `goto *expr;'");
 		  stmt_count++;
 		  (yyvsp[-1].ttype) = convert (ptr_type_node, (yyvsp[-1].ttype));
 		  (yyval.ttype) = add_stmt (build_stmt (GOTO_STMT, (yyvsp[-1].ttype))); }
-#line 5419 "c-parse.c"
+#line 5422 "c-parse.c"
     break;
 
   case 509: /* stmt: ';'  */
-#line 2303 "c-parse.y"
+#line 2306 "c-parse.y"
                 { (yyval.ttype) = NULL_TREE; }
-#line 5425 "c-parse.c"
+#line 5428 "c-parse.c"
     break;
 
   case 510: /* label: CASE expr_no_commas ':'  */
-#line 2311 "c-parse.y"
+#line 2314 "c-parse.y"
                 { stmt_count++;
 		  (yyval.ttype) = do_case ((yyvsp[-1].ttype), NULL_TREE); }
-#line 5432 "c-parse.c"
+#line 5435 "c-parse.c"
     break;
 
   case 511: /* label: CASE expr_no_commas ELLIPSIS expr_no_commas ':'  */
-#line 2314 "c-parse.y"
+#line 2317 "c-parse.y"
                 { stmt_count++;
 		  (yyval.ttype) = do_case ((yyvsp[-3].ttype), (yyvsp[-1].ttype)); }
-#line 5439 "c-parse.c"
+#line 5442 "c-parse.c"
     break;
 
   case 512: /* label: DEFAULT ':'  */
-#line 2317 "c-parse.y"
+#line 2320 "c-parse.y"
                 { stmt_count++;
 		  (yyval.ttype) = do_case (NULL_TREE, NULL_TREE); }
-#line 5446 "c-parse.c"
+#line 5449 "c-parse.c"
     break;
 
   case 513: /* label: identifier save_filename save_lineno ':' maybe_attribute  */
-#line 2320 "c-parse.y"
+#line 2323 "c-parse.y"
                 { tree label = define_label ((yyvsp[-3].filename), (yyvsp[-2].lineno), (yyvsp[-4].ttype));
 		  stmt_count++;
 		  if (label)
@@ -5457,84 +5460,84 @@ yyreduce:
 		  else
 		    (yyval.ttype) = NULL_TREE;
 		}
-#line 5461 "c-parse.c"
+#line 5464 "c-parse.c"
     break;
 
   case 514: /* maybe_type_qual: %empty  */
-#line 2336 "c-parse.y"
+#line 2339 "c-parse.y"
                 { emit_line_note (input_filename, lineno);
 		  (yyval.ttype) = NULL_TREE; }
-#line 5468 "c-parse.c"
+#line 5471 "c-parse.c"
     break;
 
   case 515: /* maybe_type_qual: TYPE_QUAL  */
-#line 2339 "c-parse.y"
+#line 2342 "c-parse.y"
                 { emit_line_note (input_filename, lineno); }
-#line 5474 "c-parse.c"
+#line 5477 "c-parse.c"
     break;
 
   case 516: /* xexpr: %empty  */
-#line 2344 "c-parse.y"
+#line 2347 "c-parse.y"
                 { (yyval.ttype) = NULL_TREE; }
-#line 5480 "c-parse.c"
+#line 5483 "c-parse.c"
     break;
 
   case 518: /* asm_operands: %empty  */
-#line 2351 "c-parse.y"
+#line 2354 "c-parse.y"
                 { (yyval.ttype) = NULL_TREE; }
-#line 5486 "c-parse.c"
+#line 5489 "c-parse.c"
     break;
 
   case 521: /* nonnull_asm_operands: nonnull_asm_operands ',' asm_operand  */
-#line 2358 "c-parse.y"
+#line 2361 "c-parse.y"
                 { (yyval.ttype) = chainon ((yyvsp[-2].ttype), (yyvsp[0].ttype)); }
-#line 5492 "c-parse.c"
+#line 5495 "c-parse.c"
     break;
 
   case 522: /* asm_operand: STRING '(' expr ')'  */
-#line 2363 "c-parse.y"
+#line 2366 "c-parse.y"
                 { (yyval.ttype) = build_tree_list (build_tree_list (NULL_TREE, (yyvsp[-3].ttype)), (yyvsp[-1].ttype)); }
-#line 5498 "c-parse.c"
+#line 5501 "c-parse.c"
     break;
 
   case 523: /* asm_operand: '[' identifier ']' STRING '(' expr ')'  */
-#line 2365 "c-parse.y"
+#line 2368 "c-parse.y"
                 { (yyvsp[-5].ttype) = build_string (IDENTIFIER_LENGTH ((yyvsp[-5].ttype)),
 				     IDENTIFIER_POINTER ((yyvsp[-5].ttype)));
 		  (yyval.ttype) = build_tree_list (build_tree_list ((yyvsp[-5].ttype), (yyvsp[-3].ttype)), (yyvsp[-1].ttype)); }
-#line 5506 "c-parse.c"
+#line 5509 "c-parse.c"
     break;
 
   case 524: /* asm_clobbers: string  */
-#line 2372 "c-parse.y"
+#line 2375 "c-parse.y"
                 { (yyval.ttype) = tree_cons (NULL_TREE, combine_strings ((yyvsp[0].ttype)), NULL_TREE); }
-#line 5512 "c-parse.c"
+#line 5515 "c-parse.c"
     break;
 
   case 525: /* asm_clobbers: asm_clobbers ',' string  */
-#line 2374 "c-parse.y"
+#line 2377 "c-parse.y"
                 { (yyval.ttype) = tree_cons (NULL_TREE, combine_strings ((yyvsp[0].ttype)), (yyvsp[-2].ttype)); }
-#line 5518 "c-parse.c"
+#line 5521 "c-parse.c"
     break;
 
   case 526: /* $@39: %empty  */
-#line 2384 "c-parse.y"
+#line 2387 "c-parse.y"
                 { pushlevel (0);
 		  clear_parm_order ();
 		  declare_parm_level (0); }
-#line 5526 "c-parse.c"
+#line 5529 "c-parse.c"
     break;
 
   case 527: /* parmlist: maybe_attribute $@39 parmlist_1  */
-#line 2388 "c-parse.y"
+#line 2391 "c-parse.y"
                 { (yyval.ttype) = (yyvsp[0].ttype);
 		  parmlist_tags_warning ();
 		  poplevel (0, 0, 0); }
-#line 5534 "c-parse.c"
+#line 5537 "c-parse.c"
     break;
 
   case 529: /* $@40: %empty  */
-#line 2396 "c-parse.y"
+#line 2399 "c-parse.y"
                 { tree parm;
 		  if (pedantic)
 		    pedwarn ("ISO C forbids forward parameter declarations");
@@ -5542,36 +5545,36 @@ yyreduce:
 		  for (parm = getdecls (); parm; parm = TREE_CHAIN (parm))
 		    TREE_ASM_WRITTEN (parm) = 1;
 		  clear_parm_order (); }
-#line 5546 "c-parse.c"
+#line 5549 "c-parse.c"
     break;
 
   case 530: /* $@41: %empty  */
-#line 2404 "c-parse.y"
+#line 2407 "c-parse.y"
                 { /* Dummy action so attributes are in known place
 		     on parser stack.  */ }
-#line 5553 "c-parse.c"
+#line 5556 "c-parse.c"
     break;
 
   case 531: /* parmlist_1: parms ';' $@40 maybe_attribute $@41 parmlist_1  */
-#line 2407 "c-parse.y"
+#line 2410 "c-parse.y"
                 { (yyval.ttype) = (yyvsp[0].ttype); }
-#line 5559 "c-parse.c"
+#line 5562 "c-parse.c"
     break;
 
   case 532: /* parmlist_1: error ')'  */
-#line 2409 "c-parse.y"
+#line 2412 "c-parse.y"
                 { (yyval.ttype) = tree_cons (NULL_TREE, NULL_TREE, NULL_TREE); }
-#line 5565 "c-parse.c"
+#line 5568 "c-parse.c"
     break;
 
   case 533: /* parmlist_2: %empty  */
-#line 2415 "c-parse.y"
+#line 2418 "c-parse.y"
                 { (yyval.ttype) = get_parm_info (0); }
-#line 5571 "c-parse.c"
+#line 5574 "c-parse.c"
     break;
 
   case 534: /* parmlist_2: ELLIPSIS  */
-#line 2417 "c-parse.y"
+#line 2420 "c-parse.y"
                 { (yyval.ttype) = get_parm_info (0);
 		  /* Gcc used to allow this as an extension.  However, it does
 		     not work for all targets, and thus has been disabled.
@@ -5581,140 +5584,140 @@ yyreduce:
 		     correctly.  */
 		  error ("ISO C requires a named argument before `...'");
 		}
-#line 5585 "c-parse.c"
+#line 5588 "c-parse.c"
     break;
 
   case 535: /* parmlist_2: parms  */
-#line 2427 "c-parse.y"
+#line 2430 "c-parse.y"
                 { (yyval.ttype) = get_parm_info (1); }
-#line 5591 "c-parse.c"
+#line 5594 "c-parse.c"
     break;
 
   case 536: /* parmlist_2: parms ',' ELLIPSIS  */
-#line 2429 "c-parse.y"
+#line 2432 "c-parse.y"
                 { (yyval.ttype) = get_parm_info (0); }
-#line 5597 "c-parse.c"
+#line 5600 "c-parse.c"
     break;
 
   case 537: /* parms: firstparm  */
-#line 2434 "c-parse.y"
+#line 2437 "c-parse.y"
                 { push_parm_decl ((yyvsp[0].ttype)); }
-#line 5603 "c-parse.c"
+#line 5606 "c-parse.c"
     break;
 
   case 538: /* parms: parms ',' parm  */
-#line 2436 "c-parse.y"
+#line 2439 "c-parse.y"
                 { push_parm_decl ((yyvsp[0].ttype)); }
-#line 5609 "c-parse.c"
+#line 5612 "c-parse.c"
     break;
 
   case 539: /* parm: declspecs_ts setspecs parm_declarator maybe_attribute  */
-#line 2443 "c-parse.y"
+#line 2446 "c-parse.y"
                 { (yyval.ttype) = build_tree_list (build_tree_list (current_declspecs,
 							 (yyvsp[-1].ttype)),
 					chainon ((yyvsp[0].ttype), all_prefix_attributes));
 		  POP_DECLSPEC_STACK; }
-#line 5618 "c-parse.c"
+#line 5621 "c-parse.c"
     break;
 
   case 540: /* parm: declspecs_ts setspecs notype_declarator maybe_attribute  */
-#line 2448 "c-parse.y"
+#line 2451 "c-parse.y"
                 { (yyval.ttype) = build_tree_list (build_tree_list (current_declspecs,
 							 (yyvsp[-1].ttype)),
 					chainon ((yyvsp[0].ttype), all_prefix_attributes)); 
 		  POP_DECLSPEC_STACK; }
-#line 5627 "c-parse.c"
+#line 5630 "c-parse.c"
     break;
 
   case 541: /* parm: declspecs_ts setspecs absdcl_maybe_attribute  */
-#line 2453 "c-parse.y"
+#line 2456 "c-parse.y"
                 { (yyval.ttype) = (yyvsp[0].ttype);
 		  POP_DECLSPEC_STACK; }
-#line 5634 "c-parse.c"
+#line 5637 "c-parse.c"
     break;
 
   case 542: /* parm: declspecs_nots setspecs notype_declarator maybe_attribute  */
-#line 2456 "c-parse.y"
+#line 2459 "c-parse.y"
                 { (yyval.ttype) = build_tree_list (build_tree_list (current_declspecs,
 							 (yyvsp[-1].ttype)),
 					chainon ((yyvsp[0].ttype), all_prefix_attributes));
 		  POP_DECLSPEC_STACK; }
-#line 5643 "c-parse.c"
+#line 5646 "c-parse.c"
     break;
 
   case 543: /* parm: declspecs_nots setspecs absdcl_maybe_attribute  */
-#line 2462 "c-parse.y"
+#line 2465 "c-parse.y"
                 { (yyval.ttype) = (yyvsp[0].ttype);
 		  POP_DECLSPEC_STACK; }
-#line 5650 "c-parse.c"
+#line 5653 "c-parse.c"
     break;
 
   case 544: /* firstparm: declspecs_ts_nosa setspecs_fp parm_declarator maybe_attribute  */
-#line 2470 "c-parse.y"
+#line 2473 "c-parse.y"
                 { (yyval.ttype) = build_tree_list (build_tree_list (current_declspecs,
 							 (yyvsp[-1].ttype)),
 					chainon ((yyvsp[0].ttype), all_prefix_attributes));
 		  POP_DECLSPEC_STACK; }
-#line 5659 "c-parse.c"
+#line 5662 "c-parse.c"
     break;
 
   case 545: /* firstparm: declspecs_ts_nosa setspecs_fp notype_declarator maybe_attribute  */
-#line 2475 "c-parse.y"
+#line 2478 "c-parse.y"
                 { (yyval.ttype) = build_tree_list (build_tree_list (current_declspecs,
 							 (yyvsp[-1].ttype)),
 					chainon ((yyvsp[0].ttype), all_prefix_attributes)); 
 		  POP_DECLSPEC_STACK; }
-#line 5668 "c-parse.c"
+#line 5671 "c-parse.c"
     break;
 
   case 546: /* firstparm: declspecs_ts_nosa setspecs_fp absdcl_maybe_attribute  */
-#line 2480 "c-parse.y"
+#line 2483 "c-parse.y"
                 { (yyval.ttype) = (yyvsp[0].ttype);
 		  POP_DECLSPEC_STACK; }
-#line 5675 "c-parse.c"
+#line 5678 "c-parse.c"
     break;
 
   case 547: /* firstparm: declspecs_nots_nosa setspecs_fp notype_declarator maybe_attribute  */
-#line 2483 "c-parse.y"
+#line 2486 "c-parse.y"
                 { (yyval.ttype) = build_tree_list (build_tree_list (current_declspecs,
 							 (yyvsp[-1].ttype)),
 					chainon ((yyvsp[0].ttype), all_prefix_attributes));
 		  POP_DECLSPEC_STACK; }
-#line 5684 "c-parse.c"
+#line 5687 "c-parse.c"
     break;
 
   case 548: /* firstparm: declspecs_nots_nosa setspecs_fp absdcl_maybe_attribute  */
-#line 2489 "c-parse.y"
+#line 2492 "c-parse.y"
                 { (yyval.ttype) = (yyvsp[0].ttype);
 		  POP_DECLSPEC_STACK; }
-#line 5691 "c-parse.c"
+#line 5694 "c-parse.c"
     break;
 
   case 549: /* setspecs_fp: setspecs  */
-#line 2495 "c-parse.y"
+#line 2498 "c-parse.y"
                 { prefix_attributes = chainon (prefix_attributes, (yyvsp[(-2) - (1)].ttype));
 		  all_prefix_attributes = prefix_attributes; }
-#line 5698 "c-parse.c"
+#line 5701 "c-parse.c"
     break;
 
   case 550: /* $@42: %empty  */
-#line 2504 "c-parse.y"
+#line 2507 "c-parse.y"
                 { pushlevel (0);
 		  clear_parm_order ();
 		  declare_parm_level (1); }
-#line 5706 "c-parse.c"
+#line 5709 "c-parse.c"
     break;
 
   case 551: /* parmlist_or_identifiers: maybe_attribute $@42 parmlist_or_identifiers_1  */
-#line 2508 "c-parse.y"
+#line 2511 "c-parse.y"
                 { (yyval.ttype) = (yyvsp[0].ttype);
 		  parmlist_tags_warning ();
 		  poplevel (0, 0, 0); }
-#line 5714 "c-parse.c"
+#line 5717 "c-parse.c"
     break;
 
   case 553: /* parmlist_or_identifiers_1: identifiers ')'  */
-#line 2516 "c-parse.y"
+#line 2519 "c-parse.y"
                 { tree t;
 		  for (t = (yyvsp[-1].ttype); t; t = TREE_CHAIN (t))
 		    if (TREE_VALUE (t) == NULL_TREE)
@@ -5728,44 +5731,44 @@ yyreduce:
 			  || TREE_CODE (TREE_PURPOSE ((yyval.ttype))) != PARM_DECL))
 		    YYERROR1;
 		}
-#line 5732 "c-parse.c"
+#line 5735 "c-parse.c"
     break;
 
   case 554: /* identifiers: IDENTIFIER  */
-#line 2534 "c-parse.y"
+#line 2537 "c-parse.y"
                 { (yyval.ttype) = build_tree_list (NULL_TREE, (yyvsp[0].ttype)); }
-#line 5738 "c-parse.c"
+#line 5741 "c-parse.c"
     break;
 
   case 555: /* identifiers: identifiers ',' IDENTIFIER  */
-#line 2536 "c-parse.y"
+#line 2539 "c-parse.y"
                 { (yyval.ttype) = chainon ((yyvsp[-2].ttype), build_tree_list (NULL_TREE, (yyvsp[0].ttype))); }
-#line 5744 "c-parse.c"
+#line 5747 "c-parse.c"
     break;
 
   case 556: /* identifiers_or_typenames: identifier  */
-#line 2542 "c-parse.y"
+#line 2545 "c-parse.y"
                 { (yyval.ttype) = build_tree_list (NULL_TREE, (yyvsp[0].ttype)); }
-#line 5750 "c-parse.c"
+#line 5753 "c-parse.c"
     break;
 
   case 557: /* identifiers_or_typenames: identifiers_or_typenames ',' identifier  */
-#line 2544 "c-parse.y"
+#line 2547 "c-parse.y"
                 { (yyval.ttype) = chainon ((yyvsp[-2].ttype), build_tree_list (NULL_TREE, (yyvsp[0].ttype))); }
-#line 5756 "c-parse.c"
+#line 5759 "c-parse.c"
     break;
 
   case 558: /* extension: EXTENSION  */
-#line 2549 "c-parse.y"
+#line 2552 "c-parse.y"
                 { (yyval.ttype) = SAVE_WARN_FLAGS();
 		  pedantic = 0;
 		  warn_pointer_arith = 0;
 		  warn_traditional = 0; }
-#line 5765 "c-parse.c"
+#line 5768 "c-parse.c"
     break;
 
 
-#line 5769 "c-parse.c"
+#line 5772 "c-parse.c"
 
       default: break;
     }
@@ -5958,7 +5961,7 @@ yyreturnlab:
   return yyresult;
 }
 
-#line 2555 "c-parse.y"
+#line 2558 "c-parse.y"
 
 
 /* yylex() is a thin wrapper around c_lex(), all it does is translate

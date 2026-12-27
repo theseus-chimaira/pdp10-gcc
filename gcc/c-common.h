@@ -38,6 +38,7 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
       STMT_IS_FULL_EXPR_P (in _STMT)
       PDP10_STRING_CST_9BIT_P (in STRING_CST)
    2: STMT_LINENO_FOR_FN_P (in _STMT)
+      C_NONLOCAL_GOTO_TARGET_P (in LABEL_DECL)
    3: SCOPE_NO_CLEANUPS_P (in SCOPE_STMT)
       COMPOUND_STMT_BODY_BLOCK (in COMPOUND_STMT)
    4: SCOPE_PARTIAL_P (in SCOPE_STMT)
@@ -237,6 +238,11 @@ extern tree c_global_trees[CTI_MAX];
 /* Mark which labels are explicitly declared.
    These may be shadowed, and may be referenced from nested functions.  */
 #define C_DECLARED_LABEL_FLAG(label) TREE_LANG_FLAG_1 (label)
+
+/* A direct goto from a nested function actually targets this label.
+   Merely declaring a label, or taking its address, does not need a
+   nonlocal goto handler or its stack save area.  */
+#define C_NONLOCAL_GOTO_TARGET_P(label) TREE_LANG_FLAG_2 (label)
 
 /* Flag strings given by __FUNCTION__ and __PRETTY_FUNCTION__ for a
    warning if they undergo concatenation.  */

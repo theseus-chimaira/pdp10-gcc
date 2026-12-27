@@ -387,7 +387,14 @@ genrtl_decl_stmt (t)
     make_rtl_for_local_static (decl);
   else if (TREE_CODE (decl) == LABEL_DECL 
 	   && C_DECLARED_LABEL_FLAG (decl))
-    declare_nonlocal_label (decl);
+    {
+      /* Preserve GNU local labels even when no nested function can
+         transfer control to them.  Only actual nonlocal goto targets
+         need a handler slot and a saved stack level.  */
+      LABEL_PRESERVE_P (label_rtx (decl)) = 1;
+      if (C_NONLOCAL_GOTO_TARGET_P (decl))
+	declare_nonlocal_label (decl);
+    }
   else if (lang_expand_decl_stmt)
     (*lang_expand_decl_stmt) (t);
 }
