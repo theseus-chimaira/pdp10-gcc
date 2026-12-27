@@ -17969,10 +17969,12 @@ pdp10_loop_header_copy_p (rtx first, rtx last, int count)
   if (TARGET_EXTENDED || TARGET_KL10up)
     return 1;
 
-  /* In RAM-first profiles, do not duplicate a complete division
-     sequence merely to remove the one-time entry jump.  Count alone
-     is misleading for combined quotient/remainder patterns.  */
-  if ((TARGET_166 || TARGET_KA10) && (optimize == 1 || optimize_size))
+  /* Do not duplicate a complete early-machine division merely to
+     remove the one-time entry jump.  Count alone is misleading for
+     quotient/remainder pairs, and the copied pair can split live
+     ranges and require extra accumulator moves on every iteration.
+     This is a RAM cost even in speed profiles.  */
+  if (TARGET_166 || TARGET_KA10)
     for (p = first; p != last; p = NEXT_INSN (p))
       if (GET_CODE (p) == INSN
           && for_each_rtx (&PATTERN (p), pdp10_loop_header_division_p, NULL))
