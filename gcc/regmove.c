@@ -30,6 +30,7 @@ Software Foundation, 59 Temple Place - Suite 330, Boston, MA
 #include "rtl.h" /* stdio.h must precede rtl.h for FFS.  */
 #include "tm_p.h"
 #include "insn-config.h"
+#include "insn-constants.h"
 #include "recog.h"
 #include "output.h"
 #include "regs.h"
@@ -336,6 +337,49 @@ flags_set_1 (x, pat, data)
 }
 
 static int *regno_src_regno;
+
+/* A native byte-index quotient can consume the incoming index AC
+   directly.  Do not merge its local result into a nonlocal pointer
+   accumulator when doing so loses that destructive shift tie.  The
+   following addition can reuse the local quotient without a copy.  */
+static int
+pdp10_local_pointer_quotient_p (rtx producer, rtx consumer, rtx dst)
+{
+  rtx pset, cset, x, input, p, set, origin;
+
+  if ((!TARGET_166 && !TARGET_KA10) || TARGET_EXTENDED
+      || (!optimize_size && optimize < 2)
+      || REG_BASIC_BLOCK (REGNO (dst)) != REG_BLOCK_GLOBAL)
+    return 0;
+  pset = single_set (producer);
+  cset = single_set (consumer);
+  if (!pset || !cset || GET_CODE (SET_SRC (cset)) != PLUS
+      || GET_MODE (SET_SRC (cset)) != SImode)
+    return 0;
+  x = SET_SRC (pset);
+  if (GET_CODE (x) != UNSPEC || GET_MODE (x) != SImode
+      || XINT (x, 1) != UNSPEC_SHIFTRT || XVECLEN (x, 0) != 2)
+    return 0;
+  input = XVECEXP (x, 0, 0);
+  if (!REG_P (input) || REGNO (input) < FIRST_PSEUDO_REGISTER
+      || !rtx_equal_p (SET_DEST (pset), input)
+      || !find_reg_note (consumer, REG_DEAD, input)
+      || REG_BASIC_BLOCK (REGNO (input)) < 0)
+    return 0;
+  for (p = PREV_INSN (producer); p && !perhaps_ends_bb_p (p);
+       p = PREV_INSN (p))
+    {
+      if (!INSN_P (p) || !reg_set_p (input, p))
+        continue;
+      set = single_set (p);
+      if (!set || !rtx_equal_p (SET_DEST (set), input))
+        return 0;
+      origin = SET_SRC (set);
+      return REG_P (origin) && REGNO (origin) < FIRST_PSEUDO_REGISTER
+        && FUNCTION_ARG_REGNO_P ((int) REGNO (origin));
+    }
+  return 0;
+}
 
 /* Indicate how good a choice REG (which appears as a source) is to replace
    a destination register with.  The higher the returned value, the better
@@ -1421,6 +1465,8 @@ regmove_optimize (f, nregs, regmove_dump_file)
 		  pset = single_set (p);
 		  if (pset && SET_DEST (pset) == src)
 		    {
+		      if (pdp10_local_pointer_quotient_p (p, insn, dst))
+			break;
 		      /* We use validate_replace_rtx, in case there
 			 are multiple identical source operands.  All of
 			 them have to be changed at the same time.  */

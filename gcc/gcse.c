@@ -5720,6 +5720,44 @@ pdp10_cprop_cursor_update (basic_block bb, rtx insn, rtx from, rtx to)
     && rtx_equal_p (SET_SRC (set), temp);
 }
 
+/* A local pointer advance finishes by updating the copied pointer
+   and restoring the descriptor from its zero-address carrier.  When
+   the original copy reaches this block, propagating only the source
+   of the destructive addition separates its input and result ACs
+   and keeps the original pointer live through the intervening loop.
+   Keep the tied addition; ordinary copy coalescing can then remove
+   the original copy.  */
+static int
+pdp10_cprop_pointer_merge (basic_block bb, rtx insn, rtx from, rtx to)
+{
+  rtx set, sum, carrier, next, merge;
+
+  if ((!TARGET_166 && !TARGET_KA10) || TARGET_EXTENDED
+      || (!optimize_size && optimize < 2)
+      || GET_MODE (from) != SImode || GET_MODE (to) != SImode
+      || !REG_POINTER (from) || !REG_POINTER (to)
+      || GET_CODE (insn) != INSN)
+    return 0;
+  set = single_set (insn);
+  if (!set || !rtx_equal_p (SET_DEST (set), from))
+    return 0;
+  sum = SET_SRC (set);
+  if (GET_CODE (sum) != PLUS || GET_MODE (sum) != SImode
+      || !rtx_equal_p (XEXP (sum, 0), from))
+    return 0;
+  carrier = XEXP (sum, 1);
+  if (!REG_P (carrier))
+    return 0;
+  next = next_nonnote_insn (insn);
+  if (!next || GET_CODE (next) != INSN || BLOCK_FOR_INSN (next) != bb
+      || recog_memoized (next) != CODE_FOR_pdp10_merge_lh)
+    return 0;
+  merge = single_set (next);
+  return merge && rtx_equal_p (SET_DEST (merge), from)
+    && reg_mentioned_p (from, SET_SRC (merge))
+    && reg_mentioned_p (carrier, SET_SRC (merge));
+}
+
 /* Perform constant and copy propagation on INSN.
    The result is non-zero if a change was made.  */
 
@@ -5830,7 +5868,8 @@ cprop_insn (bb, insn, alter_jumps)
 	       && REGNO (src) >= FIRST_PSEUDO_REGISTER
 	       && REGNO (src) != regno)
 	{
-          if (pdp10_cprop_cursor_update (bb, insn, reg_used->reg_rtx, src))
+          if (pdp10_cprop_cursor_update (bb, insn, reg_used->reg_rtx, src)
+              || pdp10_cprop_pointer_merge (bb, insn, reg_used->reg_rtx, src))
             continue;
 	  if (try_replace_reg (reg_used->reg_rtx, src, insn))
 	    {
