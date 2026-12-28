@@ -10521,7 +10521,7 @@ static rtx	expand_builtin_pdp10_jffo PARAMS ((tree arglist, rtx target));
 static rtx	pdp10_direct_label_operand PARAMS ((rtx x));
 static int	pdp10_emit_jffo_word_branch PARAMS ((rtx word, rtx label));
 static rtx	expand_builtin_fsc PARAMS ((tree arglist, rtx target,
-					    enum rtx_code code));
+					    enum pdp10_builtins code));
 
 /* Called by the MD_INIT_BUILTINS macro.
 
