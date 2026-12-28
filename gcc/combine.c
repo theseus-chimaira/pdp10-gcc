@@ -1922,6 +1922,17 @@ try_combine (i3, i2, i1, new_direct_jump_p)
       || (optimize_size && TARGET_166
           && GET_CODE (i1 ? i1src : i2src) == ASHIFT
           && GET_MODE (i1 ? i1src : i2src) == HImode)
+      /* The local word-right-shift pattern wraps its hardware count in
+         NEG.  Fold a constant count before combining it with a consumer
+         so that the ordinary bit-field extraction machinery can see it.
+         A local LDB and its shareable literal cost no more than a shift
+         and mask, and can avoid an additional accumulator copy.  */
+      || (optimize_size && !TARGET_EXTENDED
+          && GET_CODE (i1 ? i1src : i2src) == LSHIFTRT
+          && GET_MODE (i1 ? i1src : i2src) == SImode
+          && GET_CODE (XEXP (i1 ? i1src : i2src, 1)) == NEG
+          && GET_CODE (XEXP (XEXP (i1 ? i1src : i2src, 1), 0))
+             == CONST_INT)
 #endif
       )
     {
