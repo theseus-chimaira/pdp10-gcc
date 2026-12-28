@@ -341,11 +341,14 @@ static int *regno_src_regno;
 /* A native byte-index quotient can consume the incoming index AC
    directly.  Do not merge its local result into a nonlocal pointer
    accumulator when doing so loses that destructive shift tie.  The
-   following addition can reuse the local quotient without a copy.  */
+   following addition can reuse the local quotient without a copy.
+   Pointer subtraction negates the incoming index first; a single
+   negation with a dead input can reuse the same argument AC.  */
 static int
 pdp10_local_pointer_quotient_p (rtx producer, rtx consumer, rtx dst)
 {
   rtx pset, cset, x, input, p, set, origin;
+  int negated = 0;
 
   if ((!TARGET_166 && !TARGET_KA10) || TARGET_EXTENDED
       || (!optimize_size && optimize < 2)
@@ -375,8 +378,22 @@ pdp10_local_pointer_quotient_p (rtx producer, rtx consumer, rtx dst)
       if (!set || !rtx_equal_p (SET_DEST (set), input))
         return 0;
       origin = SET_SRC (set);
-      return REG_P (origin) && REGNO (origin) < FIRST_PSEUDO_REGISTER
-        && FUNCTION_ARG_REGNO_P ((int) REGNO (origin));
+      if (REG_P (origin))
+        return REGNO (origin) < FIRST_PSEUDO_REGISTER
+          && FUNCTION_ARG_REGNO_P ((int) REGNO (origin));
+      if (negated || GET_CODE (origin) != NEG || GET_MODE (origin) != SImode)
+        return 0;
+      origin = XEXP (origin, 0);
+      if (!REG_P (origin) || GET_MODE (origin) != SImode
+          || (!rtx_equal_p (input, origin)
+              && !find_reg_note (p, REG_DEAD, origin)))
+        return 0;
+      if (REGNO (origin) < FIRST_PSEUDO_REGISTER)
+        return FUNCTION_ARG_REGNO_P ((int) REGNO (origin));
+      if (REG_BASIC_BLOCK (REGNO (origin)) < 0)
+        return 0;
+      input = origin;
+      negated = 1;
     }
   return 0;
 }

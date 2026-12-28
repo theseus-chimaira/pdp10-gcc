@@ -19731,6 +19731,7 @@ expand_adjust_byte_pointer_size_impl (int byte_size, rtx target, rtx op0,
   int shift = slots == 2 ? 1 : slots == 4 ? 2 : 0;
   rtx words = gen_reg_rtx (Pmode), rem = gen_reg_rtx (Pmode);
   rtx loop = gen_label_rtx (), done = gen_label_rtx (), saved;
+  int negated_index = 0;
   /* V1189: for native narrow bytes, a proven initial slot with
      enough remaining positions admits the same bounded no-carry
      run at speed optimization levels as at -Os.  Do not infer the
@@ -19820,6 +19821,18 @@ expand_adjust_byte_pointer_size_impl (int byte_size, rtx target, rtx op0,
       || reg_overlap_mentioned_p (target, op1))
     target = gen_reg_rtx (Pmode);
   op1 = force_reg (Pmode, op1);
+  if (TARGET_166 && !TARGET_EXTENDED && optimize >= 2 && !optimize_size)
+    {
+      rtx def = pdp10_pointer_set (get_last_insn ());
+      /* The subtraction index has just consumed a register through
+         NEG.  Preserve this local accumulator chain into DIV rather
+         than forcing the independent remainder copy for all advances.
+         Do not infer the sign of the runtime index. */
+      negated_index = def && rtx_equal_p (SET_DEST (def), op1)
+        && GET_CODE (SET_SRC (def)) == NEG
+        && GET_MODE (SET_SRC (def)) == Pmode
+        && REG_P (XEXP (SET_SRC (def), 0));
+    }
 #ifdef __PDP10_GAS_H__
   if (TARGET_166 && !TARGET_EXTENDED && optimize >= 2
       && byte_size == BITS_PER_UNIT && initial_lh < 0)
@@ -19900,9 +19913,17 @@ expand_adjust_byte_pointer_size_impl (int byte_size, rtx target, rtx op0,
           emit_move_insn (words, q);
           /* V1576: keep the residual in the actual DIV remainder AC
              when a narrow selector/coordinate has already been proved.
+             A just-negated dynamic index and an unknown narrow
+             selector benefit from the same tie at speed levels: the
+             residual loop needs a separate pointer carrier.  Other
+             advances can combine an independent remainder copy and
+             sign test into SKIPGE, avoiding additional quotient moves.
              Do not tie the quotient or hide the normalization CFG. */
           if (TARGET_166 && !TARGET_EXTENDED
-              && ((optimize == 1 && coordinate) || frame))
+              && ((optimize == 1 && coordinate) || frame
+                  || (optimize >= 2 && !optimize_size && !coordinate
+                      && !no_carry && !repair_carry && negated_index
+                      && byte_size >= 6 && byte_size <= 8)))
             rem = r;
           else
             emit_move_insn (rem, r);

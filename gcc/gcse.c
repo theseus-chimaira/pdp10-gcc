@@ -5726,7 +5726,10 @@ pdp10_cprop_cursor_update (basic_block bb, rtx insn, rtx from, rtx to)
    of the destructive addition separates its input and result ACs
    and keeps the original pointer live through the intervening loop.
    Keep the tied addition; ordinary copy coalescing can then remove
-   the original copy.  */
+   the original copy.  The source of that copy need not have the
+   optional REG_POINTER annotation: arithmetic expansion may have
+   constructed it as an integer temporary.  The copy and descriptor
+   merge establish the relevant value and use, respectively.  */
 static int
 pdp10_cprop_pointer_merge (basic_block bb, rtx insn, rtx from, rtx to)
 {
@@ -5735,7 +5738,7 @@ pdp10_cprop_pointer_merge (basic_block bb, rtx insn, rtx from, rtx to)
   if ((!TARGET_166 && !TARGET_KA10) || TARGET_EXTENDED
       || (!optimize_size && optimize < 2)
       || GET_MODE (from) != SImode || GET_MODE (to) != SImode
-      || !REG_POINTER (from) || !REG_POINTER (to)
+      || !REG_POINTER (from)
       || GET_CODE (insn) != INSN)
     return 0;
   set = single_set (insn);

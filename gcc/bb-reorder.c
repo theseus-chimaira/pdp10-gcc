@@ -887,6 +887,59 @@ pdp10_single_skip_diamond (basic_block bb, edge fall, edge taken)
   return real != NULL_RTX;
 }
 
+/* Keep a two-instruction floor-division correction contiguous.
+   A register/zero conditional jump is one word in either direction.
+   The original diamond needs only that jump; placing the join first
+   adds a compensation JRST on the correction path.  Match destructive
+   immediate updates of the quotient and the tested remainder, not
+   an arbitrary two-instruction arm.  Measured profiles are excluded
+   by the caller.  */
+static int
+pdp10_floor_correction_diamond (basic_block bb, edge fall, edge taken)
+{
+  rtx set, cond, rem, quotient = NULL_RTX, p, dest, src, amount;
+  int count = 0;
+  basic_block arm = fall->dest;
+
+  if (!onlyjump_p (bb->end) || !(set = pc_set (bb->end))
+      || GET_CODE (SET_SRC (set)) != IF_THEN_ELSE
+      || !pdp10_rejoining_diamond (bb, fall, taken))
+    return 0;
+  cond = XEXP (SET_SRC (set), 0);
+  if (GET_CODE (cond) != GE || !REG_P (rem = XEXP (cond, 0))
+      || GET_MODE (rem) != SImode || XEXP (cond, 1) != const0_rtx
+      || recog_memoized (bb->end) < 0
+      || get_attr_skip (bb->end) != SKIP_NO)
+    return 0;
+  for (p = arm->head; ; p = NEXT_INSN (p))
+    {
+      if (INSN_P (p))
+        {
+          if (++count > 2 || GET_CODE (p) != INSN
+              || RTX_FRAME_RELATED_P (p) || !(set = single_set (p))
+              || !REG_P (dest = SET_DEST (set)) || GET_MODE (dest) != SImode
+              || GET_CODE (src = SET_SRC (set)) != PLUS
+              || !rtx_equal_p (dest, XEXP (src, 0))
+              || GET_CODE (amount = XEXP (src, 1)) != CONST_INT
+              || recog_memoized (p) < 0 || get_attr_skip (p) != SKIP_NO)
+            return 0;
+          if (count == 1)
+            {
+              if (INTVAL (amount) != -1 || rtx_equal_p (dest, rem))
+                return 0;
+              quotient = dest;
+            }
+          else if (!quotient || !rtx_equal_p (dest, rem)
+                   || INTVAL (amount) <= 1 || INTVAL (amount) > 0777777)
+            return 0;
+        }
+      else if (GET_CODE (p) != NOTE && GET_CODE (p) != CODE_LABEL)
+        return 0;
+      if (p == arm->end) break;
+    }
+  return count == 2;
+}
+
 /* Keep a contiguous conditional diagnostic call and its rejoining
    continuation.  Moving the call out of line creates a compensation
    JRST, while the PDP-6 has no instruction cache locality benefit.
@@ -1005,6 +1058,7 @@ make_reorder_chain_1 (bb, prev)
               || pdp10_forward_error_chain (bb, e_taken->dest)
               || pdp10_error_call_chain (bb, e_taken->dest)
               || pdp10_single_skip_diamond (bb, e_fall, e_taken)
+              || pdp10_floor_correction_diamond (bb, e_fall, e_taken)
               || pdp10_error_call_diamond (bb, e_fall, e_taken)))
         {
           taken = 0;
