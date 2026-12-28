@@ -204,7 +204,12 @@ server_setup ()
 
   fputs ("trap : 1\n", server_pair.pf_write);
   fflush (server_pair.pf_write);
-  p_cur_dir = getcwd ((char *) NULL, MAXPATHLEN + 1);
+  {
+    /* Bionic (Android <= 4.x) does not allocate for getcwd (NULL, size);
+       it returns NULL and the server would run "cd (null)".  */
+    static char cur_dir_buf[MAXPATHLEN + 1];
+    p_cur_dir = getcwd (cur_dir_buf, sizeof cur_dir_buf);
+  }
 }
 
 /*
