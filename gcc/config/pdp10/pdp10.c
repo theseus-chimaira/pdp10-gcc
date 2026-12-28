@@ -18299,7 +18299,7 @@ pdp10_expand_memmove_words (destination, source, length)
   HOST_WIDE_INT words;
   rtx dst;
   rtx src;
-  rtx src_end;
+  rtx delta;
   rtx count;
   rtx temp;
   rtx forward_label;
@@ -18320,9 +18320,17 @@ pdp10_expand_memmove_words (destination, source, length)
      (including identical addresses) is safe without a branch. At
      most six values and the destination remain live after the loads.
      Register allocation can still require a saved AC while loading.
+     The two instructions per word also cost less than the unsigned
+     overlap test, reverse loop and forward BLT on early local CPUs.
+     Use the five-word snapshot at size optimization levels and with
+     generic early-CPU tuning. At six words, size mode can use the
+     shorter snapshot as well; speed tuning retains its original choice.
      Larger blocks retain the bounded-register BLT/backward-loop
      strategy. */
-  if (pdp10_pdp6_speed_active () && words <= 6)
+  if (words <= 6
+      && (pdp10_pdp6_speed_active ()
+          || ((words <= 5 || optimize_size) && optimize && !TARGET_EXTENDED
+              && (TARGET_166 || TARGET_KA10))))
     {
       rtx values[6];
       HOST_WIDE_INT i;
@@ -18347,18 +18355,19 @@ pdp10_expand_memmove_words (destination, source, length)
 
   dst = gen_reg_rtx (Pmode);
   src = gen_reg_rtx (Pmode);
-  src_end = gen_reg_rtx (Pmode);
+  delta = gen_reg_rtx (Pmode);
   emit_move_insn (dst, destination);
   emit_move_insn (src, source);
-  emit_insn (gen_addsi3 (src_end, src, GEN_INT (words)));
 
   forward_label = gen_label_rtx ();
   done_label = gen_label_rtx ();
 
-  /* Unsigned address ordering is the correct comparison for PDP-10 word
-     addresses.  */
-  emit_cmp_and_jump_insn_1 (dst, src, Pmode, LEU, 1, forward_label);
-  emit_cmp_and_jump_insn_1 (dst, src_end, Pmode, GEU, 1, forward_label);
+  /* For non-wrapping word ranges, an unsigned modular difference
+     below WORDS means that DST begins inside the source range.
+     The identical-address case can also copy backward safely.  */
+  emit_insn (gen_subsi3 (delta, dst, src));
+  emit_cmp_and_jump_insn_1 (delta, GEN_INT (words), Pmode, GEU, 1,
+                           forward_label);
 
   /* Overlap with dst > src: start at the last word and walk backward.  */
   emit_insn (gen_addsi3 (dst, dst, GEN_INT (words - 1)));

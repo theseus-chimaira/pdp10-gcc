@@ -3416,6 +3416,14 @@
      rtx temp0 = gen_rtx_SUBREG (SImode, temp, 0);
      rtx temp1 = gen_rtx_SUBREG (SImode, temp, 4);
 
+     /* Multiplication by -1 is modular word negation.  Do this here
+        even when host-width restrictions prevent constant synthesis. */
+     if (operands[2] == constm1_rtx)
+       {
+         emit_insn (gen_negsi2 (operands[0], operands[1]));
+         DONE;
+       }
+
      if (pdp10_mul_shift_sub (operands[2], NULL, NULL))
        {
          rtx source = force_reg (SImode, operands[1]);
