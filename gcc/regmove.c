@@ -1113,6 +1113,46 @@ fixup_match_2 (insn, dst, src, offset, regmove_dump_file)
   return 0;
 }
 
+/* A repeated software floating-point argument can make the original
+   pseudo conflict with the first argument pair until the second copy.
+   Let the ordinary copy optimization shorten that lifetime when both
+   adjacent argument pairs are consumed by the same call.  It can then
+   coalesce the original pseudo with the result/first argument pair.  */
+static int
+pdp10_repeated_df_argument (rtx insn, rtx set)
+{
+  rtx src, dst, p, q, copy, second, call;
+
+  if (!optimize_size || TARGET_KI10up || TARGET_EXTENDED
+      || GET_CODE (insn) != INSN)
+    return 0;
+  src = SET_SRC (set);
+  dst = SET_DEST (set);
+  if (!REG_P (src) || GET_MODE (src) != DFmode
+      || REGNO (src) < FIRST_PSEUDO_REGISTER
+      || !REG_P (dst) || GET_MODE (dst) != DFmode
+      || REGNO (dst) >= FIRST_PSEUDO_REGISTER
+      || !FUNCTION_ARG_REGNO_P (REGNO (dst)))
+    return 0;
+  p = next_nonnote_insn (insn);
+  if (!p || GET_CODE (p) != INSN || !(copy = single_set (p))
+      || !rtx_equal_p (SET_SRC (copy), src)
+      || !find_reg_note (p, REG_DEAD, src))
+    return 0;
+  second = SET_DEST (copy);
+  if (!REG_P (second) || GET_MODE (second) != DFmode
+      || REGNO (second) >= FIRST_PSEUDO_REGISTER
+      || !FUNCTION_ARG_REGNO_P (REGNO (second))
+      || reg_overlap_mentioned_p (dst, second))
+    return 0;
+  q = next_nonnote_insn (p);
+  if (!q || GET_CODE (q) != CALL_INSN
+      || !(call = single_set (q)) || !rtx_equal_p (SET_DEST (call), dst))
+    return 0;
+  return find_reg_fusage (q, USE, dst)
+    && find_reg_fusage (q, USE, second);
+}
+
 /* Main entry for the register move optimization.
    F is the first instruction.
    NREGS is one plus the highest pseudo-reg number used in the instruction.
@@ -1180,7 +1220,9 @@ regmove_optimize (f, nregs, regmove_dump_file)
 	      && GET_CODE (SET_DEST (set)) == REG)
 	    optimize_reg_copy_3 (insn, SET_DEST (set), SET_SRC (set));
 
-	  if (flag_expensive_optimizations && ! pass
+	  if (!pass
+              && (flag_expensive_optimizations
+                  || pdp10_repeated_df_argument (insn, set))
 	      && GET_CODE (SET_SRC (set)) == REG
 	      && GET_CODE (SET_DEST (set)) == REG)
 	    {

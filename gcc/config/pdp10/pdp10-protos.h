@@ -127,6 +127,7 @@ extern int pdp10_cse_typed_residual_p PARAMS ((rtx));
 extern rtx pdp10_cse_fold_typed_residual PARAMS ((rtx, rtx));
 extern int pdp10_cse_expire_pointer PARAMS ((rtx));
 extern int pdp10_reload_frame_address PARAMS ((rtx));
+extern void pdp10_fold_local_frame_mem PARAMS ((rtx));
 extern int	pdp10_combine_pattern_ticks PARAMS ((rtx, int));
 extern rtx	pdp10_expand_word_preinc PARAMS ((rtx, rtx));
 extern rtx	pdp10_fold_pair_load PARAMS ((rtx *));

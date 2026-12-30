@@ -1490,6 +1490,80 @@ cant_combine_insn_p (insn)
   return 0;
 }
 
+/* A simple offset computation immediately feeding a byte or halfword
+   store is eligible for the regmove incremental-add chain.  */
+static int
+pdp10_narrow_store_step (rtx add, rtx store, rtx base,
+                         HOST_WIDE_INT offset, int direction)
+{
+  rtx a, b, x, d;
+  HOST_WIDE_INT delta;
+
+  if (!add || !store || GET_CODE (add) != INSN
+      || GET_CODE (store) != INSN
+      || !(a = single_set (add)) || !(b = single_set (store)))
+    return 0;
+  x = SET_SRC (a);
+  d = SET_DEST (b);
+  if (!REG_P (SET_DEST (a)) || GET_MODE (SET_DEST (a)) != SImode
+      || GET_CODE (x) != PLUS || GET_MODE (x) != SImode
+      || !rtx_equal_p (XEXP (x, 0), base)
+      || GET_CODE (XEXP (x, 1)) != CONST_INT
+      || !rtx_equal_p (SET_SRC (b), SET_DEST (a))
+      || GET_CODE (d) != ZERO_EXTRACT || GET_CODE (XEXP (d, 0)) != MEM
+      || MEM_VOLATILE_P (XEXP (d, 0))
+      || !find_reg_note (store, REG_DEAD, SET_DEST (a))
+      || reg_mentioned_p (base, d))
+    return 0;
+  if (XEXP (d, 1) != GEN_INT (9) && XEXP (d, 1) != GEN_INT (18))
+    return 0;
+  delta = INTVAL (XEXP (x, 1));
+  /* Small monotone offsets and differences have single-word ADDI
+     encodings, without extra literals.  */
+  return delta >= 0 && delta < 0400000
+    && (direction < 0 ? delta < offset : delta > offset);
+}
+
+/* Folding an add into an intervening physical word store just hides
+   a step from regmove.  The fused pattern still needs a reload
+   accumulator and can force a restore of the running scalar.  Leave
+   the two insns visible when they connect adjacent narrow stores.  */
+static int
+pdp10_word_store_chain (rtx add, rtx store)
+{
+  rtx a, b, x, base, prev, next;
+  HOST_WIDE_INT offset;
+
+  if (!optimize_size || !flag_regmove || TARGET_KI10up || TARGET_EXTENDED
+      || GET_CODE (add) != INSN || GET_CODE (store) != INSN
+      || next_nonnote_insn (add) != store
+      || !(a = single_set (add)) || !(b = single_set (store)))
+    return 0;
+  x = SET_SRC (a);
+  if (!REG_P (SET_DEST (a)) || GET_MODE (SET_DEST (a)) != SImode
+      || GET_CODE (x) != PLUS || GET_MODE (x) != SImode
+      || !REG_P (XEXP (x, 0)) || REG_POINTER (XEXP (x, 0))
+      || GET_CODE (XEXP (x, 1)) != CONST_INT
+      || GET_CODE (SET_DEST (b)) != MEM
+      || GET_MODE (SET_DEST (b)) != SImode
+      || MEM_VOLATILE_P (SET_DEST (b))
+      || !rtx_equal_p (SET_DEST (a), SET_SRC (b))
+      || !find_reg_note (store, REG_DEAD, SET_DEST (a)))
+    return 0;
+  base = XEXP (x, 0);
+  offset = INTVAL (XEXP (x, 1));
+  if (offset <= 0 || offset >= 0400000
+      || reg_mentioned_p (base, SET_DEST (b)))
+    return 0;
+  prev = prev_nonnote_insn (add);
+  next = next_nonnote_insn (store);
+  return prev && next
+    && pdp10_narrow_store_step (prev_nonnote_insn (prev), prev,
+                                base, offset, -1)
+    && pdp10_narrow_store_step (next, next_nonnote_insn (next),
+                                base, offset, 1);
+}
+
 /* Try to combine the insns I1 and I2 into I3.
    Here I1 and I2 appear earlier than I3.
    I1 can be zero; then we combine just I2 into I3.
@@ -1579,6 +1653,9 @@ try_combine (i3, i2, i1, new_direct_jump_p)
       old_pattern_cost = cost < 0 ? -1 : old_pattern_cost + cost;
     }
 #endif
+
+  if (!i1 && pdp10_word_store_chain (i2, i3))
+    return 0;
 
   combine_attempts++;
   undobuf.other_insn = 0;
@@ -1804,6 +1881,31 @@ try_combine (i3, i2, i1, new_direct_jump_p)
       return 0;
     }
 
+#ifdef __PDP10_H__
+  /* Inserting the replicated sign into a 71-bit arithmetic pair is a
+     destructive word operation.  Combining its final scalar copy into
+     the pair ties the input to an already constrained adjacent AC and
+     can force an extra reload move.  Retain the scalar operation and
+     let register allocation coalesce its input and result first.  */
+  if (optimize_size && TARGET_71BIT && !TARGET_EXTENDED
+      && GET_MODE (i2dest) == SImode && GET_CODE (i2src) == IOR
+      && REG_P (XEXP (i2src, 0))
+      && GET_CODE (XEXP (i2src, 1)) == AND
+      && REG_P (XEXP (XEXP (i2src, 1), 0))
+      && GET_CODE (XEXP (XEXP (i2src, 1), 1)) == CONST_INT
+      && INTVAL (XEXP (XEXP (i2src, 1), 1)) == -34359738368LL
+      && GET_CODE (PATTERN (i3)) == SET
+      && rtx_equal_p (SET_SRC (PATTERN (i3)), i2dest)
+      && GET_CODE (SET_DEST (PATTERN (i3))) == SUBREG
+      && GET_MODE (SET_DEST (PATTERN (i3))) == SImode
+      && GET_MODE (SUBREG_REG (SET_DEST (PATTERN (i3)))) == DImode
+      && SUBREG_BYTE (SET_DEST (PATTERN (i3))) == UNITS_PER_WORD)
+    {
+      undo_all ();
+      return 0;
+    }
+#endif
+
   /* Record whether I2DEST is used in I2SRC and similarly for the other
      cases.  Knowing this will help in register status updating below.  */
   i2dest_in_i2src = reg_overlap_mentioned_p (i2dest, i2src);
@@ -1922,6 +2024,16 @@ try_combine (i3, i2, i1, new_direct_jump_p)
       || (optimize_size && TARGET_166
           && GET_CODE (i1 ? i1src : i2src) == ASHIFT
           && GET_MODE (i1 ? i1src : i2src) == HImode)
+      /* A scaled local byte-pointer offset may have no low remainder
+         bits.  Simplify a constant mask whose input is proved zero in
+         all selected positions, exposing the redundant residual branch
+         to ordinary combine and CFG cleanup.  */
+      || (optimize_size && !TARGET_EXTENDED
+          && GET_CODE (i1 ? i1src : i2src) == AND
+          && GET_MODE (i1 ? i1src : i2src) == SImode
+          && GET_CODE (XEXP (i1 ? i1src : i2src, 1)) == CONST_INT
+          && !(nonzero_bits (XEXP (i1 ? i1src : i2src, 0), SImode)
+               & (unsigned HOST_WIDE_INT) INTVAL (XEXP (i1 ? i1src : i2src, 1))))
       /* The local word-right-shift pattern wraps its hardware count in
          NEG.  Fold a constant count before combining it with a consumer
          so that the ordinary bit-field extraction machinery can see it.

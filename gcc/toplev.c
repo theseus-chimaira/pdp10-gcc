@@ -2755,20 +2755,38 @@ rest_of_compilation (decl)
 
       /* If -fexpensive-optimizations, re-run CSE to clean up things done
 	 by gcse.  */
-      /* V1907: do not perturb the input of loop strength reduction
-         with an additional size cleanup.  Reuse the loop notes already
-         consumed by the following loop pass. */
-      if (optimize_size && TARGET_166 && !TARGET_EXTENDED)
+      /* Do not perturb the input of loop strength reduction with an
+         additional size cleanup.  Reuse the loop notes already consumed
+         by the following loop pass.  Local-address KA10 code may also
+         reuse a repeated extraction exposed by GCSE.  */
+      if (optimize_size && (TARGET_166 || TARGET_KA10) && !TARGET_EXTENDED)
         {
           rtx p;
-          size_cleanup = 1;
+          /* On KA10, limit this extra pass to functions that expose a
+             scalar shift or extraction.  Other local-address code can
+             lose compact wide-move and skip sequences in the extra CSE.  */
+          size_cleanup = TARGET_166;
           for (p = insns; p; p = NEXT_INSN (p))
-            if (GET_CODE (p) == NOTE
-                && NOTE_LINE_NUMBER (p) == NOTE_INSN_LOOP_BEG)
-              {
-                size_cleanup = 0;
-                break;
-              }
+            {
+              rtx set, src;
+              if (GET_CODE (p) == NOTE
+                  && NOTE_LINE_NUMBER (p) == NOTE_INSN_LOOP_BEG)
+                {
+                  size_cleanup = 0;
+                  break;
+                }
+              if (TARGET_KA10 && GET_CODE (p) == INSN
+                  && (set = single_set (p)) != NULL_RTX
+                  && GET_MODE (SET_DEST (set)) == SImode)
+                {
+                  src = SET_SRC (set);
+                  if (GET_CODE (src) == ASHIFT || GET_CODE (src) == ASHIFTRT
+                      || GET_CODE (src) == LSHIFTRT
+                      || GET_CODE (src) == ZERO_EXTRACT
+                      || GET_CODE (src) == SIGN_EXTRACT)
+                    size_cleanup = 1;
+                }
+            }
         }
       if (flag_expensive_optimizations || size_cleanup)
 	{

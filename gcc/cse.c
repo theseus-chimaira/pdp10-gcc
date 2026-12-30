@@ -2108,7 +2108,15 @@ expire_rematerializable (rtx insn, int call)
   INIT_REG_SET (&expired);
   for (i = 0; i < HASH_SIZE; ++i)
     for (p = table[i]; p; p = p->next_same_hash)
-      if ((call == 5 ? pdp10_cse_bit_argument (p, insn)
+      if ((call == 7 ? (pdp10_reload_frame_address (p->exp)
+                         && pdp10_cse_call_argument_value (p, insn))
+                : call == 6 ? (GET_CODE (p->exp) == MEM
+                         && (GET_MODE (p->exp) == QImode
+                             || GET_MODE (p->exp) == HImode)
+                         && !MEM_VOLATILE_P (p->exp)
+                         && CONSTANT_ADDRESS_P (XEXP (p->exp, 0))
+                         && pdp10_scalar_mem_p (p->exp))
+                : call == 5 ? pdp10_cse_bit_argument (p, insn)
                 : call == 4 ? (GET_MODE (p->exp) == DFmode
                           && ((GET_CODE (p->exp) == MEM
                                && !MEM_VOLATILE_P (p->exp)
@@ -2137,8 +2145,11 @@ expire_rematerializable (rtx insn, int call)
                    || pdp10_cse_expire_byte_address (p->exp)))
           && exp_equiv_p (p->exp, p->exp, 1, 0))
         for (q = p->first_same_value; q; q = q->next_same_value)
-          if (GET_CODE (q->exp) == REG
-              && (r = REGNO (q->exp)) >= FIRST_PSEUDO_REGISTER
+          if ((GET_CODE (q->exp) == REG
+               || (call == 6 && GET_CODE (q->exp) == SUBREG
+                   && REG_P (SUBREG_REG (q->exp))))
+              && (r = REGNO (GET_CODE (q->exp) == SUBREG
+                            ? SUBREG_REG (q->exp) : q->exp)) >= FIRST_PSEUDO_REGISTER
               && r < (unsigned int) max_reg)
             {
               uid = REGNO_LAST_UID (r);
@@ -8024,6 +8035,12 @@ cse_basic_block (from, to, next_branch, around_loop)
           if (GET_CODE (insn) == CALL_INSN && !libcall_insn
               && TARGET_166 && !TARGET_EXTENDED && optimize_size)
             expire_rematerializable (insn, 5);
+          /* A fixed frame coordinate costs one MOVEI.  Expire its
+             dead carrier when it is an actual call argument, retaining
+             the original expression for local rematerialization. */
+          if (GET_CODE (insn) == CALL_INSN && !libcall_insn
+              && optimize_size && !TARGET_KI10up && !TARGET_EXTENDED)
+            expire_rematerializable (insn, 7);
 #endif
 
 	  cse_insn (insn, libcall_insn);
@@ -8053,6 +8070,13 @@ cse_basic_block (from, to, next_branch, around_loop)
                   if ((optimize == 1 || optimize_size)
                       && CONST_OR_PURE_CALL_P (insn))
                     expire_rematerializable (insn, 4);
+                  /* A direct narrow scalar load followed by promotion
+                     can use a memory halfword or byte instruction.  Do
+                     not keep expired scalar carriers in saved ACs merely
+                     to forward a stored value across a pure call.  */
+                  if (optimize_size && pdp10_cse_call_local
+                      && CONST_OR_PURE_CALL_P (insn))
+                    expire_rematerializable (insn, 6);
                 }
             }
           /* A libcall's REG_RETVAL/REG_EQUAL can fold using its
@@ -8069,6 +8093,9 @@ cse_basic_block (from, to, next_branch, around_loop)
               if ((optimize == 1 || optimize_size)
                   && CONST_OR_PURE_CALL_P (literal_expiry_call))
                 expire_rematerializable (literal_expiry_call, 4);
+              if (optimize_size && pdp10_cse_call_local
+                  && CONST_OR_PURE_CALL_P (literal_expiry_call))
+                expire_rematerializable (literal_expiry_call, 6);
               literal_expiry_call = NULL_RTX;
             }
 #endif

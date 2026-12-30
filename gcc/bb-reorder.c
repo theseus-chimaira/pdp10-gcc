@@ -2144,6 +2144,89 @@ pdp10_size_pair_arm_layout (void)
 }
 #endif
 
+#ifdef TARGET_SIZE_TERMINAL_CHAIN
+/* A top-tested loop laid out with its body before its test needs an
+   entry jump.  If its latch ends in a unit register increment, rotate
+   the two contiguous regions: the entry jump disappears and the new
+   latch jump combines with the increment as AOJA/SOJA.  Invert only a
+   simple register/zero comparison, so the test stays one word.  */
+static int
+pdp10_size_loop_latch_layout (void)
+{
+  basic_block pre, head, body, latch, test;
+  edge e, f, t;
+  rtx p, set, src, cond;
+  int i, j, h, k, n = n_basic_blocks;
+
+  if (!TARGET_166 || TARGET_EXTENDED || !optimize_size
+      || flag_no_peephole || flag_branch_probabilities
+      || (*targetm.cannot_modify_jumps_p) ())
+    return 0;
+  for (i = 0; i < n; ++i)
+    for (e = BASIC_BLOCK (i)->succ; e; e = e->succ_next)
+      if (e->flags & EDGE_COMPLEX)
+        return 0;
+
+  for (i = 0; i < n - 3; ++i)
+    {
+      pre = BASIC_BLOCK (i);
+      if (!simplejump_p (pre->end) || !onlyjump_p (pre->end)
+          || !pre->succ || pre->succ->succ_next
+          || pre->succ->dest == EXIT_BLOCK_PTR
+          || (h = pre->succ->dest->index) <= i + 1 || h >= n - 1)
+        continue;
+      head = BASIC_BLOCK (h);
+      body = BASIC_BLOCK (i + 1);
+      latch = BASIC_BLOCK (h - 1);
+      if (!latch->succ || latch->succ->succ_next
+          || latch->succ->dest != head
+          || !(latch->succ->flags & EDGE_FALLTHRU))
+        continue;
+      p = latch->end;
+      if (GET_CODE (p) != INSN || RTX_FRAME_RELATED_P (p)
+          || GET_CODE (PATTERN (p)) != SET)
+        continue;
+      set = PATTERN (p);
+      src = SET_SRC (set);
+      if (!REG_P (SET_DEST (set)) || GET_MODE (SET_DEST (set)) != SImode
+          || GET_CODE (src) != PLUS || GET_MODE (src) != SImode
+          || !rtx_equal_p (SET_DEST (set), XEXP (src, 0))
+          || GET_CODE (XEXP (src, 1)) != CONST_INT
+          || (INTVAL (XEXP (src, 1)) != 1 && INTVAL (XEXP (src, 1)) != -1))
+        continue;
+      if (!head->pred || !head->pred->pred_next
+          || head->pred->pred_next->pred_next
+          || (head->pred->src != pre && head->pred->src != latch)
+          || (head->pred->pred_next->src != pre
+              && head->pred->pred_next->src != latch))
+        continue;
+      for (j = h; j < n - 1; ++j)
+        {
+          test = BASIC_BLOCK (j);
+          cond = pdp10_layout_comparison (test, &f, &t);
+          if (!cond || XEXP (cond, 1) != const0_rtx
+              || f->dest != BASIC_BLOCK (j + 1) || t->dest != body
+              || body->pred != t || t->pred_next)
+            continue;
+          /* Only the latch and test fallthroughs change.  The layout
+             machinery removes the preheader jump, inverts the test
+             and emits the compensating latch jump for the peephole.  */
+          cfg_layout_initialize ();
+          for (k = 0; k < n - 1; ++k)
+            RBI (BASIC_BLOCK (k))->next = BASIC_BLOCK (k + 1);
+          RBI (pre)->next = head;
+          RBI (test)->next = body;
+          RBI (latch)->next = BASIC_BLOCK (j + 1);
+          if (rtl_dump_file)
+            fprintf (rtl_dump_file, "Size loop latch layout: %d\n", h);
+          cfg_layout_finalize ();
+          return 1;
+        }
+    }
+  return 0;
+}
+#endif
+
 /* Prefer the established jump-eliminating terminal rotation.
    Only use the equal-size forward layout when it has no candidate. */
 int
@@ -2156,6 +2239,8 @@ reorder_terminal_chain_for_size (void)
   if (pdp10_size_pair_arm_layout ())
     changed = 1;
   if (pdp10_size_loop_check_diamond ())
+    changed = 1;
+  if (pdp10_size_loop_latch_layout ())
     changed = 1;
 #endif
   return changed;

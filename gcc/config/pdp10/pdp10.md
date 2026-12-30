@@ -2553,7 +2553,8 @@
         (match_operand:DI 1 "general_operand" "rm,O,I,J,i,O,r"))]
   "TARGET_KI10up"
   "* return pdp10_output_movdi (insn, operands, which_alternative, 1);"
-  [(set_attr "length" "1,1,2,2,1,2,1")])
+  [(set (attr "length")
+        (symbol_ref "pdp10_movdi_length (insn, operands, which_alternative, 1)"))])
 
 (define_insn "*movdi"
   [(set (match_operand:DI 0 "nonimmediate_operand" "=r,r,r,r,r,o,o")

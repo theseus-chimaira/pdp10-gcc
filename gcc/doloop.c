@@ -820,6 +820,35 @@ doloop_optimize (loop)
 
   /* Determine or estimate the maximum number of loop iterations.  */
   n_iterations = loop_info->n_iterations;
+  /* A local PDP-10 constant-count loop can replace a compare and JRST
+     with one SOJGE and load the count in one MOVEI.  Avoid the dynamic
+     count preparation, extra live count across calls, and nested-loop
+     register pressure in size mode.  The normal loop analysis above
+     remains responsible for proving the iteration count.  */
+  if (optimize_size)
+    {
+      rtx p, set;
+      int stores = 0;
+      if (!(TARGET_166 || TARGET_KA10) || TARGET_EXTENDED
+          || mode != SImode || !n_iterations || n_iterations > 0777777
+          || loop_info->has_call || loop->outer || loop->level != 1
+          || loop_info->has_multiple_exit_targets
+          || loop_info->num_mem_sets != 1)
+        return 0;
+      /* Do not add a counter to a conditional or packed-field walk.
+         Such loops can already exhaust the available accumulators.  */
+      for (p = NEXT_INSN (loop->start); p != loop->end; p = NEXT_INSN (p))
+        {
+          if (GET_CODE (p) == JUMP_INSN && p != jump_insn)
+            return 0;
+          if (GET_CODE (p) == INSN && (set = single_set (p))
+              && GET_CODE (SET_DEST (set)) == MEM
+              && GET_MODE (SET_DEST (set)) == SImode)
+            ++stores;
+        }
+      if (stores != 1)
+        return 0;
+    }
   if (n_iterations)
     {
       /* This is the simple case where the initial and final loop

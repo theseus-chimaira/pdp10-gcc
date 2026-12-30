@@ -2538,7 +2538,7 @@ pdp10_size_frame_movable (struct loop *loop, struct movable *m)
   struct loop_regs *regs = LOOP_REGS (loop);
   rtx x = m->set_src, p, q, set, sum, index, scale;
   if (m->partial || m->consec || m->cond || m->dependencies
-      || m->global || m->forces || !REG_P (m->set_dest)
+      || m->forces || !REG_P (m->set_dest)
       || !REG_POINTER (m->set_dest) || GET_MODE (m->set_dest) != Pmode
       || LOOP_INFO (loop)->has_call)
     return 0;
@@ -2548,6 +2548,12 @@ pdp10_size_frame_movable (struct loop *loop, struct movable *m)
       || !(x == frame_pointer_rtx || x == arg_pointer_rtx
            || REGNO (x) >= FIRST_PSEUDO_REGISTER)
       || loop_invariant_p (loop, m->set_src) != 1)
+    return 0;
+  /* A fixed frame coordinate can be reused after the loop.  Ordinary
+     invariant motion has already established that moving it is safe.
+     Restrict the global case to paired physical word stores.  */
+  if (m->global && !(x == frame_pointer_rtx
+                     && LOOP_INFO (loop)->num_mem_sets == 2))
     return 0;
   /* A nested loop can already have acquired a reduced IV.  Extending
      its lifetime through the outer loop may increase register pressure. */
@@ -2571,18 +2577,31 @@ pdp10_size_frame_movable (struct loop *loop, struct movable *m)
           || regs->array[REGNO (index)].n_times_set != 1)
         continue;
       /* A unit-stride word walk needs no explicit scale instruction.
-         Admit an argument-home base only when the indexed address is
-         immediately consumed by a physical word load.  Strength
-         reduction retains its ordinary recurrence and cost proofs. */
-      if (x == arg_pointer_rtx && loop->level == 1
+         Admit an argument-home physical word load or a paired local
+         frame word store.  Strength reduction retains its ordinary
+         recurrence and cost proofs. */
+      if ((x == arg_pointer_rtx
+           || (x == frame_pointer_rtx && LOOP_INFO (loop)->num_mem_sets == 2))
+          && loop->level == 1
           && GET_CODE (m->set_src) == PLUS
           && REG_P (SET_DEST (set)) && REG_POINTER (SET_DEST (set)))
         {
           rtx address = SET_DEST (set), use = next_nonnote_insn (p);
           rtx us = use && GET_CODE (use) == INSN ? single_set (use) : NULL_RTX;
-          if (us && GET_CODE (SET_SRC (us)) == MEM
-              && GET_MODE (SET_SRC (us)) == SImode
-              && rtx_equal_p (XEXP (SET_SRC (us), 0), address))
+          rtx mem = NULL_RTX;
+          if (x == frame_pointer_rtx && us && REG_P (SET_DEST (us))
+              && !reg_mentioned_p (address, us)
+              && GET_CODE (SET_SRC (us)) == PLUS
+              && GET_CODE (XEXP (SET_SRC (us), 1)) == CONST_INT)
+            {
+              use = next_nonnote_insn (use);
+              us = use && GET_CODE (use) == INSN ? single_set (use) : NULL_RTX;
+            }
+          if (us)
+            mem = x == arg_pointer_rtx ? SET_SRC (us) : SET_DEST (us);
+          if (mem && GET_CODE (mem) == MEM && GET_MODE (mem) == SImode
+              && (x == arg_pointer_rtx || !MEM_VOLATILE_P (mem))
+              && rtx_equal_p (XEXP (mem, 0), address))
             {
               for (q = NEXT_INSN (use); q && q != loop->end; q = NEXT_INSN (q))
                 if (GET_CODE (q) == INSN && (us = single_set (q))
@@ -2597,6 +2616,8 @@ pdp10_size_frame_movable (struct loop *loop, struct movable *m)
                   }
             }
         }
+      if (m->global)
+        continue;
       for (q = PREV_INSN (p); q && q != loop->start; q = PREV_INSN (q))
         if (GET_CODE (q) == INSN && (set = single_set (q))
             && rtx_equal_p (SET_DEST (set), index))

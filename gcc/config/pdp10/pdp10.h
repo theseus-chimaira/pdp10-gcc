@@ -458,7 +458,8 @@ extern char *pdp10_char_bytesize_arg;
    undo compact PDP-10 skip instruction shapes and replace them with
    extra JRST instructions.  GCC loop branch-count conversion can also
    add setup code that is larger than the ordinary compare-and-branch
-   loop shape on PDP-10.  */
+   loop shape on PDP-10.  Size-mode doloop conversion is restricted to
+   small constant-trip leaf loops by doloop_optimize.  */
 #define OPTIMIZATION_OPTIONS(LEVEL, SIZE) \
   do \
     { \
@@ -469,7 +470,6 @@ extern char *pdp10_char_bytesize_arg;
 	  flag_expensive_optimizations = 0; \
 	  flag_force_mem = 0; \
 	  flag_reorder_blocks = 0; \
-	  flag_branch_on_count_reg = 0; \
 	} \
     } \
   while (0)

@@ -2242,6 +2242,13 @@ extract_split_bit_field (op0, bitsize, bitpos, unsignedp)
 	  if (offset != 0)
 	    word = adjust_address (word, word_mode, offset);
 	  offset = 0;
+          /* Expose the physical words to CSE before extracting a split
+             field.  Repeated extractions may then share the load and
+             the reconstructed value, rather than only the memory mask.
+             Do not change the access shape of volatile fields.  */
+          if (optimize_size && !TARGET_EXTENDED && unit == BITS_PER_WORD
+              && bitsize == BITS_PER_WORD && !MEM_VOLATILE_P (word))
+            word = force_reg (word_mode, adjust_address (word, word_mode, 0));
 #endif
 	}
 

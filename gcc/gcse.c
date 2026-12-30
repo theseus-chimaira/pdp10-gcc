@@ -1697,7 +1697,7 @@ pdp10_frame_slice_use (rtx *loc, void *data)
 /* The decoded address must be a private pseudo with a single definition.
    Replace only its memory uses; any other mention cancels the group. */
 static int
-pdp10_direct_frame_slice (rtx first, rtx def, rtx frame)
+pdp10_direct_frame_slice (rtx first, rtx def, rtx frame, basic_block bb)
 {
   struct pdp10_frame_slice slice;
   rtx p;
@@ -1717,10 +1717,62 @@ pdp10_direct_frame_slice (rtx first, rtx def, rtx frame)
         return 0;
       if (!reg_mentioned_p (slice.reg, PATTERN (p))) continue;
       slice.insn = p;
-      if (!seen || for_each_rtx (&PATTERN (p), pdp10_frame_slice_use, &slice))
+      if (!seen || (bb && BLOCK_FOR_INSN (p) != bb)
+          || for_each_rtx (&PATTERN (p), pdp10_frame_slice_use, &slice))
         return 0;
     }
   return p == NULL_RTX;
+}
+
+/* GCSE can rematerialize a frame coordinate for local word reads and
+   writes.  If that private pseudo is used exclusively as a physical
+   address in the defining block, fold the frame coordinate directly
+   into those MEMs.  Unlike a numeric use of the masked pointer, the
+   native effective address has the same low half.  Run after CSE2,
+   before life analysis, to avoid another reload or saved accumulator. */
+void
+pdp10_fold_local_frame_mem (rtx first)
+{
+  rtx p, q, set, dst, x, base;
+  basic_block bb;
+  int k, changed = 0;
+
+  if (!(TARGET_166 || TARGET_KA10) || TARGET_EXTENDED || !optimize_size
+      || current_function_calls_alloca || current_function_calls_setjmp
+      || current_function_has_nonlocal_label || current_function_has_nonlocal_goto
+      || flag_non_call_exceptions || !basic_block_for_insn)
+    return;
+  for (p = first; p; p = NEXT_INSN (p))
+    {
+      if (GET_CODE (p) != INSN || GET_CODE (PATTERN (p)) != SET
+          || !(bb = BLOCK_FOR_INSN (p)))
+        continue;
+      set = PATTERN (p); dst = SET_DEST (set); x = SET_SRC (set);
+      if (!REG_P (dst) || GET_MODE (dst) != Pmode
+          || REGNO (dst) < FIRST_PSEUDO_REGISTER || REG_USERVAR_P (dst)
+          || !pdp10_reload_frame_address (x))
+        continue;
+      base = XVECEXP (x, 0, 0);
+      if (GET_CODE (base) == PLUS) base = XEXP (base, 0);
+      /* Do not replace an address computed before an explicit frame
+         modification (including inline asm or a call clobber). */
+      for (q = NEXT_INSN (p); q && q != NEXT_INSN (bb->end); q = NEXT_INSN (q))
+        if (INSN_P (q)
+            && (reg_set_p (base, q) || FIND_REG_INC_NOTE (q, base)))
+          break;
+      if (q != NEXT_INSN (bb->end)) continue;
+      k = num_validated_changes ();
+      if (!pdp10_direct_frame_slice (first, p, x, bb))
+        { cancel_changes (k); continue; }
+      if (num_validated_changes () > k && apply_change_group ())
+        {
+          changed = 1;
+          if (rtl_dump_file)
+            fprintf (rtl_dump_file, "Fold local frame memory %d\n", INSN_UID (p));
+        }
+    }
+  if (changed)
+    reg_scan (first, max_reg_num (), 0);
 }
 
 /* Recover the invariant word address and selector of a local frame
@@ -1819,7 +1871,7 @@ pdp10_frame_byte_origin (rtx first)
               || XEXP (XEXP (x, 1), 0) != GEN_INT (-30))
             continue;
           k = num_validated_changes ();
-          if (!pdp10_direct_frame_slice (first, a, frame)
+          if (!pdp10_direct_frame_slice (first, a, frame, NULL)
               || !validate_change (a, &SET_SRC (sa), copy_rtx (frame), 1)
               || !validate_change (b, &SET_SRC (sb), GEN_INT (18), 1))
             { cancel_changes (k); continue; }
@@ -4615,6 +4667,69 @@ pdp10_frame_carrier_crosses_call (rtx def, rtx use)
   return 0;
 }
 
+/* Recognize the local index of a fixed frame coordinate.  Both
+   full and partial redundancy elimination must leave compatible
+   induction bases visible to the loop optimizer.  */
+static rtx
+pdp10_local_frame_index (rtx insn)
+{
+  rtx p, set, reg, x, idx;
+
+  set = single_set (insn);
+  if (!set || !REG_P (SET_DEST (set))) return NULL_RTX;
+  reg = SET_DEST (set);
+  if (REGNO (reg) < FIRST_PSEUDO_REGISTER || REG_USERVAR_P (reg))
+    return NULL_RTX;
+  p = next_nonnote_insn (insn);
+  if (!p || BLOCK_FOR_INSN (p) != BLOCK_FOR_INSN (insn)
+      || GET_CODE (p) != INSN || !(set = single_set (p)))
+    return NULL_RTX;
+  x = SET_SRC (set);
+  if (GET_CODE (x) != PLUS || GET_MODE (x) != SImode
+      || !rtx_equal_p (XEXP (x, 0), reg))
+    return NULL_RTX;
+  idx = XEXP (x, 1);
+  if (!REG_P (idx) || !REG_USERVAR_P (idx) || REG_POINTER (idx))
+    return NULL_RTX;
+  return idx;
+}
+
+/* Find an unoffset frame access using the same index.  */
+static int
+pdp10_frame_index_companion (basic_block bb, rtx idx)
+{
+  rtx p, set, x;
+
+  for (p = bb->head; ; p = NEXT_INSN (p))
+    {
+      if (GET_CODE (p) == INSN && (set = single_set (p)))
+        {
+          x = SET_SRC (set);
+          if (GET_CODE (x) == PLUS && GET_MODE (x) == SImode
+              && ((XEXP (x, 0) == frame_pointer_rtx
+                   && rtx_equal_p (XEXP (x, 1), idx))
+                  || (XEXP (x, 1) == frame_pointer_rtx
+                      && rtx_equal_p (XEXP (x, 0), idx))))
+            return 1;
+        }
+      if (p == bb->end) break;
+    }
+  return 0;
+}
+
+static int
+pdp10_gcse_indexed_frame (rtx x, rtx insn)
+{
+  rtx idx;
+
+  if (GET_CODE (x) != PLUS || GET_MODE (x) != SImode
+      || XEXP (x, 0) != frame_pointer_rtx
+      || GET_CODE (XEXP (x, 1)) != CONST_INT)
+    return 0;
+  idx = pdp10_local_frame_index (insn);
+  return idx && pdp10_frame_index_companion (BLOCK_FOR_INSN (insn), idx);
+}
+
 /* A BLT control word is destroyed by the transfer.  Recognize the
    exact immediate consumer instead of assuming all UNSPEC expressions
    have the same register lifetime.  */
@@ -4798,6 +4913,17 @@ handle_avail_expr (insn, expr)
       && pdp10_frame_carrier_crosses_call (insn_computes_expr, insn)
       && pdp10_pre_local_argument (insn_computes_expr, 1)
       && pdp10_pre_local_argument (insn, 1))
+    return 0;
+
+  /* A call-local coordinate is cheaper to rematerialize than to keep
+     in a saved accumulator.  Preserve indexed frame coordinates too
+     when sharing would conceal a common induction base.  */
+  if (optimize_size && !TARGET_KI10up && !TARGET_EXTENDED
+      && pdp10_frame_carrier_crosses_call (insn_computes_expr, insn)
+      && ((pdp10_reload_frame_address (expr->expr)
+           && pdp10_pre_local_argument (insn_computes_expr, 1)
+           && pdp10_pre_local_argument (insn, 1))
+          || pdp10_gcse_indexed_frame (expr->expr, insn)))
     return 0;
 
   found_setting = 0;
@@ -7731,10 +7857,9 @@ pdp10_local_frame_byte_copy (rtx insn)
 static int
 pdp10_pre_indexed_frame (struct expr *expr)
 {
-  rtx x = expr->expr, set, reg, p, idx;
+  rtx x = expr->expr, p, idx;
   struct occr *o;
   int paired = 0, depth;
-  basic_block bb;
 
   if (GET_CODE (x) != PLUS || GET_MODE (x) != SImode
       || XEXP (x, 0) != frame_pointer_rtx
@@ -7745,23 +7870,8 @@ pdp10_pre_indexed_frame (struct expr *expr)
       if (!TEST_BIT (pre_delete_map[BLOCK_FOR_INSN (o->insn)->index],
                      expr->bitmap_index))
         continue;
-      set = single_set (o->insn);
-      if (!set || !REG_P (SET_DEST (set))) return 0;
-      reg = SET_DEST (set);
-      if (REGNO (reg) < FIRST_PSEUDO_REGISTER || REG_USERVAR_P (reg))
-        return 0;
-      p = NEXT_INSN (o->insn);
-      while (p && GET_CODE (p) == NOTE) p = NEXT_INSN (p);
-      if (!p || BLOCK_FOR_INSN (p) != BLOCK_FOR_INSN (o->insn)
-          || GET_CODE (p) != INSN || !(set = single_set (p)))
-        return 0;
-      x = SET_SRC (set);
-      if (GET_CODE (x) != PLUS || GET_MODE (x) != SImode
-          || !rtx_equal_p (XEXP (x, 0), reg))
-        return 0;
-      idx = XEXP (x, 1);
-      if (!REG_P (idx) || !REG_USERVAR_P (idx) || REG_POINTER (idx))
-        return 0;
+      idx = pdp10_local_frame_index (o->insn);
+      if (!idx) return 0;
       depth = 0;
       for (p = PREV_INSN (o->insn); p; p = PREV_INSN (p))
         if (GET_CODE (p) == NOTE)
@@ -7774,21 +7884,8 @@ pdp10_pre_indexed_frame (struct expr *expr)
       /* A second indexed access can share this induction pointer only
          when the original frame base is also present.  Look for an
          explicit companion in at least one affected block.  */
-      bb = BLOCK_FOR_INSN (o->insn);
-      for (p = bb->head; !paired; p = NEXT_INSN (p))
-        {
-          if (GET_CODE (p) == INSN && (set = single_set (p)))
-            {
-              x = SET_SRC (set);
-              if (GET_CODE (x) == PLUS && GET_MODE (x) == SImode
-                  && ((XEXP (x, 0) == frame_pointer_rtx
-                       && rtx_equal_p (XEXP (x, 1), idx))
-                      || (XEXP (x, 1) == frame_pointer_rtx
-                          && rtx_equal_p (XEXP (x, 0), idx))))
-                paired = 1;
-            }
-          if (p == bb->end) break;
-        }
+      if (!paired)
+        paired = pdp10_frame_index_companion (BLOCK_FOR_INSN (o->insn), idx);
     }
   return paired;
 }

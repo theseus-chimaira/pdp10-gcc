@@ -3204,13 +3204,13 @@ pdp10_pdp6_word_spill_cost (void)
           + PDP6_MOVE_AC - 1) / PDP6_MOVE_AC;
 }
 
-/* Allocator costs are in units of one AC-to-AC MOVE.  Type 166
-   copies a DI or DF pair with two MOVEs, even when the pairs
-   overlap.  Keep the original policy for size and other CPUs. */
+/* Price a full register pair in AC-to-AC MOVE units.  Before KI10
+   both integer and floating pairs require two MOVEs, independent of
+   optimization profile.  Dead halves are handled at final output.  */
 int
 pdp10_register_move_cost (enum machine_mode mode)
 {
-  if (pdp10_pdp6_speed_active ()
+  if (!HAVE_DMOVE
       && (mode == DImode || mode == DFmode))
     return 2;
   return 1;
@@ -4016,6 +4016,64 @@ pdp10_pdp6_scalar_store_ticks (rtx dest, rtx src)
   return extra < 0 ? -1 : PDP6_HALF_STORE_CORE + extra;
 }
 
+/* Estimate inline words for a tied register pair before allocation.
+   The final length attributes also account for untied destinations.
+   Leave nested expressions and address preparation to the ordinary
+   operand model.  A negative result means no specific estimate.  */
+static int
+pdp10_pair_size_cost (rtx x)
+{
+  rtx rhs;
+  unsigned HOST_WIDE_INT hi, lo;
+  int neg_words;
+
+  if (GET_MODE (x) != DImode
+      || (GET_CODE (x) != PLUS && GET_CODE (x) != MINUS
+          && GET_CODE (x) != MULT && GET_CODE (x) != NEG)
+      || !REG_P (XEXP (x, 0)))
+    return -1;
+
+  neg_words = !TARGET_71BIT ? 4 : TARGET_KI10up ? 3 : 8;
+  if (GET_CODE (x) == NEG)
+    return COSTS_N_INSNS (neg_words);
+  rhs = XEXP (x, 1);
+  if (GET_CODE (x) == MULT)
+    {
+      /* muldi3 lowers an all-ones multiplier to negdi2.  Other
+         constants need a register pair before the general product.  */
+      if (GET_CODE (rhs) == CONST_INT
+          || (GET_CODE (rhs) == CONST_DOUBLE && GET_MODE (rhs) == VOIDmode))
+        {
+          pdp10_split_integer_double (rhs, &hi, &lo);
+          if (hi == WORD_MASK && lo == WORD_MASK)
+            return COSTS_N_INSNS (neg_words);
+        }
+      else if (!REG_P (rhs))
+        return -1;
+      return COSTS_N_INSNS (TARGET_71BIT ? 24 : 40);
+    }
+  if (REG_P (rhs))
+    {
+      if (TARGET_71BIT && TARGET_KL10up)
+        return COSTS_N_INSNS (1);
+      if (GET_CODE (x) == MINUS)
+        return COSTS_N_INSNS (!TARGET_71BIT ? 8 : TARGET_166_NATIVE ? 9
+                              : TARGET_166 ? 11 : 8);
+      if (TARGET_71BIT)
+        return COSTS_N_INSNS (9);
+    }
+  if (GET_CODE (x) == PLUS && TARGET_71BIT && !TARGET_KL10up
+      && GET_CODE (rhs) == CONST_INT)
+    {
+      if (pdp10_const_ok_for_letter_p (INTVAL (rhs), 'I'))
+        return COSTS_N_INSNS (8);
+      if (pdp10_const_ok_for_letter_p (INTVAL (rhs), 'J'))
+        return COSTS_N_INSNS (TARGET_166_NATIVE ? 8 : 7);
+      return COSTS_N_INSNS (9);
+    }
+  return -1;
+}
+
 int
 pdp10_speed_cost (x, outer_code)
      rtx x;
@@ -4025,6 +4083,9 @@ pdp10_speed_cost (x, outer_code)
   enum rtx_code code;
   HOST_WIDE_INT n;
   int ticks, extra;
+
+  if (optimize_size)
+    return pdp10_pair_size_cost (x);
 
   if (!pdp10_pdp6_speed_active ())
     return -1;
@@ -4696,6 +4757,13 @@ pdp10_operand_cost (x, outer_code)
   int cost;
 
   code = GET_CODE (x);
+
+  if (optimize_size && GET_MODE (x) == DImode)
+    {
+      cost = pdp10_pair_size_cost (x);
+      if (cost >= 0)
+        return cost;
+    }
 
   switch (code)
     {
@@ -18047,6 +18115,86 @@ pdp10_single_use_arg_copy (rtx insns, rtx call, rtx use, rtx reg)
   return copy;
 }
 
+/* Forward a just-stored DF pair into a whole argument register pair.
+   CSE can forward one of the two scalar reloads but leave the other
+   behind.  A partial hard-register definition then conflicts with the
+   still-live source pair, preventing coalescing with the call result.
+   Require four consecutive SETs in one block, nonvolatile adjacent
+   physical words and the exact two subwords of one pseudo.  Do this
+   before life analysis so the allocator sees the complete pair use.  */
+static void
+pdp10_forward_stored_df_argument (rtx insns)
+{
+  rtx p, q, first, last, a, b, c, d, hi, lo, pair, dst;
+  int changed = 0;
+
+  for (p = insns; p; p = NEXT_INSN (p))
+    {
+      q = NEXT_INSN (p);
+      first = q ? NEXT_INSN (q) : NULL_RTX;
+      last = first ? NEXT_INSN (first) : NULL_RTX;
+      if (!last || !INSN_P (p) || GET_CODE (p) != INSN
+          || GET_CODE (q) != INSN || GET_CODE (first) != INSN
+          || GET_CODE (last) != INSN
+          || BLOCK_FOR_INSN (p) != BLOCK_FOR_INSN (last)
+          || GET_CODE (PATTERN (p)) != SET
+          || GET_CODE (PATTERN (q)) != SET
+          || GET_CODE (PATTERN (first)) != SET
+          || GET_CODE (PATTERN (last)) != SET || REG_NOTES (last))
+        continue;
+      a = PATTERN (p);
+      b = PATTERN (q);
+      c = PATTERN (first);
+      d = PATTERN (last);
+      hi = SET_DEST (a);
+      lo = SET_DEST (b);
+      if (GET_CODE (hi) != MEM || GET_MODE (hi) != SImode
+          || GET_CODE (lo) != MEM || GET_MODE (lo) != SImode
+          || MEM_VOLATILE_P (hi) || MEM_VOLATILE_P (lo)
+          || side_effects_p (XEXP (hi, 0))
+          || side_effects_p (XEXP (lo, 0))
+          || !rtx_equal_p (plus_constant (XEXP (hi, 0), 1), XEXP (lo, 0))
+          || GET_CODE (SET_SRC (a)) != SUBREG
+          || GET_MODE (SET_SRC (a)) != SImode
+          || SUBREG_BYTE (SET_SRC (a)) != 0
+          || GET_CODE (SET_SRC (b)) != SUBREG
+          || GET_MODE (SET_SRC (b)) != SImode
+          || SUBREG_BYTE (SET_SRC (b)) != UNITS_PER_WORD)
+        continue;
+      pair = SUBREG_REG (SET_SRC (a));
+      if (!REG_P (pair) || GET_MODE (pair) != DFmode
+          || REGNO (pair) < FIRST_PSEUDO_REGISTER
+          || !rtx_equal_p (pair, SUBREG_REG (SET_SRC (b))))
+        continue;
+      dst = SET_DEST (c);
+      if (!REG_P (dst) || GET_MODE (dst) != SImode
+          || REGNO (dst) + 1 >= FIRST_PSEUDO_REGISTER
+          || !FUNCTION_ARG_REGNO_P (REGNO (dst))
+          || !REG_P (SET_DEST (d)) || GET_MODE (SET_DEST (d)) != SImode
+          || REGNO (SET_DEST (d)) != REGNO (dst) + 1
+          || !FUNCTION_ARG_REGNO_P (REGNO (SET_DEST (d)))
+          || reg_overlap_mentioned_p (dst, lo)
+          || (REG_NOTES (first)
+              && (REG_NOTE_KIND (REG_NOTES (first)) != REG_LIBCALL
+                  || XEXP (REG_NOTES (first), 1)))
+          || (!rtx_equal_p (SET_SRC (c), hi)
+              && !rtx_equal_p (SET_SRC (c), SET_SRC (a)))
+          || (!rtx_equal_p (SET_SRC (d), lo)
+              && !rtx_equal_p (SET_SRC (d), SET_SRC (b)))
+          || side_effects_p (SET_SRC (c)) || side_effects_p (SET_SRC (d)))
+        continue;
+      if (validate_change (first, &PATTERN (first),
+                           gen_rtx_SET (VOIDmode,
+                             gen_rtx_REG (DFmode, REGNO (dst)), pair), 0))
+        {
+          delete_insn (last);
+          changed = 1;
+        }
+    }
+  if (changed)
+    reg_scan (insns, max_reg_num (), 0);
+}
+
 /* A register-only reduction immediately after a call needlessly keeps
    every incoming operand live across that call.  With the early CPUs'
    one-word save/restore instructions, reduce three or more independent
@@ -18061,6 +18209,11 @@ pdp10_reduce_call_live_regs (rtx insns)
   rtx copies[FIRST_PSEUDO_REGISTER];
   unsigned int n = 0, i;
   edge e;
+
+  pdp10_fold_local_frame_mem (insns);
+  if ((TARGET_166 || TARGET_KA10) && !TARGET_EXTENDED && optimize_size
+      && !flag_non_call_exceptions && basic_block_for_insn)
+    pdp10_forward_stored_df_argument (insns);
 
   if (!(TARGET_166 || TARGET_KA10) || TARGET_EXTENDED
       || !(optimize == 1 || optimize_size) || flag_trapv
