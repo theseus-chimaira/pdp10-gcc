@@ -30,6 +30,32 @@
 #undef ASM_APP_OFF
 #define ASM_APP_OFF ""
 
+/* DAS still stores one TEXT section. With -ffunction-sections, describe
+   the independently movable function intervals explicitly instead of
+   relying on the flattened .PSECT names. Do not mark user-declared
+   non-TEXT sections or change ordinary assembly output.  */
+#define PDP10_GC_FUNCTION_P(DECL) \
+  (flag_function_sections && DECL_SECTION_NAME (DECL) \
+   && (strcmp (TREE_STRING_POINTER (DECL_SECTION_NAME (DECL)), ".text") == 0 \
+       || strncmp (TREE_STRING_POINTER (DECL_SECTION_NAME (DECL)), ".text.", 6) == 0))
+
+#define ASM_DECLARE_FUNCTION_NAME(STREAM, NAME, DECL) \
+  do { \
+    if (!DECL_WEAK (DECL)) \
+      SYMBOL_REF_INTERNAL (XEXP (DECL_RTL (DECL), 0)) = 1; \
+    if (PDP10_GC_FUNCTION_P (DECL)) \
+      fputs ("\t.gcstart\n", (STREAM)); \
+    ASM_OUTPUT_LABEL ((STREAM), (NAME)); \
+  } while (0)
+
+#define ASM_DECLARE_FUNCTION_SIZE(STREAM, NAME, DECL) \
+  do { \
+    if (PDP10_GC_FUNCTION_P (DECL)) { \
+      function_section (DECL); \
+      fputs ("\t.gcend\n", (STREAM)); \
+    } \
+  } while (0)
+
 /* The bare target uses the DOBJ/DARC linker from pdp10-tools.  Do not route
    links through collect2/host ld: those tools do not understand PDP-10 DOBJ
    objects.  dlink also has no -L/-l search syntax, so have the GCC driver
