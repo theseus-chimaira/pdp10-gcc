@@ -1,3 +1,77 @@
+## DSH-derived compiler size and register-pressure opportunities (2027-01-02)
+
+Deferred research only. Do not start a compiler change, rebuild, or
+installation as part of the current DSH optimization campaign. These
+are general GCC/PDP-10 opportunities, not a request for DSH-specific
+assembly rewriting or reduced shell functionality.
+
+- [ ] Investigate apparently dead reload-created DI stack homes in
+  `regsix_captures()` (DAIMOS `userland/libregsix/regsix-capture.c`).
+  The PDP-6 native71 `-Os` output reserves a 25-word frame. At stack
+  offsets -3 and -2, the postreload/mach dumps contain a DI home named
+  `pc`; the final assembly contains six stores to those words and no
+  direct loads. Two initial stores zero the pair; four more stores
+  accompany the full-width unsigned `pc * groups` address calculation.
+  Establish whether the home is provably dead and nonescaping, trace
+  its creation through reload and the target MUL lowering, and investigate
+  whether existing dead-store elimination can remove the stores and
+  release the home. Preserve real reload uses, live pair halves, stack
+  aliasing, volatile accesses and native/raw ABI semantics. Six emitted
+  instructions and two frame words are the gross local opportunity,
+  not a measured linked saving. No correctness defect established.
+
+- [ ] Investigate range-aware arithmetic lowering and cost selection.
+  REGSiX uses 15-bit program counters (maximum 077777 octal), at most
+  nine capture groups, and validated bounded lengths. The product of
+  an admitted PC and group count fits a signed 36-bit word. Nevertheless
+  the emitted unsigned multiply uses MUL plus high/low correction and
+  extra moves, and several bounded unsigned comparisons bias the sign
+  bit with TLC. Explore whether available range information permits
+  single-word multiply and direct comparison, without changing C's
+  unsigned semantics for unrestricted inputs. Inspect quotient/remainder
+  pairs for bitmap indexing by 36 as well: share an already computed
+  quotient or remainder where legal and profitable. Distinguish target
+  lowering defects from missing range analysis and ordinary source
+  choices; never assume that every unsigned operation is narrow.
+
+- [ ] Review register allocation and rematerialization on the natural
+  REGSiX workload, especially `regsix_captures`, `closure`, `at`,
+  `compile`, `repeat` and `glob_class`. The DSH audit found 28 named
+  stack locations with both stores and reads on PDP-6 standard and 33
+  on KA10 standard, including 12 in the capture executor and nine in
+  the bitmap executor on each CPU. Minimal has three and five locally
+  identified locations respectively. These are conservative observed
+  store/reload locations, not a complete pseudo-spill census: unassigned
+  pseudos, incoming stack arguments and addressable locals must not be
+  mistaken for allocator spills. Investigate lifetime splitting, safe
+  rematerialization and pair-pressure handling before changing allocation
+  policy; do not trade a smaller frame for larger/slower linked code
+  without measuring the result.
+
+Evidence: DAIMOS source `e8ef46586f9effafafcbc37ea4eb131b8135990f`;
+DevSpace2 audit `$TMPDIR/dsh-audit.GetEQq`, particularly
+`rtl/regsix-capture/out.s`, its `.22.greg`, `.23.postreload` and
+`.31.mach` dumps, and the `rtl-standard-ka10`, `rtl-minimal-pdp6`
+and `rtl-minimal-ka10` directories. The installed cc1 observed in
+this environment is GCC 3.2 (experimental), SHA256
+`35ee3788f64111346b9bcef48148faf8aec039ea10583fb66dfb6869576a9e61`;
+the GCC checkout is `3de60289a8d73eb50e7b578b3c8675b15270fe33`.
+Keep the evidence and installed tool identity separate from any future
+candidate build. Baseline GCC `-Os` linked initial VM is 11711/11798
+words (minimal PDP-6/KA10) and 18287/18413 (standard). Diagnostic
+PDP-6 builds with function sections save 0/24 initial words
+(minimal/standard); no-inline saves 8/0. These variants only passed
+DXR validation, not runtime qualification, and are not default changes.
+
+For eventual work, first check whether existing Policy and registered
+testkit coverage suffice before adding any verification mechanism.
+Use the existing PDP-6/KA10 compiler, arithmetic, ABI, spill and
+optimization-policy regressions and REGSiX semantic tests. Compare
+matched optimization modes, generated instructions, linked resident
+words, stack and target execution cost; preserve full-width boundary
+cases and the supported userspace behavior. No compiler modification
+or implementation authorization is implied by this backlog entry.
+
 ## Consolidated GCC development compiler (2026-12-15)
 
 - [x] PDP-6 native71 O2 inline constant strcpy: GCSE store motion
