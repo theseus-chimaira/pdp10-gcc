@@ -34,6 +34,27 @@ assembly rewriting or reduced shell functionality.
   lowering defects from missing range analysis and ordinary source
   choices; never assume that every unsigned operation is narrow.
 
+- [ ] Extend bounded unsigned comparison analysis to the natural DSH
+  argument expansion loop. In DAIMOS `dsh_expand_node_argv`, PF62_ARGC
+  extracts a five-bit field, the admission check bounds it by 24,
+  and the loop index runs from zero to that count. GCC PDP-6 native71
+  -Os nevertheless emits sign-bit TLC operations for the admission
+  comparison and each loop comparison. Baseline assembly uses TLC
+  followed by a biased CAMLE literal and another TLC before CAMGE.
+  An independently measured source-only signed-index experiment
+  replaces those comparisons with CAILE ...,030 and CAMGE, removes
+  both TLC instructions and saves three linked initial VM words
+  in each PDP-6 DSH profile; the 67-word frame stays unchanged.
+  Investigate recovering these proven ranges for unsigned sources,
+  including dominated loops, bitfield extraction and immediate compare
+  selection. Do not remove bias for unrestricted unsigned operands.
+  Evidence: DevSpace2 `$TMPDIR/dsh-stack-audit.IQwZGc3a`,
+  join-right-minimal.s and minimal-pdp6/userland/dsh/dsh/dsh_exec.s,
+  matched standard counterparts. This is a source/codegen observation,
+  not a compiler correctness bug or a tested compiler change. The
+  67-word frame is 48 quote-mask words, 12 scratch record words and
+  seven saved registers, not 67 spilled registers.
+
 - [ ] Review register allocation and rematerialization on the natural
   REGSiX workload, especially `regsix_captures`, `closure`, `at`,
   `compile`, `repeat` and `glob_class`. The DSH audit found 28 named
