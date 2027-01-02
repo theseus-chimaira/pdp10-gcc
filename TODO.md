@@ -55,6 +55,20 @@ assembly rewriting or reduced shell functionality.
   67-word frame is 48 quote-mask words, 12 scratch record words and
   seven saved registers, not 67 spilled registers.
 
+  Related RUN footer case: admitted record appenders bound used by
+  192 words and the three-bit descriptor mask bounds maps by three.
+  The original unsigned used+maps admission emits TLC and a biased
+  CAMLE literal; the bounded signed total uses CAILE ...,0300.
+  Investigate whether interprocedural range information from checked
+  appenders and a bounded mask could prove the same comparison.
+  The independent comparison against arbitrary unsigned limit still
+  needs unsigned semantics. The source change also uses a write
+  cursor and reuses the total for the header, so its six-word GCC
+  PDP-6 linked gain cannot be attributed to the comparison alone.
+  Evidence: DevSpace2 `$TMPDIR/dsh-alias-scan.CN8WHbnA` and
+  `$TMPDIR/dsh-launch-audit.Vg76T1Sl`, matched dsh_exec.s.
+  No compiler code change or correctness defect is claimed.
+
 - [ ] Investigate loop rotation and countdown recognition for proven
   nonempty native-word copies. DSH's worker unpacker admits only
   whole-word chunks of 1..17 words with a total of 1..192 words.
