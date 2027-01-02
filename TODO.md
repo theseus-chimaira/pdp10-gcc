@@ -19,6 +19,17 @@ assembly rewriting or reduced shell functionality.
   aliasing, volatile accesses and native/raw ABI semantics. Six emitted
   instructions and two frame words are the gross local opportunity,
   not a measured linked saving. No correctness defect established.
+  Source-level follow-up: a shared capture_slot leaf removes the named
+  two-word DI home from regsix_captures (fresh postreload dump); its
+  fixed frame falls 25 to 22 in GCC PDP-6 and KA10. The leaf still
+  emits MUL plus canonicalize_mulsi_low even when signed operands
+  have proven small bounds; it has no stack frame. The source change
+  also changes bounded loop arithmetic and preserves unsigned
+  halfword indexing, so the 45/58-word standard GCC linked reductions
+  are not attributable solely to spill elimination. The general
+  reload/dead-store and multiply-lowering research remains open.
+  Evidence: DevSpace2 `$TMPDIR/dsh-regsix-pressure.fBdYVl26`,
+  baseline and final-rtl postreload/mach dumps; no compiler changes.
 
 - [ ] Investigate range-aware arithmetic lowering and cost selection.
   REGSiX uses 15-bit program counters (maximum 077777 octal), at most
