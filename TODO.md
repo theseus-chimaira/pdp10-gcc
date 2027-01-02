@@ -55,6 +55,25 @@ assembly rewriting or reduced shell functionality.
   67-word frame is 48 quote-mask words, 12 scratch record words and
   seven saved registers, not 67 spilled registers.
 
+- [ ] Investigate loop rotation and countdown recognition for proven
+  nonempty native-word copies. DSH's worker unpacker admits only
+  whole-word chunks of 1..17 words with a total of 1..192 words.
+  The original `while (n--) *dst++ = *src++;` emits a pre-loop
+  decrement/check and SUBI/CAME/JRST in the copy loop. After admission,
+  `do { *dst++ = *src++; } while (--n);` emits SOJN directly; neither
+  terminal value of n is read. The outer loop is also nonempty.
+  Verify whether range analysis plus dead terminal-value analysis can
+  recover this shape from the natural while loop without changing
+  zero-count, alias, volatile, or observable counter semantics.
+  Also assess a bounded forward BLT only where lower-address overlap,
+  address range, interrupt/restart, and crossover cost are proven;
+  a generic memcpy conversion is not automatically equivalent.
+  Evidence: DevSpace2 `$TMPDIR/dsh-worker-audit.aQmaYRVh`,
+  signed-minimal.s and chunk-minimal.s. The combined transport-bound
+  and loop change reduced initial VM by 8 words on each GCC PDP-6
+  profile; savings are not attributed to the loop alone. No compiler
+  implementation or correctness claim.
+
 - [ ] Review register allocation and rematerialization on the natural
   REGSiX workload, especially `regsix_captures`, `closure`, `at`,
   `compile`, `repeat` and `glob_class`. The DSH audit found 28 named
